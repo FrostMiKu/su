@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::model::{CoreCmd, CoreEvent, today_journal_day};
+use crate::model::{CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
 use crate::storage::SuStorage;
+
+const DEFAULT_JOURNAL_WINDOW_DAYS: usize = 14;
 
 /// Handle held by the UI thread to communicate asynchronously with the `su-core` worker thread.
 pub struct SuWorkerHandle {
@@ -57,6 +60,42 @@ impl Drop for SuWorkerHandle {
     }
 }
 
+struct WorkerState {
+    loaded_journal_limit: usize,
+    loaded_journal_days: BTreeSet<i32>,
+}
+
+impl WorkerState {
+    fn new() -> Self {
+        Self {
+            loaded_journal_limit: DEFAULT_JOURNAL_WINDOW_DAYS,
+            loaded_journal_days: BTreeSet::new(),
+        }
+    }
+
+    fn record_stream_replace(&mut self, limit_days: usize, days: &[JournalPageBundle]) {
+        self.loaded_journal_days = days.iter().filter_map(|d| d.page.journal_day).collect();
+        self.loaded_journal_limit = limit_days.max(self.loaded_journal_days.len()).max(1);
+    }
+
+    fn record_stream_append(&mut self, days: &[JournalPageBundle]) {
+        let mut newly_added = 0usize;
+        for bundle in days {
+            if let Some(day) = bundle.page.journal_day
+                && self.loaded_journal_days.insert(day)
+            {
+                newly_added += 1;
+            }
+        }
+        if newly_added > 0 {
+            self.loaded_journal_limit = self
+                .loaded_journal_limit
+                .saturating_add(newly_added)
+                .max(self.loaded_journal_days.len());
+        }
+    }
+}
+
 fn run_worker_loop(
     db_path: PathBuf,
     cmd_rx: Receiver<CoreCmd>,
@@ -74,19 +113,27 @@ fn run_worker_loop(
         }
     };
 
+    let mut state = WorkerState::new();
+
     while let Ok(cmd) = cmd_rx.recv() {
         if matches!(cmd, CoreCmd::Shutdown) {
             break;
         }
-        handle_cmd(&mut storage, cmd, &event_tx);
+        handle_cmd(&mut storage, &mut state, cmd, &event_tx);
         on_event();
     }
 }
 
-fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent>) {
+fn handle_cmd(
+    storage: &mut SuStorage,
+    state: &mut WorkerState,
+    cmd: CoreCmd,
+    event_tx: &Sender<CoreEvent>,
+) {
     match cmd {
         CoreCmd::LoadJournalStream { limit_days } => match storage.load_journal_stream(limit_days) {
             Ok((days, has_more_older)) => {
+                state.record_stream_replace(limit_days, &days);
                 let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
                     days,
                     has_more_older,
@@ -100,6 +147,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
             limit_days,
         } => match storage.load_more_older_days(before_day, limit_days) {
             Ok((days, has_more_older)) => {
+                state.record_stream_append(&days);
                 let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
                     days,
                     has_more_older,
@@ -142,7 +190,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
                     is_new: true,
                     focus_after_create,
                 });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 if let Ok(data) = storage.load_page_view(&pname) {
                     let _ = event_tx.send(CoreEvent::PageLoaded(data));
                 }
@@ -158,19 +206,40 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
                         is_new: false,
                         focus_after_create: false,
                     });
-                    emit_journal_refresh(storage, event_tx);
+                    emit_journal_refresh(storage, state, event_tx);
                     emit_sidebar(storage, today_journal_day(), event_tx);
                 }
-                Err(e) => send_err(event_tx, e),
+                Err(e) => send_block_save_failed(event_tx, block_id, e),
             }
         }
+        CoreCmd::SplitBlock {
+            block_id,
+            left_content,
+            right_content,
+            focus_after_create,
+        } => match storage.split_block(block_id, &left_content, &right_content) {
+            Ok((original_block, new_block)) => {
+                let pname = new_block.page_name.clone();
+                let _ = event_tx.send(CoreEvent::BlockSplit {
+                    original_block,
+                    new_block,
+                    focus_after_create,
+                });
+                emit_journal_refresh(storage, state, event_tx);
+                if let Ok(data) = storage.load_page_view(&pname) {
+                    let _ = event_tx.send(CoreEvent::PageLoaded(data));
+                }
+                emit_sidebar(storage, today_journal_day(), event_tx);
+            }
+            Err(e) => send_block_save_failed(event_tx, block_id, e),
+        },
         CoreCmd::DeleteBlock { block_id } => match storage.delete_block(block_id) {
             Ok(Some(page_name)) => {
                 let _ = event_tx.send(CoreEvent::BlockDeleted {
                     block_id,
                     page_name,
                 });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Ok(None) => {}
@@ -182,7 +251,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
             after_block_id,
         } => match storage.move_block(block_id, &target_page_name, after_block_id) {
             Ok(true) => {
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 if let Ok(data) = storage.load_page_view(&target_page_name) {
                     let _ = event_tx.send(CoreEvent::PageLoaded(data));
                 }
@@ -238,13 +307,13 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
                     is_new: false,
                     focus_after_create: false,
                 });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 if let Ok(data) = storage.load_page_view(&target_page_name) {
                     let _ = event_tx.send(CoreEvent::PageLoaded(data));
                 }
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
-            Err(e) => send_err(event_tx, e),
+            Err(e) => send_block_save_failed(event_tx, block_id, e),
         },
         CoreCmd::SearchBlocks {
             request_id,
@@ -272,7 +341,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
         CoreCmd::ExecuteRefactor { action } => match storage.execute_refactor(&action) {
             Ok(result) => {
                 let _ = event_tx.send(CoreEvent::RefactorCompleted { result });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Err(e) => send_err(event_tx, e),
@@ -280,7 +349,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
         CoreCmd::UndoRefactor { log_id } => match storage.undo_refactor(log_id) {
             Ok(summary) => {
                 let _ = event_tx.send(CoreEvent::RefactorUndone { summary });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Err(e) => send_err(event_tx, e),
@@ -298,7 +367,7 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
         CoreCmd::SeedDemoData => match storage.seed_demo_data() {
             Ok(block_count) => {
                 let _ = event_tx.send(CoreEvent::DemoDataSeeded { block_count });
-                emit_journal_refresh(storage, event_tx);
+                emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Err(e) => send_err(event_tx, e),
@@ -307,8 +376,14 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
     }
 }
 
-fn emit_journal_refresh(storage: &mut SuStorage, event_tx: &Sender<CoreEvent>) {
-    if let Ok((days, has_more_older)) = storage.load_journal_stream(14) {
+fn emit_journal_refresh(
+    storage: &mut SuStorage,
+    state: &mut WorkerState,
+    event_tx: &Sender<CoreEvent>,
+) {
+    let limit = state.loaded_journal_limit;
+    if let Ok((days, has_more_older)) = storage.load_journal_stream(limit) {
+        state.loaded_journal_days = days.iter().filter_map(|d| d.page.journal_day).collect();
         let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
             days,
             has_more_older,
@@ -333,6 +408,17 @@ fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent
         on_this_day,
         active_days,
         recent_refactors,
+    });
+}
+
+fn send_block_save_failed(
+    event_tx: &Sender<CoreEvent>,
+    block_id: i64,
+    err: impl std::fmt::Display,
+) {
+    let _ = event_tx.send(CoreEvent::BlockSaveFailed {
+        block_id,
+        message: err.to_string(),
     });
 }
 
