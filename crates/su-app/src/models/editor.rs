@@ -32,6 +32,8 @@ pub struct ActiveEditor {
     #[observe]
     pub drag_over_block_id: Option<i64>,
     #[observe]
+    pub hovered_block_id: Option<i64>,
+    #[observe]
     pub block_menu_target: Option<(i64, String)>,
     pub block_menu_anchor: Option<Entity>,
 }
@@ -55,6 +57,7 @@ impl Default for ActiveEditor {
             autosave_due: false,
             last_edit_revision: 0,
             drag_over_block_id: None,
+            hovered_block_id: None,
             block_menu_target: None,
             block_menu_anchor: None,
         }
@@ -212,6 +215,14 @@ impl ActiveEditor {
 
     pub fn set_drag_over_block(&mut self, block_id: Option<i64>) {
         self.drag_over_block_id = block_id;
+    }
+
+    pub fn set_hovered_block(&mut self, block_id: i64, hovered: bool) {
+        if hovered {
+            self.hovered_block_id = Some(block_id);
+        } else if self.hovered_block_id == Some(block_id) {
+            self.hovered_block_id = None;
+        }
     }
 
     pub fn open_block_menu(&mut self, block_id: i64, page_name: String, anchor: Entity) {

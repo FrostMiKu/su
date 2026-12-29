@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::icons::{ICON_ARROW_DOWN, ICON_ARROW_UP, ICON_CROSS, ICON_PLUS};
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
 use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
 use su_core::model::CoreCmd;
@@ -7,32 +6,13 @@ use su_core::model::CoreCmd;
 use crate::bridge::{CoreBus, flush_and_exit_editor, insert_and_focus_block};
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
 use crate::theme::tokens;
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Drag-and-drop group ID shared by all block grip handles and block drop targets.
 pub const BLOCK_DRAG_GROUP: u32 = 0x5355_0001;
 
 /// Fixed left gutter width reserved for the block grip handle so prose never shifts.
 pub const BLOCK_GUTTER_WIDTH: i32 = 24;
-
-/// Build a crisp 6-dot (2x3) Notion-style grip icon vector `Path` in MirUI's 24x24 viewbox.
-pub fn grip_dots_path() -> Path {
-    let mut path = Path::new();
-    let cols = [8, 15];
-    let rows = [5, 11, 17];
-    let size = Fixed::from_int(3);
-    for &y in &rows {
-        for &x in &cols {
-            let fx = Fixed::from_int(x);
-            let fy = Fixed::from_int(y);
-            path.move_to(Point::new(fx, fy))
-                .line_to(Point::new(fx + size, fy))
-                .line_to(Point::new(fx + size, fy + size))
-                .line_to(Point::new(fx, fy + size))
-                .close();
-        }
-    }
-    path
-}
 
 #[event]
 fn on_grip_tap(
@@ -46,7 +26,7 @@ fn on_grip_tap(
     }
 }
 
-/// Notion-style left block grip handle:
+/// Hover-revealed Lucide `GripVertical` block handle:
 /// - Drag to reorder blocks across the page via MirUI's native `Draggable` protocol.
 /// - Tap to open the anchored block action menu (`Popover`).
 #[compose]
@@ -55,16 +35,10 @@ pub fn block_grip_handle(
     state: model!(AppState),
     editor: model!(ActiveEditor),
 ) -> Entity {
-    let grip_path = grip_dots_path();
     ui! {
         View (
             width: BLOCK_GUTTER_WIDTH,
-            padding: Padding {
-                top: Dimension::px(2),
-                right: Dimension::px(0),
-                bottom: Dimension::px(0),
-                left: Dimension::px(0),
-            },
+            padding: Padding::all(0),
             justify: JustifyContent::Center,
             align: AlignItems::FlexStart,
             shrink: 0
@@ -75,39 +49,23 @@ pub fn block_grip_handle(
                 justify: JustifyContent::Center,
                 align: AlignItems::Center,
                 size: ButtonSize::Custom,
-                normal_color: ${
-                    if editor.editing_block_id() == Some(block_id)
-                        || editor
-                            .block_menu_target()
-                            .as_ref()
-                            .is_some_and(|(id, _)| *id == block_id)
-                    {
-                        tokens::CARD_BG
-                    } else {
-                        tokens::CANVAS
-                    }
-                },
+                normal_color: tokens::CANVAS,
                 pressed_color: tokens::NAV_ACTIVE
             ) [
                 PointerFocus::Preserve,
                 Draggable::new(BLOCK_DRAG_GROUP).with_payload(block_id as u64),
             ] {
-                Icon (
-                    path: grip_path,
-                    frame: 14,
-                    color: ${
-                        if editor.editing_block_id() == Some(block_id)
-                            || editor
-                                .block_menu_target()
-                                .as_ref()
-                                .is_some_and(|(id, _)| *id == block_id)
-                        {
-                            ColorToken::OnSurfaceVariant
-                        } else {
-                            tokens::THREAD
-                        }
-                    }
-                )
+                if ${
+                    editor.hovered_block_id() == Some(block_id)
+                        || editor
+                            .block_menu_target()
+                            .as_ref()
+                            .is_some_and(|(id, _)| *id == block_id)
+                } {
+                    View (frame: 14, shrink: 0) [
+                        LucideIcon::new(Lucide::GripVertical, tokens::TEXT_FAINT).with_stroke(1.9)
+                    ]
+                }
             } on Tap(on_grip_tap::callback(block_id, state.clone(), editor.clone()))
         }
     }
@@ -167,7 +125,9 @@ pub fn block_action_menu_popover(
                     }
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
-                        Icon (ICON_PLUS, frame: 12, color: ColorToken::OnSurfaceVariant)
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Plus, ColorToken::OnSurfaceVariant)
+                        ]
                         Text (
                             "在下方插入块",
                             font_size: 12,
@@ -201,7 +161,9 @@ pub fn block_action_menu_popover(
                     }
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
-                        Icon (ICON_ARROW_UP, frame: 12, color: ColorToken::OnSurfaceVariant)
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::ArrowUp, ColorToken::OnSurfaceVariant)
+                        ]
                         Text (
                             "上移一块",
                             font_size: 12,
@@ -234,7 +196,9 @@ pub fn block_action_menu_popover(
                     }
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
-                        Icon (ICON_ARROW_DOWN, frame: 12, color: ColorToken::OnSurfaceVariant)
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::ArrowDown, ColorToken::OnSurfaceVariant)
+                        ]
                         Text (
                             "下移一块",
                             font_size: 12,
@@ -268,7 +232,9 @@ pub fn block_action_menu_popover(
                     }
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
-                        Icon (ICON_CROSS, frame: 11, color: ColorToken::Error)
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Trash2, ColorToken::Error)
+                        ]
                         Text (
                             "删除此块",
                             font_size: 12,

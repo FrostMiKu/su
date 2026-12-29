@@ -170,14 +170,16 @@ impl FontProvider for SystemFontProvider {
 
     fn metrics(&self, ppem: u16) -> FontMetrics {
         let p = ppem.max(1) as f32;
-        let scaled = self.font.as_scaled(self.px_scale(ppem));
-        let asc = scaled.ascent().clamp(p * 0.78, p * 0.98);
-        let desc = scaled.descent().clamp(-p * 0.28, -p * 0.14);
-        let line_height = (asc - desc).max(p * 1.48);
+        // Optically center CJK ideographs and Latin cap-height inside `line_height`
+        // (visual ink center sits ~0.43 * p above baseline) while keeping full 0.25 * p
+        // descender clearance so Text labels align dead-center with MirUI Icons & controls.
+        let target_lh = p * 1.36;
+        let ascender = p * 1.11;
+        let descender = -p * 0.25;
         FontMetrics {
-            ascender: Fixed::from_f32(asc),
-            descender: Fixed::from_f32(desc),
-            line_height: Fixed::from_f32(line_height),
+            ascender: Fixed::from_f32(ascender),
+            descender: Fixed::from_f32(descender),
+            line_height: Fixed::from_f32(target_lh),
         }
     }
 }

@@ -27,6 +27,7 @@ use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
+use crate::widgets::lucide::lucide_icon_render;
 
 fn resolve_data_dir() -> PathBuf {
     if let Some(dirs) = ProjectDirs::from("com", "frostmiku", "Su") {
@@ -96,6 +97,7 @@ fn main() -> Result<(), SoftbufferError> {
                 .fonts(font_manager)
                 .build();
             app.with_widget(rich_paragraph_render::view());
+            app.with_widget(lucide_icon_render::view());
             app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
             app.add_plugin(build_keymap_plugin());
 
@@ -276,6 +278,7 @@ mod tests {
             .fonts(build_font_manager())
             .build();
         app.with_widget(rich_paragraph_render::view());
+        app.with_widget(lucide_icon_render::view());
 
         app.add_resource(WorkerResource { handle: worker });
 
@@ -372,6 +375,62 @@ mod tests {
         );
         editor.exit_inline_edit();
         app.try_step().expect("exit pointer click edit");
+
+        // Regression test: clicking the trailing empty block line below today's blocks
+        // must actually create and focus a new empty block.
+        let before_count = state.journal_days()[0].blocks.len();
+        let last_today_origin = app
+            .world
+            .query::<crate::views::rich_text::RichParagraph>()
+            .iter()
+            .map(|(_, r)| r.screen_origin())
+            .filter(|p| p.y > Fixed::ZERO && p.y < Fixed::from_int(440))
+            .max_by_key(|p| p.y.to_bits())
+            .expect("today's last block rendered");
+        let ghost_x = last_today_origin.x + Fixed::from_int(40);
+        let ghost_y = last_today_origin.y + Fixed::from_int(32);
+        app.send_input(mirui::surface::InputEvent::PointerDown {
+            x: ghost_x,
+            y: ghost_y,
+            button: mirui::input::event::input::PointerButton::Primary,
+            kind: mirui::input::event::input::PointerKind::Mouse,
+            id: 0,
+        });
+        app.try_step().expect("ghost line pointer down");
+        app.send_input(mirui::surface::InputEvent::PointerUp {
+            x: ghost_x,
+            y: ghost_y,
+            button: mirui::input::event::input::PointerButton::Primary,
+            kind: mirui::input::event::input::PointerKind::Mouse,
+            id: 0,
+        });
+        let ghost_deadline = Instant::now() + Duration::from_secs(3);
+        while (state.journal_days()[0].blocks.len() <= before_count
+            || editor.editing_block_id().is_none()
+            || editor.pending_focus_block().is_some())
+            && Instant::now() < ghost_deadline
+        {
+            app.try_step().expect("step ghost line create & focus");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            state.journal_days()[0].blocks.len(),
+            before_count + 1,
+            "clicking trailing blank line must append a new block"
+        );
+        assert!(
+            app.focused().is_some(),
+            "newly appended block from trailing blank line must be focused for immediate typing"
+        );
+        // Clean up the empty block via flush_and_exit_editor (deletes blank block automatically)
+        crate::bridge::flush_and_exit_editor(&bus, &editor, &suggest);
+        let cleanup_deadline = Instant::now() + Duration::from_secs(3);
+        while state.journal_days()[0].blocks.len() != before_count
+            && Instant::now() < cleanup_deadline
+        {
+            app.try_step().expect("step blank block cleanup");
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         // Regression test: clicking the grip handle must open the anchored block menu nearby
         if let Ok(path) = std::env::var("SU_SNAPSHOT_POPOVER") {

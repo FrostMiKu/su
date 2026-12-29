@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{Checkbox, ParagraphStyle};
 use su_core::model::{Block, CoreCmd, MarkdownBlock, RichSpan};
@@ -10,6 +9,7 @@ use crate::models::{ActiveEditor, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::rich_text::{RichAction, RichParagraph, estimate_rich_height};
 use crate::views::styles::BODY_PARAGRAPH;
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 const BASE_READ_COLUMN_PX: i32 = 676;
 
@@ -303,7 +303,7 @@ fn markdown_block_node(
                 ) {
                     View (
                         padding: Padding {
-                            top: Dimension::px(3),
+                            top: Dimension::px(1),
                             right: Dimension::px(0),
                             bottom: Dimension::px(0),
                             left: Dimension::px(0),
@@ -335,11 +335,9 @@ fn markdown_block_node(
                             }
                         } {
                             if checked {
-                                Icon (
-                                    ICON_CHECK,
-                                    frame: 11,
-                                    color: ColorToken::OnPrimary
-                                )
+                                View (frame: 11, shrink: 0) [
+                                    LucideIcon::new(Lucide::Check, ColorToken::OnPrimary).with_stroke(2.4)
+                                ]
                             }
                         }
                     }

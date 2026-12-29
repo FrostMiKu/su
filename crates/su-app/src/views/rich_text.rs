@@ -125,6 +125,7 @@ impl RichParagraph {
     }
 
     /// Logical screen origin recorded on the most recent paint pass.
+    #[cfg(test)]
     pub fn screen_origin(&self) -> Point {
         self.state.borrow().last_screen_origin
     }
@@ -233,7 +234,7 @@ fn map_visible_char_to_raw_byte(visible: &str, visible_char_idx: usize, raw: &st
 /// Estimate initial paragraph height before the first paint pass measures exact glyph layout.
 pub fn estimate_rich_height(spans: &[RichSpan], font_size: u16, approx_width_px: i32) -> i32 {
     let f = f32::from(font_size.max(11));
-    let line_h = (f * 1.48).ceil() as i32;
+    let line_h = (f * 1.36).ceil() as i32;
     let width = approx_width_px.max(120) as f32;
     let mut lines = 1i32;
     let mut cursor_x = 0.0f32;

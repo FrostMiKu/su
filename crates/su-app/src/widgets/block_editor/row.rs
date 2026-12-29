@@ -83,7 +83,7 @@ pub fn block_row(
                             max_rows: 16,
                             width: Dimension::FULL,
                             padding: (0, 0),
-                            bg_color: tokens::CANVAS,
+                            bg_color: Color::rgba(0, 0, 0, 0),
                             border_radius: 0,
                             focus_border_color: Color::rgba(0, 0, 0, 0),
                             cursor_color: ColorToken::Primary,
@@ -132,7 +132,11 @@ pub fn block_row(
                     bg_color: ColorToken::Primary
                 )
             }
-        } on DragEnter(|ev: event!(DragEnter)| {
+        } on HoverChanged(|ev: event!(HoverChanged)| {
+            if !show_source_page {
+                editor.set_hovered_block(block_id, ev.hovered);
+            }
+        }) on DragEnter(|ev: event!(DragEnter)| {
             if !show_source_page && ev.payload as i64 != block_id {
                 editor.set_drag_over_block(Some(block_id));
             }

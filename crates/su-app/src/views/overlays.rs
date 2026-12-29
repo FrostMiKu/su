@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::icons::ICON_CROSS;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
 use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
 use su_core::model::CoreCmd;
@@ -8,6 +7,7 @@ use crate::bridge::{CoreBus, accept_suggest_candidate};
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, DANGER_BTN, PRIMARY_BTN, SUBTLE_BTN};
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Dual-mode WikiLink (`[[`/`【【`) & Hashtag (`#`/`＃`) autocomplete popover card.
 ///
@@ -71,7 +71,9 @@ pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSu
                         ) [PointerFocus::Preserve] on Tap {
                             suggest.close();
                         } {
-                            Icon (ICON_CROSS, frame: 10, color: ColorToken::OnSurfaceVariant)
+                            View (frame: 12, shrink: 0) [
+                                LucideIcon::new(Lucide::X, ColorToken::OnSurfaceVariant)
+                            ]
                         }
                     }
 
@@ -355,7 +357,9 @@ pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
                     ) [PointerFocus::Preserve] on Tap {
                         state.dismiss_toast();
                     } {
-                        Icon (ICON_CROSS, frame: 10, color: tokens::CANVAS)
+                        View (frame: 12, shrink: 0) [
+                            LucideIcon::new(Lucide::X, tokens::CANVAS)
+                        ]
                     }
                 }
             }

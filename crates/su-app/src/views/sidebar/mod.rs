@@ -3,7 +3,6 @@ mod tabs;
 use std::path::PathBuf;
 
 use mirui::prelude::*;
-use mirui::ui::icons::{ICON_ARROW_LEFT, ICON_HOME, ICON_SQUARE};
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::slider::ValueChanged as SliderValueChanged;
 use mirui::ui::widgets::tabbar::SelectionChanged as TabSelectionChanged;
@@ -21,6 +20,7 @@ use crate::views::sidebar::tabs::{
 use crate::views::styles::{
     KBD_BADGE, SIDEBAR_FOOTER_BTN, SIDEBAR_NAV_BTN, SIDEBAR_SEARCH_BTN, search_shortcut_label,
 };
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Left navigation & index rail:
 /// Editorial brand mark, left-aligned search trigger with shortcut badge,
@@ -85,7 +85,7 @@ pub fn sidebar_panel(
                 }
             }
 
-            // Left-aligned Search Trigger with crisp shortcut badge (Cmd+K / Ctrl+K)
+            // Left-aligned Search Trigger with Lucide Search icon & shortcut badge
             Button (
                 style: SIDEBAR_SEARCH_BTN,
                 size: ButtonSize::Custom
@@ -93,12 +93,17 @@ pub fn sidebar_panel(
                 flush_and_exit_editor(&bus, &editor, &suggest);
                 let _ = nav.push(Route::Search);
             } {
-                Text (
-                    "搜索页面、笔记块…",
-                    font_size: 12,
-                    text_color: tokens::TEXT_FAINT,
-                    paragraph: ParagraphStyle::label_start()
-                )
+                Row (gap: 7, align: AlignItems::Center) {
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(Lucide::Search, tokens::TEXT_FAINT)
+                    ]
+                    Text (
+                        "搜索页面、笔记块…",
+                        font_size: 12,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
                 View (style: KBD_BADGE) {
                     Text (
                         search_shortcut_label(),
@@ -110,7 +115,7 @@ pub fn sidebar_panel(
                 }
             }
 
-            // Primary Workspace Navigation (left-aligned Icon + Label + Count)
+            // Primary Workspace Navigation (left-aligned Lucide Icon + Label + Count)
             Column (width: Dimension::FULL, gap: 3, shrink: 0) {
                 Button (
                     style: SIDEBAR_NAV_BTN,
@@ -131,17 +136,15 @@ pub fn sidebar_panel(
                     });
                 } {
                     Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
-                        Icon (
-                            ICON_HOME,
-                            frame: 14,
-                            color: ${
-                                if nav.is_empty() {
-                                    ColorToken::Primary
-                                } else {
-                                    ColorToken::OnSurfaceVariant
-                                }
-                            }
-                        )
+                        if ${ nav.is_empty() } {
+                            View (frame: 15, shrink: 0) [
+                                LucideIcon::new(Lucide::Calendar, ColorToken::Primary)
+                            ]
+                        } else {
+                            View (frame: 15, shrink: 0) [
+                                LucideIcon::new(Lucide::Calendar, ColorToken::OnSurfaceVariant)
+                            ]
+                        }
                         Text (
                             "今日日记",
                             grow: 1,
@@ -173,17 +176,15 @@ pub fn sidebar_panel(
                     let _ = nav.push(Route::AllPages);
                 } {
                     Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
-                        Icon (
-                            ICON_SQUARE,
-                            frame: 13,
-                            color: ${
-                                if matches!(nav.top(), Some(Route::AllPages)) {
-                                    ColorToken::Primary
-                                } else {
-                                    ColorToken::OnSurfaceVariant
-                                }
-                            }
-                        )
+                        if ${ matches!(nav.top(), Some(Route::AllPages)) } {
+                            View (frame: 15, shrink: 0) [
+                                LucideIcon::new(Lucide::Files, ColorToken::Primary)
+                            ]
+                        } else {
+                            View (frame: 15, shrink: 0) [
+                                LucideIcon::new(Lucide::Files, ColorToken::OnSurfaceVariant)
+                            ]
+                        }
                         Text (
                             "全部页面",
                             grow: 1,
@@ -216,11 +217,9 @@ pub fn sidebar_panel(
                         bus.send(CoreCmd::UndoRefactor { log_id: None });
                     } {
                         Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
-                            Icon (
-                                ICON_ARROW_LEFT,
-                                frame: 13,
-                                color: ColorToken::Tertiary
-                            )
+                            View (frame: 14, shrink: 0) [
+                                LucideIcon::new(Lucide::Undo2, ColorToken::Tertiary)
+                            ]
                             Text (
                                 "撤销上次重构",
                                 grow: 1,
@@ -355,16 +354,30 @@ pub fn sidebar_panel(
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
                     Button (
-                        text: "导出 Markdown",
                         style: SIDEBAR_FOOTER_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
                         bus.send(CoreCmd::ExportMarkdown {
                             output_dir: export_dir.clone(),
                         });
+                    } {
+                        Row (gap: 5, align: AlignItems::Center) {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::Download, ColorToken::OnSurfaceVariant)
+                            ]
+                            Text (
+                                "导出",
+                                font_size: 12,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                        }
                     }
 
                     Row (gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Moon, ColorToken::OnSurfaceVariant)
+                        ]
                         Text (
                             "夜砚",
                             font_size: 11,

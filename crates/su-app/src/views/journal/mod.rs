@@ -6,7 +6,7 @@ use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
-use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN};
+use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::block_editor::{block_ghost_line, block_row};
 
 /// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
@@ -183,85 +183,28 @@ fn journal_day_section(
                     )
                 }
 
-                block_ghost_line(
-                    bus.clone(),
-                    editor.clone(),
-                    suggest.clone(),
-                    ghost_page_name,
-                    state
+                walk ${
+                    let (last_id, is_empty) = state
                         .journal_days()
                         .into_iter()
                         .find(|d| d.page.id == page_id)
-                        .and_then(|d| d.blocks.last().map(|b| b.id)),
-                    if is_today {
-                        "点击此处继续写作…  输入 [[ 链接页面，输入 # 添加标签"
-                    } else {
-                        "点击此处补充内容…"
-                    },
-                )
-            }
-
-            // Incoming Backlinks referencing this date (aligned to prose column)
-            if ${
-                state
-                    .journal_days()
-                    .into_iter()
-                    .find(|d| d.page.id == page_id)
-                    .is_some_and(|d| !d.backlinks.is_empty())
-            } {
-                View (
-                    width: Dimension::FULL,
-                    padding: Padding {
-                        top: Dimension::px(4),
-                        right: Dimension::px(0),
-                        bottom: Dimension::px(0),
-                        left: Dimension::px(28),
-                    },
-                    shrink: 0
-                ) {
-                    Column (
-                        width: Dimension::FULL,
-                        padding: (14, 12),
-                        gap: 10,
-                        bg_color: tokens::CARD_BG,
-                        border: (tokens::HAIRLINE, 1),
-                        border_radius: 10,
-                        shrink: 0
-                    ) {
-                        Text (
-                            text: ${
-                                let count = state
-                                    .journal_days()
-                                    .into_iter()
-                                    .find(|d| d.page.id == page_id)
-                                    .map(|d| d.backlinks.len())
-                                    .unwrap_or(0);
-                                format!("反向链接 · {count}")
-                            },
-                            style: SECTION_LABEL
-                        )
-                        Column (width: Dimension::FULL, gap: 10, shrink: 0) {
-                            walk ${
-                                state
-                                    .journal_days()
-                                    .into_iter()
-                                    .find(|d| d.page.id == page_id)
-                                    .map(|d| d.backlinks)
-                                    .unwrap_or_default()
-                            } with bl by (bl.id, bl.updated_at) {
-                                block_row(
-                                    bus.clone(),
-                                    state.clone(),
-                                    bl,
-                                    editor.clone(),
-                                    suggest.clone(),
-                                    prefs.clone(),
-                                    nav.clone(),
-                                    true,
-                                )
-                            }
-                        }
-                    }
+                        .map(|d| (d.blocks.last().map(|b| b.id), d.blocks.is_empty()))
+                        .unwrap_or((None, true));
+                    vec![(last_id, is_empty)]
+                } with tail by tail {
+                    block_ghost_line(
+                        bus.clone(),
+                        editor.clone(),
+                        suggest.clone(),
+                        ghost_page_name.clone(),
+                        tail.0,
+                        tail.1,
+                        if is_today {
+                            "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签"
+                        } else {
+                            "点击此处开始写作…"
+                        },
+                    )
                 }
             }
         }

@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::{ButtonSize, Checkbox, ParagraphStyle, Placeholder, TextEditing};
 use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
@@ -7,10 +6,11 @@ use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
 use crate::bridge::{CoreBus, flush_and_exit_editor};
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
 use crate::theme::tokens;
-use crate::widgets::block_editor::on_single_line_key;
 use crate::views::styles::{
     DANGER_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN, TWO_LINE_SNIPPET,
 };
+use crate::widgets::block_editor::on_single_line_key;
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Editable page alias metadata panel.
 #[compose]
@@ -106,7 +106,9 @@ pub fn page_refactor_panel(
                         state.toggle_cascade_children();
                     } {
                         if ${ state.cascade_children() } {
-                            Icon (ICON_CHECK, frame: 11, color: ColorToken::OnPrimary)
+                            View (frame: 11, shrink: 0) [
+                                LucideIcon::new(Lucide::Check, ColorToken::OnPrimary).with_stroke(2.4)
+                            ]
                         }
                     }
                     Text (
@@ -130,7 +132,9 @@ pub fn page_refactor_panel(
                         state.toggle_keep_old_as_alias();
                     } {
                         if ${ state.keep_old_as_alias() } {
-                            Icon (ICON_CHECK, frame: 11, color: ColorToken::OnPrimary)
+                            View (frame: 11, shrink: 0) [
+                                LucideIcon::new(Lucide::Check, ColorToken::OnPrimary).with_stroke(2.4)
+                            ]
                         }
                     }
                     Text (

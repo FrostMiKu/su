@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::icons::{ICON_CIRCLE, ICON_STAR};
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::lazy_list::CreateCell;
 use mirui::ui::widgets::list_selection::Activated as ListActivated;
@@ -12,8 +11,9 @@ use su_core::model::CoreCmd;
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route};
 use crate::theme::tokens;
-use crate::widgets::block_editor::on_single_line_key;
 use crate::views::styles::{PANEL_CARD, PRIMARY_BTN, TWO_LINE_SNIPPET};
+use crate::widgets::block_editor::on_single_line_key;
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Global full-text FTS5 search view across all pages and blocks.
 #[compose]
@@ -271,9 +271,13 @@ fn page_directory_row(
                         .and_then(|id| state.all_pages().get_by_id(id))
                         .is_some_and(|p| p.pinned())
                 } {
-                    Icon (ICON_STAR, frame: 12, color: ColorToken::Tertiary)
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(Lucide::Star, ColorToken::Tertiary)
+                    ]
                 } else {
-                    Icon (ICON_CIRCLE, frame: 8, color: tokens::TEXT_FAINT)
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(Lucide::FileText, tokens::TEXT_FAINT)
+                    ]
                 }
                 Text (
                     text: ${

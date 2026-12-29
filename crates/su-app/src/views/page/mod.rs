@@ -1,7 +1,6 @@
 mod panels;
 
 use mirui::prelude::*;
-use mirui::ui::icons::ICON_STAR;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
 use su_core::model::{CoreCmd, format_page_heading};
@@ -14,6 +13,7 @@ use crate::views::page::panels::{
 };
 use crate::views::styles::{GHOST_BTN, HASHTAG_PILL, PANEL_CARD, SECTION_LABEL, SUBTLE_BTN};
 use crate::widgets::block_editor::{block_ghost_line, block_row};
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Unified Notion-style Page View for both standalone topic pages and calendar date pages.
 #[compose]
@@ -94,17 +94,15 @@ pub fn page_detail_view(
                                 }
                             } {
                                 Row (gap: 5, align: AlignItems::Center) {
-                                    Icon (
-                                        ICON_STAR,
-                                        frame: 12,
-                                        color: ${
-                                            if state.active_page().is_some_and(|d| d.page.pinned) {
-                                                ColorToken::Tertiary
-                                            } else {
-                                                ColorToken::OnSurfaceVariant
-                                            }
-                                        }
-                                    )
+                                    if ${ state.active_page().is_some_and(|d| d.page.pinned) } {
+                                        View (frame: 13, shrink: 0) [
+                                            LucideIcon::new(Lucide::Star, ColorToken::Tertiary)
+                                        ]
+                                    } else {
+                                        View (frame: 13, shrink: 0) [
+                                            LucideIcon::new(Lucide::Star, ColorToken::OnSurfaceVariant)
+                                        ]
+                                    }
                                     Text (
                                         text: ${
                                             if state.active_page().is_some_and(|d| d.page.pinned) {
@@ -168,19 +166,29 @@ pub fn page_detail_view(
                         )
                     }
 
-                    block_ghost_line(
-                        bus.clone(),
-                        editor.clone(),
-                        suggest.clone(),
-                        state
+                    walk ${
+                        let (pname, last_id, is_empty) = state
                             .active_page()
-                            .map(|d| d.page.name)
-                            .unwrap_or_else(|| ghost_fallback.clone()),
-                        state
-                            .active_page()
-                            .and_then(|d| d.blocks.last().map(|b| b.id)),
-                        "点击此处继续写作…  输入 [[ 链接页面，输入 # 添加标签",
-                    )
+                            .map(|d| {
+                                (
+                                    d.page.name,
+                                    d.blocks.last().map(|b| b.id),
+                                    d.blocks.is_empty(),
+                                )
+                            })
+                            .unwrap_or_else(|| (ghost_fallback.clone(), None, true));
+                        vec![(pname, last_id, is_empty)]
+                    } with tail by (tail.1, tail.2) {
+                        block_ghost_line(
+                            bus.clone(),
+                            editor.clone(),
+                            suggest.clone(),
+                            tail.0,
+                            tail.1,
+                            tail.2,
+                            "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签",
+                        )
+                    }
                 }
 
                 // Sub-path pages (e.g. 工作/架构 under 工作)

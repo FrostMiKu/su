@@ -11,7 +11,6 @@ use std::path::PathBuf;
 
 use mirui::anim::SMOOTH;
 use mirui::prelude::*;
-use mirui::ui::icons::{ICON_ARROW_LEFT, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_HOME};
 use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition};
 use mirui::ui::widgets::{
     ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged,
@@ -28,6 +27,7 @@ use crate::views::search::{all_pages_page, search_page};
 use crate::views::sidebar::sidebar_panel;
 use crate::views::styles::{CANVAS_HEADER, GHOST_BTN, KBD_BADGE, search_shortcut_label};
 use crate::widgets::block_editor::block_action_menu_popover;
+use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Root workspace shell:
 /// Persistent resizable `SplitPane` (left navigation & index rail + centered editorial canvas)
@@ -179,18 +179,10 @@ fn canvas_top_strip(
                 ) on Tap {
                     prefs.toggle_sidebar();
                 } {
-                    Row (gap: 5, align: AlignItems::Center) {
-                        Icon (
-                            path: ${
-                                if prefs.sidebar_open() {
-                                    ICON_CHEVRON_LEFT.path().clone()
-                                } else {
-                                    ICON_CHEVRON_RIGHT.path().clone()
-                                }
-                            },
-                            frame: 13,
-                            color: ColorToken::OnSurfaceVariant
-                        )
+                    Row (gap: 6, align: AlignItems::Center) {
+                        View (frame: 15, shrink: 0) [
+                            LucideIcon::new(Lucide::PanelLeft, ColorToken::OnSurfaceVariant)
+                        ]
                         if ${ !prefs.sidebar_open() } {
                             Text (
                                 "侧栏",
@@ -210,11 +202,9 @@ fn canvas_top_strip(
                         let _ = nav.pop();
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
-                            Icon (
-                                ICON_ARROW_LEFT,
-                                frame: 13,
-                                color: ColorToken::OnSurfaceVariant
-                            )
+                            View (frame: 14, shrink: 0) [
+                                LucideIcon::new(Lucide::ArrowLeft, ColorToken::OnSurfaceVariant)
+                            ]
                             Text (
                                 "返回",
                                 font_size: 12,
@@ -282,11 +272,9 @@ fn canvas_top_strip(
                         });
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
-                            Icon (
-                                ICON_HOME,
-                                frame: 13,
-                                color: ColorToken::Primary
-                            )
+                            View (frame: 14, shrink: 0) [
+                                LucideIcon::new(Lucide::Home, ColorToken::Primary)
+                            ]
                             Text (
                                 "回到今日",
                                 font_size: 12,
