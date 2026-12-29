@@ -5,9 +5,11 @@ mod state;
 mod trigger;
 
 pub use editor::{ActiveEditor, ActiveEditorHandle, LinkSuggest, LinkSuggestHandle};
-pub use items::Route;
+pub use items::{NAV_PATH_CAPACITY, Route};
 pub use prefs::UiPrefs;
-pub use state::{AppState, AppStateHandle};
+#[cfg(test)]
+pub use prefs::UiPrefsHandle;
+pub use state::{AppState, AppStateHandle, page_view_matches_route};
 pub use trigger::{detect_trigger, format_completion};
 
 use mirui::core::model::BindType;

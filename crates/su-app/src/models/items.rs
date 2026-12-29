@@ -4,6 +4,9 @@ use mirui::prelude::*;
 use mirui::ui::widgets::tree_view::{TreeNodeId, TreeRow, TreeSource};
 use su_core::model::{Page, TagTreeNode, format_journal_day, format_time_hm};
 
+/// Prepared navigation stack depth shared across runtime and tests.
+pub const NAV_PATH_CAPACITY: usize = 4096;
+
 /// NavigationStack routes pushed over the main infinite Journal stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -11,6 +14,15 @@ pub enum Route {
     Page(String),
     Search,
     AllPages,
+}
+
+impl Route {
+    pub fn page_name(&self) -> Option<&str> {
+        match self {
+            Self::Page(name) => Some(name.as_str()),
+            Self::Search | Self::AllPages => None,
+        }
+    }
 }
 
 /// Fixed-height card item for FTS5 search results (`LazyList`).

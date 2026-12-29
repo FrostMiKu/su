@@ -6,7 +6,7 @@ use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
-use su_core::model::{CoreCmd, CoreEvent};
+use su_core::model::{CoreCmd, CoreEvent, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
 use crate::models::{
@@ -62,10 +62,12 @@ pub fn bridge_tick(
     nav: model!(NavigationPath<Route>),
     commands: commands!(),
 ) {
-    // 1. Drain all ready background worker events without blocking
+    // 1. Keep active_page aligned with the authoritative nav route, then drain worker events
+    state.sync_active_page_with_route(expected_page_name(&nav).as_deref());
     while let Some(event) = worker.handle.try_recv() {
         apply_core_event(event, &bus, &state, &editor, &suggest, &nav);
     }
+    state.sync_active_page_with_route(expected_page_name(&nav).as_deref());
 
     // 2. Track active focused entity (for caret-anchored Popover) and auto-focus newly mounted block editors
     if editor.focused_editor_entity() != focus.focused {
@@ -118,7 +120,7 @@ pub fn bridge_tick(
         if let Some(block_id) = editor.editing_block_id() {
             let content = editor.edit_draft_text();
             bus.send(CoreCmd::UpdateBlock { block_id, content });
-            editor.mark_saved();
+            editor.mark_save_dispatched(block_id);
         }
     }
 
@@ -160,7 +162,7 @@ fn update_suggest_for_text(
     }
 }
 
-fn apply_core_event(
+pub(crate) fn apply_core_event(
     event: CoreEvent,
     bus: &CoreBusRef,
     state: &AppStateRef,
@@ -177,7 +179,8 @@ fn apply_core_event(
             state.apply_journal_stream(days, has_more_older, replace);
         }
         CoreEvent::PageLoaded(data) => {
-            state.apply_page_loaded(data);
+            let expected = expected_page_name(nav);
+            state.apply_page_loaded(data, expected.as_deref());
         }
         CoreEvent::BlockSaved {
             block,
@@ -186,18 +189,16 @@ fn apply_core_event(
         } => {
             if is_new && focus_after_create {
                 editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
+            } else if !is_new {
+                editor.ack_block_saved(block.id);
             }
-            if let Some(current) = state.active_page() {
-                bus.send(CoreCmd::LoadPage {
-                    page_name: current.page.name,
-                });
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage { page_name });
             }
         }
         CoreEvent::BlockDeleted { .. } => {
-            if let Some(current) = state.active_page() {
-                bus.send(CoreCmd::LoadPage {
-                    page_name: current.page.name,
-                });
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage { page_name });
             }
         }
         CoreEvent::SuggestResult {
@@ -245,20 +246,15 @@ fn apply_core_event(
         CoreEvent::RefactorCompleted { result } => {
             state.clear_pending_refactor();
             state.show_toast(ToastTone::Success, result.summary, Some(result.log_id), 5000);
-            if let Some(current) = state.active_page() {
-                bus.send(CoreCmd::LoadPage {
-                    page_name: current.page.name,
-                });
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage { page_name });
             }
         }
         CoreEvent::RefactorUndone { summary } => {
             state.show_toast(ToastTone::Info, format!("已撤销：{summary}"), None, 3500);
-            if let Some(current) = state.active_page() {
-                bus.send(CoreCmd::LoadPage {
-                    page_name: current.page.name,
-                });
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage { page_name });
             }
-            let _ = nav.len();
         }
         CoreEvent::ExportCompleted {
             output_dir,
@@ -301,7 +297,7 @@ pub fn flush_and_exit_editor(
         let content = editor.edit_draft_text();
         if content.trim().is_empty() {
             bus.send(CoreCmd::DeleteBlock { block_id });
-        } else if editor.is_dirty() {
+        } else if editor.has_unsaved_changes() {
             bus.send(CoreCmd::UpdateBlock {
                 block_id,
                 content: content.trim_end().to_string(),
@@ -309,6 +305,18 @@ pub fn flush_and_exit_editor(
         }
         editor.exit_inline_edit();
     }
+}
+
+/// Application lifecycle Quit handler: flushes any unsaved inline editor draft to the
+/// background SQLite worker before `SuWorkerHandle` sends `CoreCmd::Shutdown` and joins.
+#[event]
+pub fn on_app_quit(
+    _ev: event!(mirui::input::event::lifecycle::Quit),
+    bus: model!(CoreBus),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+) {
+    flush_and_exit_editor(&bus, &editor, &suggest);
 }
 
 /// Create a new block on `page_name` (after `after_block_id` if given) and focus it immediately.
@@ -350,18 +358,21 @@ pub fn split_and_focus_block(
     });
 }
 
-/// Insert a chosen autocomplete candidate into the active block draft.
+/// Insert a chosen autocomplete candidate into the active block draft and return
+/// the new UTF-8 byte offset right at the end of the inserted link/tag.
 pub fn accept_suggest_candidate(
     editor: &ActiveEditorRef,
     suggest: &LinkSuggestRef,
     page_name: &str,
-) {
+) -> usize {
     let mode = suggest.mode();
     let start = suggest.trigger_start_byte();
     let end = suggest.trigger_end_byte();
     let replacement = format_completion(mode, page_name);
     editor.apply_completion(start, end, &replacement);
+    let new_cursor = editor.cursor_byte();
     suggest.close();
+    new_cursor
 }
 
 /// Global `KeymapPlugin` event handler (`Cmd/Ctrl + K` Search, `Cmd/Ctrl + \` or `B` Toggle Sidebar).
@@ -386,6 +397,12 @@ pub fn on_keymap(
     }
 }
 
+/// Single source of truth for the page name expected by the current navigation route.
+pub fn expected_page_name(nav: &NavPathRef) -> Option<String> {
+    nav.top()
+        .and_then(|route| route.page_name().map(str::to_string))
+}
+
 /// Unified navigation helper: opens any Page (journal date page or topic page).
 pub fn open_page(
     bus: &CoreBusRef,
@@ -399,8 +416,49 @@ pub fn open_page(
         return;
     }
     flush_and_exit_editor(bus, editor, suggest);
-    bus.send(CoreCmd::LoadPage {
-        page_name: trimmed.clone(),
+    let _ = nav.push(Route::Page(trimmed.clone()));
+    bus.send(CoreCmd::LoadPage { page_name: trimmed });
+}
+
+/// Pop the top route and load the newly exposed destination so header and body stay in sync.
+pub fn navigate_back(
+    bus: &CoreBusRef,
+    state: &AppStateRef,
+    nav: &NavPathRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+) {
+    flush_and_exit_editor(bus, editor, suggest);
+    let _ = nav.pop();
+    let target = expected_page_name(nav);
+    state.sync_active_page_with_route(target.as_deref());
+    match target {
+        Some(page_name) => {
+            bus.send(CoreCmd::LoadPage { page_name });
+        }
+        None if nav.is_empty() => {
+            bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+            bus.send(CoreCmd::LoadSidebarData {
+                focus_day: today_journal_day(),
+            });
+        }
+        None => {}
+    }
+}
+
+/// Return directly to today's Journal stream, clearing stacked routes and stale page state.
+pub fn navigate_home(
+    bus: &CoreBusRef,
+    state: &AppStateRef,
+    nav: &NavPathRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+) {
+    flush_and_exit_editor(bus, editor, suggest);
+    let _ = nav.clear();
+    state.clear_active_page();
+    bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+    bus.send(CoreCmd::LoadSidebarData {
+        focus_day: today_journal_day(),
     });
-    let _ = nav.push(Route::Page(trimmed));
 }

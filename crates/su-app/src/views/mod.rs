@@ -15,9 +15,7 @@ use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition}
 use mirui::ui::widgets::{
     ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged,
 };
-use su_core::model::{CoreCmd, today_journal_day};
-
-use crate::bridge::{CoreBus, flush_and_exit_editor};
+use crate::bridge::{CoreBus, flush_and_exit_editor, navigate_back, navigate_home};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::journal::journal_page;
@@ -80,6 +78,7 @@ pub fn app_shell(
                 Column (grow: 1, height: Dimension::FULL, bg_color: tokens::CANVAS) {
                     canvas_top_strip(
                         bus.clone(),
+                        state.clone(),
                         editor.clone(),
                         suggest.clone(),
                         prefs.clone(),
@@ -161,6 +160,7 @@ fn create_route_page(
 #[compose]
 fn canvas_top_strip(
     bus: model!(CoreBus),
+    state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
     prefs: model!(UiPrefs),
@@ -199,7 +199,7 @@ fn canvas_top_strip(
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
-                        let _ = nav.pop();
+                        navigate_back(&bus, &state, &nav, &editor, &suggest);
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
                             View (frame: 14, shrink: 0) [
@@ -264,12 +264,7 @@ fn canvas_top_strip(
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
-                        flush_and_exit_editor(&bus, &editor, &suggest);
-                        let _ = nav.clear();
-                        bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
-                        bus.send(CoreCmd::LoadSidebarData {
-                            focus_day: today_journal_day(),
-                        });
+                        navigate_home(&bus, &state, &nav, &editor, &suggest);
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
                             View (frame: 14, shrink: 0) [

@@ -9,9 +9,9 @@ use mirui::ui::widgets::tabbar::SelectionChanged as TabSelectionChanged;
 use mirui::ui::widgets::{
     ButtonSize, ParagraphStyle, Slider, Switch, TabBar, TabContent,
 };
-use su_core::model::{CoreCmd, today_journal_day};
+use su_core::model::CoreCmd;
 
-use crate::bridge::{CoreBus, flush_and_exit_editor};
+use crate::bridge::{CoreBus, flush_and_exit_editor, navigate_home};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::sidebar::tabs::{
@@ -128,12 +128,7 @@ pub fn sidebar_panel(
                         }
                     }
                 ) on Tap {
-                    flush_and_exit_editor(&bus, &editor, &suggest);
-                    let _ = nav.clear();
-                    bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
-                    bus.send(CoreCmd::LoadSidebarData {
-                        focus_day: today_journal_day(),
-                    });
+                    navigate_home(&bus, &state, &nav, &editor, &suggest);
                 } {
                     Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
                         if ${ nav.is_empty() } {
@@ -221,7 +216,7 @@ pub fn sidebar_panel(
                                 LucideIcon::new(Lucide::Undo2, ColorToken::Tertiary)
                             ]
                             Text (
-                                "撤销上次重构",
+                                "撤销上次批量修改",
                                 grow: 1,
                                 font_size: 12,
                                 text_color: ColorToken::Tertiary,

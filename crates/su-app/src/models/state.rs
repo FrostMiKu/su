@@ -99,24 +99,24 @@ impl Default for AppState {
             has_more_older: false,
             active_page: None,
             page_settings_open: false,
-            search_hits: ModelList::with_capacity(256).into(),
+            search_hits: ModelList::new().into(),
             search_hits_len: 0,
             search_query: search_query.into(),
             last_search_revision: 0,
             search_request_seq: 0,
             new_page_input: new_page_input.into(),
-            day_pages: ModelList::with_capacity(128).into(),
+            day_pages: ModelList::new().into(),
             day_pages_len: 0,
-            all_pages: ModelList::with_capacity(2048).into(),
+            all_pages: ModelList::new().into(),
             all_pages_len: 0,
-            tag_rows: ModelList::with_capacity(1024).into(),
+            tag_rows: ModelList::new().into(),
             tag_rows_len: 0,
             tag_tree_store: TagTreeStore::default(),
             tag_projection: TreeProjection::with_capacity(256),
             focus_day: today_journal_day(),
-            on_this_day: ModelList::with_capacity(128).into(),
+            on_this_day: ModelList::new().into(),
             on_this_day_len: 0,
-            active_days: ModelList::with_capacity(128).into(),
+            active_days: ModelList::new().into(),
             active_days_len: 0,
             recent_refactors: Vec::new(),
             page_aliases_doc: page_aliases_doc.into(),
@@ -230,7 +230,19 @@ impl AppState {
         blocks.get(target).cloned()
     }
 
-    pub fn apply_page_loaded(&mut self, view: PageViewData) {
+    /// Apply an incoming `PageLoaded` payload strictly when it matches the authoritative
+    /// `expected_page_name` derived from the active route; stale responses are ignored.
+    pub fn apply_page_loaded(
+        &mut self,
+        view: PageViewData,
+        expected_page_name: Option<&str>,
+    ) {
+        let Some(expected) = expected_page_name else {
+            return;
+        };
+        if !page_view_matches_route(&view, expected) {
+            return;
+        }
         let same_page = matches!(&self.active_page, Some(cur) if cur.page.name == view.page.name);
         if !same_page {
             self.page_settings_open = false;
@@ -239,6 +251,23 @@ impl AppState {
         let _ = self.page_aliases_doc.set_text(&aliases_csv);
         let _ = self.rename_input_doc.set_text(&view.page.name);
         self.active_page = Some(view);
+    }
+
+    /// Clear `active_page` whenever it no longer matches the current route target.
+    pub fn sync_active_page_with_route(&mut self, expected_page_name: Option<&str>) {
+        let matches_current = match (&self.active_page, expected_page_name) {
+            (Some(cur), Some(expected)) => page_view_matches_route(cur, expected),
+            _ => false,
+        };
+        if self.active_page.is_some() && !matches_current {
+            self.active_page = None;
+            self.page_settings_open = false;
+        }
+    }
+
+    pub fn clear_active_page(&mut self) {
+        self.active_page = None;
+        self.page_settings_open = false;
     }
 
     pub fn toggle_page_settings(&mut self) {
@@ -259,11 +288,7 @@ impl AppState {
                 snippet: h.snippet,
             })
             .collect();
-        self.search_hits_len = models.len();
-        self.search_hits.clear();
-        for item in models {
-            let _ = self.search_hits.try_push(item);
-        }
+        self.search_hits_len = replace_model_list(&mut self.search_hits, models);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -287,11 +312,7 @@ impl AppState {
                 preview: b.content.replace('\n', " "),
             })
             .collect();
-        self.on_this_day_len = otd_models.len();
-        self.on_this_day.clear();
-        for item in otd_models {
-            let _ = self.on_this_day.try_push(item);
-        }
+        self.on_this_day_len = replace_model_list(&mut self.on_this_day, otd_models);
 
         let day_summary_models: Vec<CalendarDayItem> = active_days
             .into_iter()
@@ -304,31 +325,19 @@ impl AppState {
                 },
             })
             .collect();
-        self.active_days_len = day_summary_models.len();
-        self.active_days.clear();
-        for item in day_summary_models {
-            let _ = self.active_days.try_push(item);
-        }
+        self.active_days_len = replace_model_list(&mut self.active_days, day_summary_models);
 
         let day_models: Vec<PageRowItem> = day_pages
             .into_iter()
             .map(PageRowItem::from_page)
             .collect();
-        self.day_pages_len = day_models.len();
-        self.day_pages.clear();
-        for item in day_models {
-            let _ = self.day_pages.try_push(item);
-        }
+        self.day_pages_len = replace_model_list(&mut self.day_pages, day_models);
 
         let all_models: Vec<PageRowItem> = all_pages
             .into_iter()
             .map(PageRowItem::from_page)
             .collect();
-        self.all_pages_len = all_models.len();
-        self.all_pages.clear();
-        for item in all_models {
-            let _ = self.all_pages.try_push(item);
-        }
+        self.all_pages_len = replace_model_list(&mut self.all_pages, all_models);
 
         self.tag_tree_store.rebuild_from(&tag_tree);
         self.rebuild_tag_projection();
@@ -367,11 +376,7 @@ impl AppState {
             .iter()
             .filter_map(|r| self.tag_tree_store.to_row_item(*r))
             .collect();
-        self.tag_rows_len = rows.len();
-        self.tag_rows.clear();
-        for item in rows {
-            let _ = self.tag_rows.try_push(item);
-        }
+        self.tag_rows_len = replace_model_list(&mut self.tag_rows, rows);
     }
 
     pub fn last_search_revision(&self) -> u64 {
@@ -433,4 +438,30 @@ impl AppState {
             self.toast_undo_log_id = None;
         }
     }
+}
+
+/// Single source of truth for whether a loaded `PageViewData` matches the expected route
+/// target (either by canonical page name or one of its resolved aliases).
+pub fn page_view_matches_route(view: &PageViewData, expected_page_name: &str) -> bool {
+    let target = expected_page_name.trim();
+    view.page.name == target || view.page.aliases.iter().any(|alias| alias == target)
+}
+
+/// Replace all entries of a `ModelList`, dynamically reserving capacity on demand so
+/// items are preserved regardless of collection size.
+fn replace_model_list<M: mirui::core::model::Model>(
+    list: &mut ModelList<M>,
+    items: Vec<M>,
+) -> usize {
+    list.clear();
+    if items.len() > list.capacity() {
+        let _ = list.reserve(items.len());
+    }
+    let mut count = 0usize;
+    for item in items {
+        if list.try_push(item).is_ok() {
+            count += 1;
+        }
+    }
+    count
 }

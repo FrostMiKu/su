@@ -3,7 +3,6 @@ use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use su_core::model::{SuggestItem, SuggestMode};
 
-pub const DEFAULT_DRAFT_CAPACITY: usize = 16 * 1024;
 pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 
 /// Active unified block editor state across the entire document workspace.
@@ -29,6 +28,8 @@ pub struct ActiveEditor {
     pub debounce_remaining_ms: u32,
     pub autosave_due: bool,
     pub last_edit_revision: u64,
+    pub edit_seq: u64,
+    pub in_flight_save: Option<(i64, u64)>,
     #[observe]
     pub drag_over_block_id: Option<i64>,
     #[observe]
@@ -40,8 +41,7 @@ pub struct ActiveEditor {
 
 impl Default for ActiveEditor {
     fn default() -> Self {
-        let mut edit_draft = TextDocument::new();
-        let _ = edit_draft.set_capacity(DEFAULT_DRAFT_CAPACITY);
+        let mut edit_draft = TextDocument::indexed();
         edit_draft.enable_history(HistoryLimits::EDITOR_DEFAULT);
         Self {
             edit_draft: edit_draft.into(),
@@ -56,6 +56,8 @@ impl Default for ActiveEditor {
             debounce_remaining_ms: 0,
             autosave_due: false,
             last_edit_revision: 0,
+            edit_seq: 0,
+            in_flight_save: None,
             drag_over_block_id: None,
             hovered_block_id: None,
             block_menu_target: None,
@@ -83,10 +85,6 @@ impl ActiveEditor {
         content: &str,
         cursor_byte: usize,
     ) {
-        let needed = (content.len() + 4096).max(DEFAULT_DRAFT_CAPACITY);
-        if self.edit_draft.capacity().is_some_and(|c| c < needed) {
-            let _ = self.edit_draft.set_capacity(needed);
-        }
         self.edit_draft.disable_history();
         let _ = self.edit_draft.set_text(content);
         self.edit_draft.enable_history(HistoryLimits::EDITOR_DEFAULT);
@@ -102,6 +100,7 @@ impl ActiveEditor {
         self.is_dirty = false;
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
+        self.in_flight_save = None;
         self.last_edit_revision = self.edit_draft.revision();
     }
 
@@ -111,9 +110,11 @@ impl ActiveEditor {
         self.editing_block_id = None;
         self.editing_page_name = None;
         self.pending_focus_block = None;
+        self.pending_focus_byte = None;
         self.is_dirty = false;
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
+        self.in_flight_save = None;
         self.last_edit_revision = self.edit_draft.revision();
     }
 
@@ -143,15 +144,46 @@ impl ActiveEditor {
     }
 
     pub fn mark_edited(&mut self) {
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         self.is_dirty = true;
         self.debounce_remaining_ms = AUTOSAVE_DEBOUNCE_MS;
         self.autosave_due = false;
     }
 
-    pub fn mark_saved(&mut self) {
-        self.is_dirty = false;
+    /// Record that an `UpdateBlock` command was dispatched for the current edit sequence
+    /// while keeping `is_dirty` true until `ack_block_saved` confirms persistence.
+    pub fn mark_save_dispatched(&mut self, block_id: i64) {
+        self.in_flight_save = Some((block_id, self.edit_seq));
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
+    }
+
+    /// Acknowledge a persisted `CoreEvent::BlockSaved` (`is_new == false`) for `block_id`.
+    /// Clears `is_dirty` strictly when the acknowledged save covers the latest draft state.
+    pub fn ack_block_saved(&mut self, block_id: i64) {
+        if self.editing_block_id == Some(block_id)
+            && self.in_flight_save == Some((block_id, self.edit_seq))
+            && self.edit_draft.revision() == self.last_edit_revision
+        {
+            self.is_dirty = false;
+            self.in_flight_save = None;
+            self.debounce_remaining_ms = 0;
+            self.autosave_due = false;
+        }
+    }
+
+    /// Returns true when the active editor has edits not yet acknowledged as saved,
+    /// including edits made on the current frame before `bridge_tick` observes the revision.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.editing_block_id.is_some()
+            && (self.is_dirty || self.edit_draft.revision() != self.last_edit_revision)
+    }
+
+    /// Returns true while a debounce countdown or due autosave needs active frame pacing.
+    pub fn needs_debounce_tick(&self) -> bool {
+        self.editing_block_id.is_some()
+            && self.is_dirty
+            && (self.debounce_remaining_ms > 0 || self.autosave_due)
     }
 
     pub fn last_edit_revision(&self) -> u64 {
@@ -248,21 +280,21 @@ impl ActiveEditor {
         self.block_menu_anchor
     }
 
-    /// Apply an autocomplete insertion into the active block draft.
+    /// Apply an autocomplete insertion into the active block draft and schedule
+    /// syncing the live `TextEditing` caret to the end of the inserted link.
     pub fn apply_completion(&mut self, start: usize, end: usize, replacement: &str) {
         let current_len = self.edit_draft.len();
-        let needed = current_len + replacement.len() + 1024;
-        if self.edit_draft.capacity().is_some_and(|c| c < needed) {
-            let _ = self
-                .edit_draft
-                .set_capacity(needed.max(DEFAULT_DRAFT_CAPACITY));
-        }
         let safe_end = end.min(current_len);
         let safe_start = start.min(safe_end);
         let _ = self.edit_draft.replace(safe_start..safe_end, replacement);
-        self.cursor_byte = safe_start + replacement.len();
+        let new_cursor = safe_start + replacement.len();
+        self.cursor_byte = new_cursor;
+        self.pending_focus_block = self.editing_block_id;
+        self.pending_focus_byte = Some(new_cursor);
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         self.is_dirty = true;
         self.debounce_remaining_ms = AUTOSAVE_DEBOUNCE_MS;
+        self.autosave_due = false;
         self.last_edit_revision = self.edit_draft.revision();
     }
 }

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{Checkbox, ParagraphStyle};
@@ -7,7 +9,9 @@ use su_core::parser::toggle_task_checkbox;
 use crate::bridge::{CoreBus, flush_and_exit_editor, open_page};
 use crate::models::{ActiveEditor, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
-use crate::views::rich_text::{RichAction, RichParagraph, estimate_rich_height};
+use crate::views::rich_text::{
+    LocatedMarkdownBlock, RichAction, RichParagraph, estimate_rich_height, locate_markdown_blocks,
+};
 use crate::views::styles::BODY_PARAGRAPH;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
@@ -27,9 +31,10 @@ pub fn markdown_blocks_view(
     let block_id = block.id;
     let page_name = block.page_name;
     let raw_content = block.content;
+    let located_nodes = locate_markdown_blocks(block.markdown, &raw_content);
     ui! {
         Column (width: Dimension::FULL, gap: 4, shrink: 0) {
-            walk block.markdown with node {
+            walk located_nodes with node {
                 markdown_block_node(
                     node,
                     block_id,
@@ -50,7 +55,7 @@ pub fn markdown_blocks_view(
 #[compose]
 #[allow(clippy::too_many_arguments)]
 fn markdown_block_node(
-    node: MarkdownBlock,
+    located: LocatedMarkdownBlock,
     block_id: i64,
     page_name: String,
     raw_content: String,
@@ -61,13 +66,14 @@ fn markdown_block_node(
     nav: model!(NavigationPath<Route>),
     approx_width_px: i32,
 ) -> Entity {
-    let body_size = prefs.body_font_size();
-    match node {
+    let source_range = located.source_range;
+    let children = located.children;
+    match located.block {
         MarkdownBlock::Heading { level, spans } => {
-            let font_size = match level {
-                1 => body_size.saturating_add(6),
-                2 => body_size.saturating_add(4),
-                _ => body_size.saturating_add(2),
+            let font_size_delta: u16 = match level {
+                1 => 6,
+                2 => 4,
+                _ => 2,
             };
             let top_pad = match level {
                 1 => 4,
@@ -87,17 +93,19 @@ fn markdown_block_node(
                 ) {
                     interactive_rich_paragraph(
                         spans,
-                        font_size,
+                        font_size_delta,
                         true,
                         false,
                         false,
                         approx_width_px,
+                        source_range,
                         block_id,
                         page_name,
                         raw_content,
                         bus,
                         editor,
                         suggest,
+                        prefs,
                         nav,
                     )
                 }
@@ -107,22 +115,24 @@ fn markdown_block_node(
             ui! {
                 interactive_rich_paragraph(
                     spans,
-                    body_size,
+                    0,
                     false,
                     false,
                     false,
                     approx_width_px,
+                    source_range,
                     block_id,
                     page_name,
                     raw_content,
                     bus,
                     editor,
                     suggest,
+                    prefs,
                     nav,
                 )
             }
         }
-        MarkdownBlock::BlockQuote { blocks } => {
+        MarkdownBlock::BlockQuote { .. } => {
             let inner_w = (approx_width_px - 22).max(160);
             ui! {
                 Row (
@@ -147,7 +157,7 @@ fn markdown_block_node(
                         bg_color: tokens::THREAD
                     )
                     Column (width: Dimension::FULL, gap: 4, shrink: 0) {
-                        walk blocks with inner {
+                        walk children with inner {
                             markdown_block_node(
                                 inner,
                                 block_id,
@@ -168,7 +178,6 @@ fn markdown_block_node(
         MarkdownBlock::BulletItem { depth, spans } => {
             let indent = i32::from(depth) * 18;
             let inner_w = (approx_width_px - indent - 20).max(160);
-            let dot_top = (i32::from(body_size) / 2).max(6);
             ui! {
                 Row (
                     width: Dimension::FULL,
@@ -184,12 +193,9 @@ fn markdown_block_node(
                 ) {
                     View (
                         width: 12,
-                        padding: Padding {
-                            top: Dimension::px(dot_top),
-                            right: Dimension::px(0),
-                            bottom: Dimension::px(0),
-                            left: Dimension::px(3),
-                        },
+                        height: ${ (i32::from(prefs.body_font_size()) * 4 / 3).max(16) },
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center,
                         shrink: 0
                     ) {
                         View (
@@ -202,17 +208,19 @@ fn markdown_block_node(
                     View (grow: 1.0, shrink: 1) {
                         interactive_rich_paragraph(
                             spans,
-                            body_size,
+                            0,
                             false,
                             false,
                             false,
                             inner_w,
+                            source_range,
                             block_id,
                             page_name,
                             raw_content,
                             bus,
                             editor,
                             suggest,
+                            prefs,
                             nav,
                         )
                     }
@@ -253,7 +261,7 @@ fn markdown_block_node(
                         Text (
                             marker,
                             font: FontToken::Mono,
-                            font_size: body_size.saturating_sub(2).max(11),
+                            font_size: ${ prefs.body_font_size().saturating_sub(2).max(11) },
                             text_color: tokens::TEXT_FAINT,
                             paragraph: ParagraphStyle::label_start()
                         )
@@ -261,17 +269,19 @@ fn markdown_block_node(
                     View (grow: 1.0, shrink: 1) {
                         interactive_rich_paragraph(
                             spans,
-                            body_size,
+                            0,
                             false,
                             false,
                             false,
                             inner_w,
+                            source_range,
                             block_id,
                             page_name,
                             raw_content,
                             bus,
                             editor,
                             suggest,
+                            prefs,
                             nav,
                         )
                     }
@@ -344,17 +354,19 @@ fn markdown_block_node(
                     View (grow: 1.0, shrink: 1) {
                         interactive_rich_paragraph(
                             spans,
-                            body_size,
+                            0,
                             false,
                             checked,
                             checked,
                             inner_w,
+                            source_range,
                             block_id,
                             page_name,
                             raw_content,
                             bus,
                             editor,
                             suggest,
+                            prefs,
                             nav,
                         )
                     }
@@ -388,7 +400,7 @@ fn markdown_block_node(
                         code,
                         width: Dimension::FULL,
                         font: FontToken::Mono,
-                        font_size: body_size.saturating_sub(2).max(12),
+                        font_size: ${ prefs.body_font_size().saturating_sub(2).max(12) },
                         text_color: ColorToken::OnSurface,
                         paragraph: BODY_PARAGRAPH
                     )
@@ -416,33 +428,38 @@ fn markdown_block_node(
 #[allow(clippy::too_many_arguments)]
 fn interactive_rich_paragraph(
     spans: Vec<RichSpan>,
-    font_size: u16,
+    font_size_delta: u16,
     base_bold: bool,
     muted: bool,
     strikethrough: bool,
     approx_width_px: i32,
+    source_range: Range<usize>,
     block_id: i64,
     page_name: String,
     raw_content: String,
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
-    let initial_h = estimate_rich_height(&spans, font_size, approx_width_px);
-    let rich = RichParagraph::new(spans, font_size, base_bold, muted, strikethrough);
+    let initial_size = prefs.body_font_size().saturating_add(font_size_delta);
+    let initial_h = estimate_rich_height(&spans, initial_size, approx_width_px);
+    let rich = RichParagraph::new(spans, initial_size, base_bold, muted, strikethrough);
     let rich_hit = rich.clone();
 
     ui! {
         View (
             width: Dimension::FULL,
             height: initial_h,
+            font_size: ${ prefs.body_font_size().saturating_add(font_size_delta) },
             shrink: 0
         ) [rich] on Tap(|ev: event!(Tap)| {
             if let Some(RichAction::OpenPage(target)) = rich_hit.hit_test(ev.x, ev.y) {
                 open_page(&bus, &nav, &editor, &suggest, target);
             } else {
-                let caret_byte = rich_hit.caret_byte_at(ev.x, ev.y, &raw_content);
+                let caret_byte =
+                    rich_hit.caret_byte_at_range(ev.x, ev.y, &raw_content, source_range.clone());
                 flush_and_exit_editor(&bus, &editor, &suggest);
                 editor.begin_edit_block_at(block_id, &page_name, &raw_content, caret_byte);
             }

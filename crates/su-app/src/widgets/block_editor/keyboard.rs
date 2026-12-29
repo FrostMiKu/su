@@ -107,7 +107,16 @@ pub fn on_editor_key(
             }
             Some(PhysicalKey::Tab) => {
                 if let Some(name) = suggest.selected_page_name() {
-                    accept_suggest_candidate(&editor, &suggest, &name);
+                    let pos = accept_suggest_candidate(&editor, &suggest, &name);
+                    if let Some(mut te) = editors.get(node) {
+                        let clamped = pos.min(te.len());
+                        let _ = te.set_selection(TextSelection {
+                            anchor: clamped,
+                            cursor: clamped,
+                        });
+                        editor.update_cursor(clamped);
+                        editor.clear_pending_focus();
+                    }
                     return true;
                 }
             }

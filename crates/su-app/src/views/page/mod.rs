@@ -3,10 +3,12 @@ mod panels;
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
-use su_core::model::{CoreCmd, format_page_heading};
+use su_core::model::{CoreCmd, PageViewData, format_page_heading};
 
 use crate::bridge::{CoreBus, open_page};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{
+    ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs, page_view_matches_route,
+};
 use crate::theme::tokens;
 use crate::views::page::panels::{
     page_aliases_panel, page_refactor_panel, parse_aliases_csv, unlinked_mentions_panel,
@@ -14,6 +16,12 @@ use crate::views::page::panels::{
 use crate::views::styles::{GHOST_BTN, HASHTAG_PILL, PANEL_CARD, SECTION_LABEL, SUBTLE_BTN};
 use crate::widgets::block_editor::{block_ghost_line, block_row};
 use crate::widgets::lucide::{Lucide, LucideIcon};
+
+fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
+    state
+        .active_page()
+        .filter(|d| page_view_matches_route(d, requested_name))
+}
 
 /// Unified Notion-style Page View for both standalone topic pages and calendar date pages.
 #[compose]
@@ -26,8 +34,21 @@ pub fn page_detail_view(
     nav: model!(NavigationPath<Route>),
     requested_name: String,
 ) -> Entity {
-    let title_fallback = requested_name.clone();
-    let ghost_fallback = requested_name.clone();
+    let title_req = requested_name.clone();
+    let count_req = requested_name.clone();
+    let pin_tap_req = requested_name.clone();
+    let pin_icon_req = requested_name.clone();
+    let pin_text_req = requested_name.clone();
+    let manage_btn_req = requested_name.clone();
+    let settings_req = requested_name.clone();
+    let blocks_req = requested_name.clone();
+    let ghost_req = requested_name.clone();
+    let children_vis_req = requested_name.clone();
+    let children_req = requested_name.clone();
+    let bl_count_req = requested_name.clone();
+    let bl_empty_req = requested_name.clone();
+    let bl_list_req = requested_name.clone();
+    let mention_req = requested_name.clone();
     ui! {
         Scroll (
             grow: 1.0,
@@ -43,10 +64,9 @@ pub fn page_detail_view(
                         Column (gap: 2, shrink: 1) {
                             Text (
                                 text: ${
-                                    state
-                                        .active_page()
+                                    active_page_for(&state, &title_req)
                                         .map(|d| format_page_heading(&d.page.name, d.page.journal_day))
-                                        .unwrap_or_else(|| title_fallback.clone())
+                                        .unwrap_or_else(|| title_req.clone())
                                 },
                                 font_size: 24,
                                 text_color: ColorToken::OnSurface,
@@ -54,8 +74,7 @@ pub fn page_detail_view(
                             )
                             Text (
                                 text: ${
-                                    state
-                                        .active_page()
+                                    active_page_for(&state, &count_req)
                                         .map(|d| {
                                             format!(
                                                 "{} 条正文  ·  {} 条反向链接",
@@ -76,7 +95,7 @@ pub fn page_detail_view(
                                 style: SUBTLE_BTN,
                                 size: ButtonSize::Compact
                             ) on Tap {
-                                if let Some(view) = state.active_page() {
+                                if let Some(view) = active_page_for(&state, &pin_tap_req) {
                                     if view.page.id > 0 {
                                         let aliases = parse_aliases_csv(
                                             &state.page_aliases_doc().read(|s| s.to_string()),
@@ -94,7 +113,7 @@ pub fn page_detail_view(
                                 }
                             } {
                                 Row (gap: 5, align: AlignItems::Center) {
-                                    if ${ state.active_page().is_some_and(|d| d.page.pinned) } {
+                                    if ${ active_page_for(&state, &pin_icon_req).is_some_and(|d| d.page.pinned) } {
                                         View (frame: 13, shrink: 0) [
                                             LucideIcon::new(Lucide::Star, ColorToken::Tertiary)
                                         ]
@@ -105,7 +124,7 @@ pub fn page_detail_view(
                                     }
                                     Text (
                                         text: ${
-                                            if state.active_page().is_some_and(|d| d.page.pinned) {
+                                            if active_page_for(&state, &pin_text_req).is_some_and(|d| d.page.pinned) {
                                                 "已置顶"
                                             } else {
                                                 "置顶"
@@ -118,7 +137,7 @@ pub fn page_detail_view(
                                 }
                             }
 
-                            if ${ state.active_page().is_some_and(|d| d.page.id > 0) } {
+                            if ${ active_page_for(&state, &manage_btn_req).is_some_and(|d| d.page.id > 0) } {
                                 Button (
                                     text: ${
                                         if state.page_settings_open() {
@@ -139,7 +158,7 @@ pub fn page_detail_view(
                 }
 
                 // Collapsible Page Management (Aliases + Global Rename / Merge / Delete Links)
-                if ${ state.page_settings_open() && state.active_page().is_some_and(|d| d.page.id > 0) } {
+                if ${ state.page_settings_open() && active_page_for(&state, &settings_req).is_some_and(|d| d.page.id > 0) } {
                     Column (width: Dimension::FULL, gap: 12, shrink: 0) {
                         page_aliases_panel(bus.clone(), state.clone())
                         page_refactor_panel(bus.clone(), state.clone(), editor.clone(), suggest.clone())
@@ -149,8 +168,7 @@ pub fn page_detail_view(
                 // Continuous Notion-style own blocks + ghost writer line
                 Column (width: Dimension::FULL, gap: 6, shrink: 0) {
                     walk ${
-                        state
-                            .active_page()
+                        active_page_for(&state, &blocks_req)
                             .map(|d| d.blocks)
                             .unwrap_or_default()
                     } with blk by (blk.id, if editor.editing_block_id() == Some(blk.id) { 0 } else { blk.updated_at }) {
@@ -167,8 +185,7 @@ pub fn page_detail_view(
                     }
 
                     walk ${
-                        let (pname, last_id, is_empty) = state
-                            .active_page()
+                        let (pname, last_id, is_empty) = active_page_for(&state, &ghost_req)
                             .map(|d| {
                                 (
                                     d.page.name,
@@ -176,7 +193,7 @@ pub fn page_detail_view(
                                     d.blocks.is_empty(),
                                 )
                             })
-                            .unwrap_or_else(|| (ghost_fallback.clone(), None, true));
+                            .unwrap_or_else(|| (ghost_req.clone(), None, true));
                         vec![(pname, last_id, is_empty)]
                     } with tail by (tail.1, tail.2) {
                         block_ghost_line(
@@ -192,13 +209,12 @@ pub fn page_detail_view(
                 }
 
                 // Sub-path pages (e.g. 工作/架构 under 工作)
-                if ${ state.active_page().is_some_and(|d| !d.child_pages.is_empty()) } {
+                if ${ active_page_for(&state, &children_vis_req).is_some_and(|d| !d.child_pages.is_empty()) } {
                     Column (style: PANEL_CARD, gap: 8) {
                         Text ("子层级页面", style: SECTION_LABEL)
                         Row (width: Dimension::FULL, wrap: FlexWrap::Wrap, gap: 6) {
                             walk ${
-                                state
-                                    .active_page()
+                                active_page_for(&state, &children_req)
                                     .map(|d| d.child_pages)
                                     .unwrap_or_default()
                             } with child {
@@ -218,12 +234,14 @@ pub fn page_detail_view(
                 Column (width: Dimension::FULL, gap: 10, shrink: 0) {
                     Text (
                         text: ${
-                            let count = state.active_page().map(|d| d.backlinks.len()).unwrap_or(0);
+                            let count = active_page_for(&state, &bl_count_req)
+                                .map(|d| d.backlinks.len())
+                                .unwrap_or(0);
                             format!("反向链接 · {count}")
                         },
                         style: SECTION_LABEL
                     )
-                    if ${ state.active_page().is_none_or(|d| d.backlinks.is_empty()) } {
+                    if ${ active_page_for(&state, &bl_empty_req).is_none_or(|d| d.backlinks.is_empty()) } {
                         View (style: PANEL_CARD) {
                             Text (
                                 "暂无其他页面链接到此页面。",
@@ -243,8 +261,7 @@ pub fn page_detail_view(
                             shrink: 0
                         ) {
                             walk ${
-                                state
-                                    .active_page()
+                                active_page_for(&state, &bl_list_req)
                                     .map(|d| d.backlinks)
                                     .unwrap_or_default()
                             } with bl {
@@ -264,7 +281,7 @@ pub fn page_detail_view(
                 }
 
                 // Unlinked Mentions
-                if ${ state.active_page().is_some_and(|d| !d.unlinked_mentions.is_empty()) } {
+                if ${ active_page_for(&state, &mention_req).is_some_and(|d| !d.unlinked_mentions.is_empty()) } {
                     unlinked_mentions_panel(bus.clone(), state.clone())
                 }
 
