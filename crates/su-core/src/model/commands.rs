@@ -93,6 +93,14 @@ pub enum CoreCmd {
         block_id: i64,
         content: String,
     },
+    /// Atomically update `block_id` to `left_content` and insert a new block
+    /// containing `right_content` immediately after it in sort order.
+    SplitBlock {
+        block_id: i64,
+        left_content: String,
+        right_content: String,
+        focus_after_create: bool,
+    },
     DeleteBlock {
         block_id: i64,
     },
@@ -157,6 +165,17 @@ pub enum CoreEvent {
         block: Block,
         is_new: bool,
         focus_after_create: bool,
+    },
+    /// Emitted when `CoreCmd::SplitBlock` commits both halves atomically.
+    BlockSplit {
+        original_block: Block,
+        new_block: Block,
+        focus_after_create: bool,
+    },
+    /// Emitted when saving or splitting a specific block fails.
+    BlockSaveFailed {
+        block_id: i64,
+        message: String,
     },
     BlockDeleted {
         block_id: i64,

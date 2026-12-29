@@ -23,7 +23,7 @@ impl SuStorage {
             "SELECT b.id, b.page_id, p.name, p.journal_day, b.created_at, b.updated_at, b.content
              FROM blocks b
              INNER JOIN pages p ON p.id = b.page_id
-             ORDER BY p.name ASC, b.created_at ASC",
+             ORDER BY p.name ASC, b.sort_order ASC, b.created_at ASC, b.id ASC",
         )?;
         let blocks: Vec<Block> = stmt
             .query_map([], row_to_block)?
@@ -49,7 +49,7 @@ impl SuStorage {
                 md.push_str(blk.content.trim_end());
                 md.push_str("\n\n");
             }
-            let safe_name = page_name.replace(['/', '\\', ':'], "_");
+            let safe_name = encode_export_filename(&page_name);
             let path = if journal_day.is_some() {
                 journals_dir.join(format!("{safe_name}.md"))
             } else {
@@ -136,6 +136,26 @@ impl SuStorage {
 
         Ok(total_blocks)
     }
+}
+
+fn encode_export_filename(page_name: &str) -> String {
+    let mut encoded = String::with_capacity(page_name.len());
+    for (idx, ch) in page_name.char_indices() {
+        let needs_encode = matches!(
+            ch,
+            '%' | '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+        ) || ch.is_control()
+            || (idx == 0 && ch == '.');
+        if needs_encode {
+            let mut buf = [0u8; 4];
+            for byte in ch.encode_utf8(&mut buf).as_bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            encoded.push(ch);
+        }
+    }
+    encoded
 }
 
 fn shift_journal_day(day: i32, delta_days: i64) -> i32 {

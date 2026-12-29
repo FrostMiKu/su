@@ -199,14 +199,17 @@ impl SuStorage {
             Option<i32>,
             i64,
             String,
-        ) = tx.query_row(
-            "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
-             FROM blocks b
-             INNER JOIN pages p ON p.id = b.page_id
-             WHERE b.id = ?1",
-            params![block_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        )?;
+        ) = tx
+            .query_row(
+                "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
+                 FROM blocks b
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE b.id = ?1",
+                params![block_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?
+            .ok_or(RefactorError::BlockNotFound(block_id))?;
 
         tx.execute(
             "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
@@ -228,6 +231,81 @@ impl SuStorage {
             content: new_content.to_string(),
             markdown: parse_markdown_blocks(new_content),
         })
+    }
+
+    /// Atomically update `block_id` to `left_content` and insert a new block containing
+    /// `right_content` immediately after it in sort order within a single SQLite transaction.
+    pub fn split_block(
+        &mut self,
+        block_id: i64,
+        left_content: &str,
+        right_content: &str,
+    ) -> Result<(Block, Block), RefactorError> {
+        let now = now_millis();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let (page_id, page_name, page_journal_day, created_at, old_content): (
+            i64,
+            String,
+            Option<i32>,
+            i64,
+            String,
+        ) = tx
+            .query_row(
+                "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
+                 FROM blocks b
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE b.id = ?1",
+                params![block_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?
+            .ok_or(RefactorError::BlockNotFound(block_id))?;
+
+        tx.execute(
+            "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
+            params![left_content, now, block_id],
+        )?;
+        fts_delete(&tx, block_id, &old_content)?;
+        fts_insert(&tx, block_id, left_content)?;
+
+        let new_sort_order = compute_insert_sort_order(&tx, page_id, Some(block_id))?;
+        tx.execute(
+            "INSERT INTO blocks (page_id, sort_order, created_at, updated_at, content)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![page_id, new_sort_order, now, now, right_content],
+        )?;
+        let new_block_id = tx.last_insert_rowid();
+        fts_insert(&tx, new_block_id, right_content)?;
+
+        // Sync links on the right half first so implicit pages moved across the split keep their IDs.
+        sync_block_links(&tx, new_block_id, right_content, now)?;
+        sync_block_links(&tx, block_id, left_content, now)?;
+        tx.commit()?;
+
+        let original_block = Block {
+            id: block_id,
+            page_id,
+            page_name: page_name.clone(),
+            page_journal_day,
+            created_at,
+            updated_at: now,
+            content: left_content.to_string(),
+            markdown: parse_markdown_blocks(left_content),
+        };
+        let new_block = Block {
+            id: new_block_id,
+            page_id,
+            page_name,
+            page_journal_day,
+            created_at: now,
+            updated_at: now,
+            content: right_content.to_string(),
+            markdown: parse_markdown_blocks(right_content),
+        };
+        Ok((original_block, new_block))
     }
 
     /// Delete a block, updating FTS5 and removing newly orphaned implicit pages.
@@ -378,34 +456,90 @@ fn compute_insert_sort_order(
     after_block_id: Option<i64>,
 ) -> rusqlite::Result<f64> {
     if let Some(after_id) = after_block_id {
-        if let Some(prev_order) = tx
-            .query_row(
-                "SELECT sort_order FROM blocks WHERE id = ?1 AND page_id = ?2",
-                params![after_id, page_id],
-                |r| r.get::<_, f64>(0),
-            )
-            .optional()?
-        {
-            let next_order: Option<f64> = tx
-                .query_row(
-                    "SELECT sort_order FROM blocks
-                     WHERE page_id = ?1 AND sort_order > ?2
-                     ORDER BY sort_order ASC LIMIT 1",
-                    params![page_id, prev_order],
-                    |r| r.get::<_, f64>(0),
-                )
-                .optional()?;
-            return Ok(match next_order {
-                Some(next) => (prev_order + next) * 0.5,
-                None => prev_order + 1000.0,
-            });
+        if let Some(order) = try_midpoint_after(tx, page_id, after_id)? {
+            return Ok(order);
+        }
+        rebalance_page_sort_order(tx, page_id)?;
+        if let Some(order) = try_midpoint_after(tx, page_id, after_id)? {
+            return Ok(order);
         }
     }
-    let max_order: Option<f64> = tx
-        .query_row(
-            "SELECT MAX(sort_order) FROM blocks WHERE page_id = ?1",
-            params![page_id],
-            |r| r.get::<_, Option<f64>>(0),
-        )?;
+    let max_order: Option<f64> = tx.query_row(
+        "SELECT MAX(sort_order) FROM blocks WHERE page_id = ?1",
+        params![page_id],
+        |r| r.get::<_, Option<f64>>(0),
+    )?;
     Ok(max_order.unwrap_or(0.0) + 1000.0)
+}
+
+fn try_midpoint_after(
+    tx: &Transaction<'_>,
+    page_id: i64,
+    after_id: i64,
+) -> rusqlite::Result<Option<f64>> {
+    let Some(prev_order) = tx
+        .query_row(
+            "SELECT sort_order FROM blocks WHERE id = ?1 AND page_id = ?2",
+            params![after_id, page_id],
+            |r| r.get::<_, f64>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+
+    let has_tie = tx
+        .query_row(
+            "SELECT 1 FROM blocks WHERE page_id = ?1 AND sort_order = ?2 AND id != ?3 LIMIT 1",
+            params![page_id, prev_order, after_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if has_tie {
+        return Ok(None);
+    }
+
+    let next_order: Option<f64> = tx
+        .query_row(
+            "SELECT sort_order FROM blocks
+             WHERE page_id = ?1 AND sort_order > ?2
+             ORDER BY sort_order ASC LIMIT 1",
+            params![page_id, prev_order],
+            |r| r.get::<_, f64>(0),
+        )
+        .optional()?;
+
+    match next_order {
+        Some(next) => {
+            let mid = (prev_order + next) * 0.5;
+            if mid > prev_order && mid < next {
+                Ok(Some(mid))
+            } else {
+                Ok(None)
+            }
+        }
+        None => Ok(Some(prev_order + 1000.0)),
+    }
+}
+
+fn rebalance_page_sort_order(tx: &Transaction<'_>, page_id: i64) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "SELECT id FROM blocks
+         WHERE page_id = ?1
+         ORDER BY sort_order ASC, created_at ASC, id ASC",
+    )?;
+    let ids: Vec<i64> = stmt
+        .query_map(params![page_id], |r| r.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    for (idx, id) in ids.into_iter().enumerate() {
+        let new_order = ((idx + 1) as f64) * 1000.0;
+        tx.execute(
+            "UPDATE blocks SET sort_order = ?1 WHERE id = ?2",
+            params![new_order, id],
+        )?;
+    }
+    Ok(())
 }
