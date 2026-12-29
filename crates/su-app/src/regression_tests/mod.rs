@@ -1,3 +1,5 @@
+mod split_and_save;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,7 +20,7 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{
     CoreBus, CoreBusHandle, WorkerResource, accept_suggest_candidate, apply_core_event, bridge_tick,
-    navigate_back, navigate_home, on_app_quit, open_page,
+    navigate_back, navigate_home, on_app_quit, on_app_text_committed, open_page,
 };
 use crate::fonts::build_font_manager;
 use crate::models::{
@@ -35,21 +37,48 @@ const TEST_H: usize = 1120;
 
 type TestFlushFn = Box<dyn FnMut(&[u8], PhysicalRect)>;
 
-struct HeadlessHarness {
-    app: App<FramebufSurface<TestFlushFn>, mirui::render::factory::SwRendererFactory>,
-    fb: Rc<RefCell<Vec<u8>>>,
-    bus: CoreBusHandle,
-    state: AppStateHandle,
-    editor: ActiveEditorHandle,
-    suggest: LinkSuggestHandle,
-    prefs: UiPrefsHandle,
-    nav: <NavigationPath<Route> as mirui::core::model::BindType>::Shared,
-    tmp_dir: PathBuf,
-    db_path: PathBuf,
+pub(super) struct HeadlessHarness {
+    pub(super) app: App<FramebufSurface<TestFlushFn>, mirui::render::factory::SwRendererFactory>,
+    pub(super) fb: Rc<RefCell<Vec<u8>>>,
+    pub(super) bus: CoreBusHandle,
+    pub(super) state: AppStateHandle,
+    pub(super) editor: ActiveEditorHandle,
+    pub(super) suggest: LinkSuggestHandle,
+    pub(super) prefs: UiPrefsHandle,
+    pub(super) nav: <NavigationPath<Route> as mirui::core::model::BindType>::Shared,
+    pub(super) tmp_dir: PathBuf,
+    pub(super) db_path: PathBuf,
 }
 
 impl HeadlessHarness {
-    fn new(seed_demo: bool) -> Self {
+    pub(super) fn new(seed_demo: bool) -> Self {
+        Self::build(seed_demo, None)
+    }
+
+    pub(super) fn new_with_cmd_proxy(
+        seed_demo: bool,
+    ) -> (
+        Self,
+        crossbeam_channel::Receiver<CoreCmd>,
+        crossbeam_channel::Sender<CoreCmd>,
+    ) {
+        let (ui_cmd_tx, ui_cmd_rx) = crossbeam_channel::unbounded::<CoreCmd>();
+        let worker_tx_slot = Rc::new(RefCell::new(None));
+        let h = Self::build(seed_demo, Some((ui_cmd_tx, worker_tx_slot.clone())));
+        let worker_tx = worker_tx_slot
+            .borrow_mut()
+            .take()
+            .expect("worker_tx captured");
+        (h, ui_cmd_rx, worker_tx)
+    }
+
+    fn build(
+        seed_demo: bool,
+        proxy: Option<(
+            crossbeam_channel::Sender<CoreCmd>,
+            Rc<RefCell<Option<crossbeam_channel::Sender<CoreCmd>>>>,
+        )>,
+    ) -> Self {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_dir = std::env::temp_dir().join(format!(
@@ -63,10 +92,17 @@ impl HeadlessHarness {
         let export_dir = tmp_dir.join("exports");
 
         let worker = SuWorkerHandle::spawn(db_path.clone());
-        let initial_tx = worker.cmd_tx.clone();
+        let worker_tx = worker.cmd_tx.clone();
         if seed_demo {
-            let _ = initial_tx.send(CoreCmd::SeedDemoData);
+            let _ = worker_tx.send(CoreCmd::SeedDemoData);
         }
+        let bus_tx = match proxy {
+            Some((ui_tx, slot)) => {
+                *slot.borrow_mut() = Some(worker_tx);
+                ui_tx
+            }
+            None => worker_tx,
+        };
 
         let fb = Rc::new(RefCell::new(vec![0u8; TEST_W * TEST_H * 4]));
         let fb_write = fb.clone();
@@ -101,7 +137,7 @@ impl HeadlessHarness {
         app.with_widget(lucide_icon_render::view());
         app.add_resource(WorkerResource { handle: worker });
 
-        let bus = app.add_model(CoreBus::new(initial_tx)).finish();
+        let bus = app.add_model(CoreBus::new(bus_tx)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
         let _ = app.set_theme(theme_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
@@ -123,6 +159,10 @@ impl HeadlessHarness {
         app.on_event(
             Quit::EVENT,
             on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+        );
+        app.on_event(
+            TextCommitted::EVENT,
+            on_app_text_committed::callback(editor.clone()),
         );
 
         let root = app.spawn_root().id();
@@ -153,7 +193,7 @@ impl HeadlessHarness {
         }
     }
 
-    fn wait_until(&mut self, timeout: Duration, mut pred: impl FnMut(&mut Self) -> bool) -> bool {
+    pub(super) fn wait_until(&mut self, timeout: Duration, mut pred: impl FnMut(&mut Self) -> bool) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             let _ = self.app.try_step();

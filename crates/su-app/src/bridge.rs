@@ -2,6 +2,7 @@ use crossbeam_channel::Sender;
 use mirui::app::plugins::KeymapTriggered;
 use mirui::ecs::DeltaTimeMs;
 use mirui::input::event::focus::FocusState;
+use mirui::input::event::input::TextCommitted;
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
@@ -106,7 +107,7 @@ pub fn bridge_tick(
     let edit_rev = editor.edit_draft().revision();
     if edit_rev != editor.last_edit_revision() {
         editor.set_last_edit_revision(edit_rev);
-        if editor.editing_block_id().is_some() {
+        if editor.editing_block_id().is_some() && !editor.has_pending_split() {
             editor.mark_edited();
             let text = editor.edit_draft_text();
             update_suggest_for_text(&bus, &editor, &suggest, &text);
@@ -116,7 +117,7 @@ pub fn bridge_tick(
     // 5. Tick 400ms auto-save debounce for inline block edits
     let dt_ms = u32::from(delta.0.min(100));
     editor.tick_debounce(dt_ms);
-    if editor.autosave_due() {
+    if editor.autosave_due() && !editor.has_pending_split() {
         if let Some(block_id) = editor.editing_block_id() {
             let content = editor.edit_draft_text();
             bus.send(CoreCmd::UpdateBlock { block_id, content });
@@ -195,6 +196,27 @@ pub(crate) fn apply_core_event(
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
             }
+        }
+        CoreEvent::BlockSplit {
+            original_block,
+            new_block,
+            focus_after_create,
+        } => {
+            editor.complete_pending_split(
+                original_block.id,
+                new_block.id,
+                &new_block.page_name,
+                &new_block.content,
+                focus_after_create,
+            );
+            if let Some((block_id, content)) = editor.detached_split_save() {
+                editor.clear_detached_split_save();
+                bus.send(CoreCmd::UpdateBlock { block_id, content });
+            }
+        }
+        CoreEvent::BlockSaveFailed { block_id, message } => {
+            editor.handle_block_save_failed(block_id);
+            state.show_toast(ToastTone::Error, message, None, 4500);
         }
         CoreEvent::BlockDeleted { .. } => {
             if let Some(page_name) = expected_page_name(nav) {
@@ -293,6 +315,10 @@ pub fn flush_and_exit_editor(
     suggest: &LinkSuggestRef,
 ) {
     suggest.close();
+    if editor.has_pending_split() {
+        editor.detach_for_pending_split();
+        return;
+    }
     if let Some(block_id) = editor.editing_block_id() {
         let content = editor.edit_draft_text();
         if content.trim().is_empty() {
@@ -305,6 +331,28 @@ pub fn flush_and_exit_editor(
         }
         editor.exit_inline_edit();
     }
+}
+
+/// Application-level fallback for `TextCommitted` arriving when no `TextInput` currently holds
+/// focus during an in-flight block split or right before the newly mounted block gains focus.
+#[event]
+pub fn on_app_text_committed(
+    ev: event!(TextCommitted),
+    focus: res!(FocusState),
+    editor: model!(ActiveEditor),
+) -> bool {
+    if focus.focused.is_some() {
+        return false;
+    }
+    if editor.has_pending_split() {
+        editor.queue_pending_split_text(ev.text());
+        return true;
+    }
+    if editor.pending_focus_block().is_some() {
+        editor.insert_text_before_focus(ev.text());
+        return true;
+    }
+    false
 }
 
 /// Application lifecycle Quit handler: flushes any unsaved inline editor draft to the
@@ -343,12 +391,23 @@ pub fn split_and_focus_block(
 ) {
     suggest.close();
     if let Some(block_id) = editor.editing_block_id() {
-        let content = left_override.unwrap_or_else(|| editor.edit_draft_text());
-        bus.send(CoreCmd::UpdateBlock {
-            block_id,
-            content: content.trim_end().to_string(),
-        });
-        editor.exit_inline_edit();
+        if after_block_id == Some(block_id) {
+            if editor.has_pending_split() {
+                return;
+            }
+            let raw_left = left_override.unwrap_or_else(|| editor.edit_draft_text());
+            let left_content = raw_left.trim_end().to_string();
+            let split_caret = raw_left.len().min(editor.edit_draft_len());
+            editor.begin_pending_split(block_id, split_caret, true);
+            bus.send(CoreCmd::SplitBlock {
+                block_id,
+                left_content,
+                right_content: new_block_content,
+                focus_after_create: true,
+            });
+            return;
+        }
+        flush_and_exit_editor(bus, editor, suggest);
     }
     bus.send(CoreCmd::CreateBlock {
         page_name,

@@ -15,6 +15,7 @@ use mirui::app::plugins::{
     KeymapTriggered,
 };
 use mirui::input::event::contract::Event;
+use mirui::input::event::input::TextCommitted;
 use mirui::input::event::lifecycle::Quit;
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::FileStorage;
@@ -24,7 +25,9 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{CoreCmd, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
-use crate::bridge::{CoreBus, WorkerResource, bridge_tick, on_app_quit, on_keymap};
+use crate::bridge::{
+    CoreBus, WorkerResource, bridge_tick, on_app_quit, on_app_text_committed, on_keymap,
+};
 use crate::fonts::build_font_manager;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::theme::theme_for_dark_mode;
@@ -146,6 +149,10 @@ fn main() -> Result<(), SoftbufferError> {
             app.on_event(
                 Quit::EVENT,
                 on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+            );
+            app.on_event(
+                TextCommitted::EVENT,
+                on_app_text_committed::callback(editor.clone()),
             );
 
             *keep_awake_build.borrow_mut() = Some((editor.clone(), state.clone()));
@@ -313,6 +320,10 @@ mod tests {
         app.on_event(
             Quit::EVENT,
             on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+        );
+        app.on_event(
+            TextCommitted::EVENT,
+            on_app_text_committed::callback(editor.clone()),
         );
 
         let root = app.spawn_root().id();
