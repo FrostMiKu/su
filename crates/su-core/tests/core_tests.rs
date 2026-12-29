@@ -449,3 +449,534 @@ fn move_block_reorders_within_and_across_pages() {
         .collect();
     assert_eq!(ids, vec![b1.id, b3.id, b2.id]);
 }
+
+#[test]
+fn undo_refactor_preserves_text_written_after_rename() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    storage.create_block("老王", "老王原始正文").unwrap();
+    let b_edited = storage
+        .create_block("2026-12-28", "今天见了 [[老王]]")
+        .unwrap();
+    let b_untouched = storage
+        .create_block("2026-12-28", "记得提醒 [[老王]] 开会")
+        .unwrap();
+
+    let old_page = storage.find_page_by_name("老王").unwrap().unwrap();
+    let res = storage
+        .execute_refactor(&RefactorAction::Rename {
+            page_id: old_page.id,
+            new_name: "王明".to_string(),
+            cascade_children: false,
+            keep_old_as_alias: false,
+        })
+        .unwrap();
+
+    // Write new text into the renamed page and edit one referencing block after rename
+    let new_block = storage
+        .create_block("王明", "重命名后补写的新正文")
+        .unwrap();
+    storage
+        .update_block(b_edited.id, "今天见了 [[王明]]，会后补写了纪要")
+        .unwrap();
+
+    storage.undo_refactor(Some(res.log_id)).unwrap();
+
+    // New text written into renamed page stays intact
+    assert_eq!(
+        storage.get_block(new_block.id).unwrap().unwrap().content,
+        "重命名后补写的新正文"
+    );
+    // Edited referencing block keeps the user's newer text
+    assert_eq!(
+        storage.get_block(b_edited.id).unwrap().unwrap().content,
+        "今天见了 [[王明]]，会后补写了纪要"
+    );
+    // Unedited referencing block and page name are still restored
+    assert_eq!(
+        storage.get_block(b_untouched.id).unwrap().unwrap().content,
+        "记得提醒 [[老王]] 开会"
+    );
+    assert!(storage.find_page_by_name("老王").unwrap().is_some());
+}
+
+#[test]
+fn undo_refactor_preserves_recreated_page_with_old_name() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    let old_own = storage.create_block("老王", "原始老王正文").unwrap();
+    let b_ref = storage
+        .create_block("2026-12-28", "今天联系了 [[老王]]")
+        .unwrap();
+
+    let old_page = storage.find_page_by_name("老王").unwrap().unwrap();
+    let res = storage
+        .execute_refactor(&RefactorAction::Rename {
+            page_id: old_page.id,
+            new_name: "王明".to_string(),
+            cascade_children: false,
+            keep_old_as_alias: false,
+        })
+        .unwrap();
+
+    // User recreates a brand-new page with the old name after the rename
+    let recreated_block = storage
+        .create_block("老王", "重新创建的同名页面内容")
+        .unwrap();
+
+    storage.undo_refactor(Some(res.log_id)).unwrap();
+
+    // Recreated page and its block must remain intact
+    let wang_view = storage.load_page_view("老王").unwrap();
+    assert!(
+        wang_view
+            .blocks
+            .iter()
+            .any(|b| b.id == recreated_block.id && b.content == "重新创建的同名页面内容"),
+        "undo must preserve the recreated page and its blocks"
+    );
+    // Original own block must also remain intact
+    assert_eq!(
+        storage.get_block(old_own.id).unwrap().unwrap().content,
+        "原始老王正文"
+    );
+    // Untouched link still rolls back cleanly
+    assert_eq!(
+        storage.get_block(b_ref.id).unwrap().unwrap().content,
+        "今天联系了 [[老王]]"
+    );
+}
+
+#[test]
+fn undo_refactor_ordinary_rename_restores_name_and_links() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    let b_ref = storage
+        .create_block("2026-12-28", "推进 [[产品]] 与 #产品/路线图")
+        .unwrap();
+
+    let page = storage.find_page_by_name("产品").unwrap().unwrap();
+    let res = storage
+        .execute_refactor(&RefactorAction::Rename {
+            page_id: page.id,
+            new_name: "核心产品".to_string(),
+            cascade_children: true,
+            keep_old_as_alias: true,
+        })
+        .unwrap();
+    assert_eq!(
+        storage.get_block(b_ref.id).unwrap().unwrap().content,
+        "推进 [[核心产品]] 与 #核心产品/路线图"
+    );
+
+    storage.undo_refactor(Some(res.log_id)).unwrap();
+
+    assert_eq!(
+        storage.get_block(b_ref.id).unwrap().unwrap().content,
+        "推进 [[产品]] 与 #产品/路线图"
+    );
+    assert!(storage.find_page_by_name("产品").unwrap().is_some());
+    assert!(storage.find_page_by_name("产品/路线图").unwrap().is_some());
+    let view = storage.load_page_view("产品").unwrap();
+    assert_eq!(view.backlinks.len(), 1);
+}
+
+#[test]
+fn export_markdown_avoids_filename_collisions_and_preserves_display_order() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    storage
+        .create_block("工作/项目", "斜杠路径页面正文")
+        .unwrap();
+    storage
+        .create_block("工作_项目", "下划线页面正文")
+        .unwrap();
+    storage
+        .create_block("工作%2F项目", "百分号页面正文")
+        .unwrap();
+
+    let b1 = storage.create_block_with_ts("排序页", "第一条", 1000).unwrap();
+    let b2 = storage.create_block_with_ts("排序页", "第二条", 2000).unwrap();
+    let b3 = storage.create_block_with_ts("排序页", "第三条", 3000).unwrap();
+    // Reorder display order to: b3, b1, b2
+    assert!(storage.move_block(b3.id, "排序页", None).unwrap());
+    assert!(storage.move_block(b1.id, "排序页", Some(b3.id)).unwrap());
+    assert!(storage.move_block(b2.id, "排序页", Some(b1.id)).unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let (file_count, block_count) = storage.export_markdown(dir.path()).unwrap();
+    assert_eq!(file_count, 4);
+    assert_eq!(block_count, 6);
+
+    let pages_dir = dir.path().join("pages");
+    let exported_files: Vec<String> = std::fs::read_dir(&pages_dir)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(exported_files.len(), 4);
+    assert!(exported_files.iter().any(|c| c.contains("斜杠路径页面正文") && !c.contains("下划线页面正文")));
+    assert!(exported_files.iter().any(|c| c.contains("下划线页面正文") && !c.contains("斜杠路径页面正文")));
+    assert!(exported_files.iter().any(|c| c.contains("百分号页面正文") && !c.contains("斜杠路径页面正文")));
+
+    let ordered_md = std::fs::read_to_string(pages_dir.join("排序页.md")).unwrap();
+    let p3 = ordered_md.find("第三条").unwrap();
+    let p1 = ordered_md.find("第一条").unwrap();
+    let p2 = ordered_md.find("第二条").unwrap();
+    assert!(p3 < p1 && p1 < p2, "exported markdown must follow sort_order, got:\n{ordered_md}");
+}
+
+#[test]
+fn rename_skips_alias_that_names_another_page_and_preview_matches_execute() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    storage.ensure_page("甲", true).unwrap();
+    storage.ensure_page("乙", true).unwrap();
+    let page_a = storage.find_page_by_name("甲").unwrap().unwrap();
+    storage
+        .update_page_meta(page_a.id, false, &["乙".to_string(), "甲别名".to_string()])
+        .unwrap();
+
+    let b_both = storage
+        .create_block("2026-12-28", "同时提及 [[甲]]、[[甲别名]] 和 [[乙]]")
+        .unwrap();
+    let b_only_b = storage
+        .create_block("2026-12-28", "单独提及 [[乙]]")
+        .unwrap();
+
+    let action = RefactorAction::Rename {
+        page_id: page_a.id,
+        new_name: "甲新版".to_string(),
+        cascade_children: false,
+        keep_old_as_alias: false,
+    };
+    let preview = storage.preview_refactor(&action).unwrap();
+    let res = storage.execute_refactor(&action).unwrap();
+
+    assert_eq!(preview.affected_blocks, res.affected_blocks);
+    assert_eq!(preview.affected_occurrences, res.affected_occurrences);
+    assert_eq!(
+        storage.get_block(b_both.id).unwrap().unwrap().content,
+        "同时提及 [[甲新版]]、[[甲新版|甲别名]] 和 [[乙]]"
+    );
+    assert_eq!(
+        storage.get_block(b_only_b.id).unwrap().unwrap().content,
+        "单独提及 [[乙]]"
+    );
+}
+
+#[test]
+fn rename_collision_preview_matches_applied_count_and_uses_updated_wording() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    storage
+        .create_block("2026-12-28", "主页面 [[项目]]")
+        .unwrap();
+    storage
+        .create_block("2026-12-28", "子页面 #项目/子项")
+        .unwrap();
+    storage
+        .create_block("2026-12-28", "已有目标 [[目标]]")
+        .unwrap();
+
+    let proj = storage.find_page_by_name("项目").unwrap().unwrap();
+    let action = RefactorAction::Rename {
+        page_id: proj.id,
+        new_name: "目标".to_string(),
+        cascade_children: true,
+        keep_old_as_alias: false,
+    };
+    let preview = storage.preview_refactor(&action).unwrap();
+    assert!(preview.is_collision);
+    let res = storage.execute_refactor(&action).unwrap();
+    assert_eq!(preview.affected_blocks, res.affected_blocks);
+    assert_eq!(preview.affected_occurrences, res.affected_occurrences);
+    assert_eq!(res.affected_blocks, 1);
+    assert_eq!(res.affected_occurrences, 1);
+
+    let target = storage.find_page_by_name("目标").unwrap().unwrap();
+    let delete_preview = storage
+        .preview_refactor(&RefactorAction::DeleteLinks {
+            page_id: target.id,
+            mode: DeleteMode::UnwrapText,
+        })
+        .unwrap();
+    assert!(delete_preview.summary.contains("保留文字并移除链接"));
+    assert!(!delete_preview.summary.contains("脱壳"));
+}
+
+#[test]
+fn worker_editing_older_journal_day_keeps_28_day_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("su.db");
+
+    // Seed 28 distinct journal days ending today
+    let today = today_journal_day();
+    let today_date = chrono::NaiveDate::from_ymd_opt(
+        today / 10000,
+        ((today / 100) % 100) as u32,
+        (today % 100) as u32,
+    )
+    .unwrap();
+
+    let mut older_block_id = 0i64;
+    {
+        let mut storage = SuStorage::open(&db_path).unwrap();
+        for offset in 0..28i64 {
+            let d = today_date - chrono::Duration::days(offset);
+            let day_int = chrono::Datelike::year(&d) * 10000
+                + (chrono::Datelike::month(&d) as i32) * 100
+                + (chrono::Datelike::day(&d) as i32);
+            let name = format_journal_day(day_int);
+            let blk = storage
+                .create_block(&name, &format!("第 {offset} 天前日记"))
+                .unwrap();
+            if offset == 24 {
+                older_block_id = blk.id;
+            }
+        }
+    }
+
+    let worker = SuWorkerHandle::spawn(db_path);
+    worker.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+    let first_batch = recv_journal_stream(&worker);
+    assert_eq!(first_batch.0.len(), 14);
+    assert!(first_batch.1);
+    let oldest_first = first_batch.0.last().unwrap().page.journal_day.unwrap();
+
+    worker.send(CoreCmd::LoadMoreOlderDays {
+        before_day: oldest_first,
+        limit_days: 14,
+    });
+    let second_batch = recv_journal_stream(&worker);
+    assert_eq!(second_batch.0.len(), 14);
+    assert!(!second_batch.2);
+
+    // Edit a block from day #25 (outside the initial 14-day window)
+    worker.send(CoreCmd::UpdateBlock {
+        block_id: older_block_id,
+        content: "第 24 天前日记（已修改）".to_string(),
+    });
+
+    let mut saw_saved = false;
+    let mut refreshed_days = None;
+    for _ in 0..10 {
+        let ev = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        match ev {
+            CoreEvent::BlockSaved { block, is_new, .. } => {
+                assert!(!is_new);
+                assert_eq!(block.id, older_block_id);
+                saw_saved = true;
+            }
+            CoreEvent::JournalStreamLoaded { days, .. } => {
+                refreshed_days = Some(days);
+            }
+            _ => {}
+        }
+        if saw_saved && refreshed_days.is_some() {
+            break;
+        }
+    }
+
+    let days = refreshed_days.expect("expected journal refresh after edit");
+    assert_eq!(days.len(), 28, "editing an older day must preserve the 28-day window");
+    assert!(days.iter().any(|d| d
+        .blocks
+        .iter()
+        .any(|b| b.id == older_block_id && b.content == "第 24 天前日记（已修改）")));
+}
+
+#[test]
+fn split_block_commits_atomically_and_rolls_back_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("split.db");
+    let mut storage = SuStorage::open(&db_path).unwrap();
+
+    let b1 = storage.create_block("拆分页", "第一段").unwrap();
+    let b2 = storage
+        .create_block("拆分页", "前半段后半段 [[关联页]]")
+        .unwrap();
+    let b3 = storage.create_block("拆分页", "第三段").unwrap();
+
+    let (orig, created) = storage
+        .split_block(b2.id, "前半段", "后半段 [[关联页]]")
+        .unwrap();
+    assert_eq!(orig.id, b2.id);
+    assert_eq!(orig.content, "前半段");
+    assert_ne!(created.id, b2.id);
+    assert_eq!(created.content, "后半段 [[关联页]]");
+
+    let contents: Vec<String> = storage
+        .load_page_view("拆分页")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .map(|b| b.content)
+        .collect();
+    assert_eq!(contents, vec!["第一段", "前半段", "后半段 [[关联页]]", "第三段"]);
+    assert_eq!(storage.load_page_view("关联页").unwrap().backlinks.len(), 1);
+
+    // Simulate a database write failure during the insert half of split_block
+    let raw_conn = rusqlite::Connection::open(&db_path).unwrap();
+    raw_conn
+        .execute_batch(
+            "CREATE TRIGGER fail_block_insert
+             BEFORE INSERT ON blocks
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated insert failure');
+             END;",
+        )
+        .unwrap();
+
+    let err = storage.split_block(orig.id, "被截断的前半段", "无法写入的后半段");
+    assert!(err.is_err());
+
+    // Original block and block count must remain completely unchanged after rollback
+    assert_eq!(
+        storage.get_block(orig.id).unwrap().unwrap().content,
+        "前半段"
+    );
+    assert_eq!(storage.load_page_view("拆分页").unwrap().blocks.len(), 4);
+    assert_eq!(b1.id, storage.load_page_view("拆分页").unwrap().blocks[0].id);
+    assert_eq!(b3.id, storage.load_page_view("拆分页").unwrap().blocks[3].id);
+}
+
+#[test]
+fn worker_emits_split_and_block_save_failure_acknowledgements() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("worker_split.db");
+
+    let initial_block_id = {
+        let mut storage = SuStorage::open(&db_path).unwrap();
+        storage.create_block("编辑页", "原始内容").unwrap().id
+    };
+
+    let worker = SuWorkerHandle::spawn(db_path.clone());
+
+    // 1. UpdateBlock success echoes block id with is_new = false
+    worker.send(CoreCmd::UpdateBlock {
+        block_id: initial_block_id,
+        content: "更新后的内容".to_string(),
+    });
+    let mut got_update_ok = false;
+    for _ in 0..10 {
+        if let CoreEvent::BlockSaved { block, is_new, .. } = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+        {
+            assert_eq!(block.id, initial_block_id);
+            assert!(!is_new);
+            got_update_ok = true;
+            break;
+        }
+    }
+    assert!(got_update_ok);
+
+    // 2. UpdateBlock failure carries block_id via BlockSaveFailed
+    worker.send(CoreCmd::UpdateBlock {
+        block_id: 999_999,
+        content: "不存在的块".to_string(),
+    });
+    let mut got_update_fail = false;
+    for _ in 0..10 {
+        if let CoreEvent::BlockSaveFailed { block_id, .. } = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+        {
+            assert_eq!(block_id, 999_999);
+            got_update_fail = true;
+            break;
+        }
+    }
+    assert!(got_update_fail);
+
+    // 3. SplitBlock success emits BlockSplit with both halves and new block id
+    worker.send(CoreCmd::SplitBlock {
+        block_id: initial_block_id,
+        left_content: "左半边".to_string(),
+        right_content: "右半边".to_string(),
+        focus_after_create: true,
+    });
+    let mut split_new_id = None;
+    for _ in 0..10 {
+        if let CoreEvent::BlockSplit {
+            original_block,
+            new_block,
+            focus_after_create,
+        } = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+        {
+            assert_eq!(original_block.id, initial_block_id);
+            assert_eq!(original_block.content, "左半边");
+            assert_ne!(new_block.id, initial_block_id);
+            assert_eq!(new_block.content, "右半边");
+            assert!(focus_after_create);
+            split_new_id = Some(new_block.id);
+            break;
+        }
+    }
+    assert!(split_new_id.is_some());
+
+    // 4. SplitBlock failure emits BlockSaveFailed carrying block_id and leaves original intact
+    let raw_conn = rusqlite::Connection::open(&db_path).unwrap();
+    raw_conn
+        .execute_batch(
+            "CREATE TRIGGER fail_worker_split_insert
+             BEFORE INSERT ON blocks
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated worker split failure');
+             END;",
+        )
+        .unwrap();
+
+    worker.send(CoreCmd::SplitBlock {
+        block_id: initial_block_id,
+        left_content: "不应落盘".to_string(),
+        right_content: "也不会落盘".to_string(),
+        focus_after_create: true,
+    });
+    let mut got_split_fail = false;
+    for _ in 0..10 {
+        if let CoreEvent::BlockSaveFailed { block_id, .. } = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+        {
+            assert_eq!(block_id, initial_block_id);
+            got_split_fail = true;
+            break;
+        }
+    }
+    assert!(got_split_fail);
+
+    drop(worker);
+    let verify_storage = SuStorage::open(&db_path).unwrap();
+    assert_eq!(
+        verify_storage
+            .get_block(initial_block_id)
+            .unwrap()
+            .unwrap()
+            .content,
+        "左半边"
+    );
+}
+
+fn recv_journal_stream(
+    worker: &SuWorkerHandle,
+) -> (Vec<su_core::model::JournalPageBundle>, bool, bool) {
+    for _ in 0..10 {
+        let ev = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        if let CoreEvent::JournalStreamLoaded {
+            days,
+            has_more_older,
+            replace,
+        } = ev
+        {
+            return (days, has_more_older, replace);
+        }
+    }
+    panic!("timed out waiting for JournalStreamLoaded");
+}

@@ -58,7 +58,7 @@ pub fn page_refactor_panel(
 ) -> Entity {
     ui! {
         Column (style: PANEL_CARD, gap: 10) {
-            Text ("全局重构（执行前预览，完成后支持一键撤销）", style: SECTION_LABEL)
+            Text ("批量修改引用（执行前预览，完成后支持一键撤销）", style: SECTION_LABEL)
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                 TextInput (
                     grow: 1.0,
@@ -112,7 +112,7 @@ pub fn page_refactor_panel(
                         }
                     }
                     Text (
-                        "级联子页面",
+                        "同时重命名子页面",
                         font_size: 12,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
@@ -138,13 +138,13 @@ pub fn page_refactor_panel(
                         }
                     }
                     Text (
-                        "旧名留作别名",
+                        "保留原名称作为别名",
                         font_size: 12,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
                     )
                 }
-                Button (text: "脱壳移除链接", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
+                Button (text: "保留文字并移除链接", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
                     if let Some(view) = state.active_page() {
                         flush_and_exit_editor(&bus, &editor, &suggest);
                         bus.send(CoreCmd::PreviewRefactor {

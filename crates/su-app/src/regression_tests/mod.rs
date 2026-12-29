@@ -1,0 +1,779 @@
+mod split_and_save;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use mirui::input::event::contract::Event;
+use mirui::input::event::input::TextCommitted;
+use mirui::input::event::lifecycle::Quit;
+use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::ui::widgets::Button;
+use mirui::ui::widgets::navigation::NavigationPath;
+use su_core::model::{
+    Block, CoreCmd, CoreEvent, Page, PageViewData, SuggestItem, SuggestMode, now_millis,
+};
+use su_core::storage::SuStorage;
+use su_core::worker::SuWorkerHandle;
+
+use crate::bridge::{
+    CoreBus, CoreBusHandle, WorkerResource, accept_suggest_candidate, apply_core_event, bridge_tick,
+    navigate_back, navigate_home, on_app_quit, on_app_text_committed, open_page,
+};
+use crate::fonts::build_font_manager;
+use crate::models::{
+    ActiveEditor, ActiveEditorHandle, AppState, AppStateHandle, LinkSuggest, LinkSuggestHandle,
+    NAV_PATH_CAPACITY, Route, UiPrefs, UiPrefsHandle,
+};
+use crate::theme::theme_for_dark_mode;
+use crate::views::app_shell;
+use crate::views::rich_text::{RichParagraph, rich_paragraph_render, sync_rich_paragraph_heights};
+use crate::widgets::lucide::lucide_icon_render;
+
+const TEST_W: usize = 1600;
+const TEST_H: usize = 1120;
+
+type TestFlushFn = Box<dyn FnMut(&[u8], PhysicalRect)>;
+
+pub(super) struct HeadlessHarness {
+    pub(super) app: App<FramebufSurface<TestFlushFn>, mirui::render::factory::SwRendererFactory>,
+    pub(super) fb: Rc<RefCell<Vec<u8>>>,
+    pub(super) bus: CoreBusHandle,
+    pub(super) state: AppStateHandle,
+    pub(super) editor: ActiveEditorHandle,
+    pub(super) suggest: LinkSuggestHandle,
+    pub(super) prefs: UiPrefsHandle,
+    pub(super) nav: <NavigationPath<Route> as mirui::core::model::BindType>::Shared,
+    pub(super) tmp_dir: PathBuf,
+    pub(super) db_path: PathBuf,
+}
+
+impl HeadlessHarness {
+    pub(super) fn new(seed_demo: bool) -> Self {
+        Self::build(seed_demo, None)
+    }
+
+    pub(super) fn new_with_cmd_proxy(
+        seed_demo: bool,
+    ) -> (
+        Self,
+        crossbeam_channel::Receiver<CoreCmd>,
+        crossbeam_channel::Sender<CoreCmd>,
+    ) {
+        let (ui_cmd_tx, ui_cmd_rx) = crossbeam_channel::unbounded::<CoreCmd>();
+        let worker_tx_slot = Rc::new(RefCell::new(None));
+        let h = Self::build(seed_demo, Some((ui_cmd_tx, worker_tx_slot.clone())));
+        let worker_tx = worker_tx_slot
+            .borrow_mut()
+            .take()
+            .expect("worker_tx captured");
+        (h, ui_cmd_rx, worker_tx)
+    }
+
+    fn build(
+        seed_demo: bool,
+        proxy: Option<(
+            crossbeam_channel::Sender<CoreCmd>,
+            Rc<RefCell<Option<crossbeam_channel::Sender<CoreCmd>>>>,
+        )>,
+    ) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "su_echo_regression_{}_{}_{}",
+            std::process::id(),
+            now_millis(),
+            seq
+        ));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let db_path = tmp_dir.join("su_test.db");
+        let export_dir = tmp_dir.join("exports");
+
+        let worker = SuWorkerHandle::spawn(db_path.clone());
+        let worker_tx = worker.cmd_tx.clone();
+        if seed_demo {
+            let _ = worker_tx.send(CoreCmd::SeedDemoData);
+        }
+        let bus_tx = match proxy {
+            Some((ui_tx, slot)) => {
+                *slot.borrow_mut() = Some(worker_tx);
+                ui_tx
+            }
+            None => worker_tx,
+        };
+
+        let fb = Rc::new(RefCell::new(vec![0u8; TEST_W * TEST_H * 4]));
+        let fb_write = fb.clone();
+        let surface = FramebufSurface::builder(
+            TEST_W as u16,
+            TEST_H as u16,
+            Box::new(move |bytes: &[u8], area: PhysicalRect| {
+                let mut dst = fb_write.borrow_mut();
+                let w = area.width() as usize;
+                let h = area.height() as usize;
+                let x0 = area.x() as usize;
+                let y0 = area.y() as usize;
+                for row in 0..h {
+                    let src_off = row * w * 4;
+                    let dst_off = ((y0 + row) * TEST_W + x0) * 4;
+                    if src_off + w * 4 <= bytes.len() && dst_off + w * 4 <= dst.len() {
+                        dst[dst_off..dst_off + w * 4]
+                            .copy_from_slice(&bytes[src_off..src_off + w * 4]);
+                    }
+                }
+            }) as TestFlushFn,
+        )
+        .scale(Fixed::from_int(2))
+        .format(mirui::render::texture::ColorFormat::RGBA8888)
+        .build();
+
+        let mut app = App::builder(surface)
+            .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
+            .fonts(build_font_manager())
+            .build();
+        app.with_widget(rich_paragraph_render::view());
+        app.with_widget(lucide_icon_render::view());
+        app.add_resource(WorkerResource { handle: worker });
+
+        let bus = app.add_model(CoreBus::new(bus_tx)).finish();
+        let prefs = app.add_model(UiPrefs::default()).finish();
+        let _ = app.set_theme(theme_for_dark_mode(false));
+        let state = app.add_model(AppState::default()).finish();
+        let editor = app.add_model(ActiveEditor::default()).finish();
+        let suggest = app.add_model(LinkSuggest::default()).finish();
+        let nav = app
+            .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
+            .finish();
+
+        app.add_system(bridge_tick::system(
+            bus.clone(),
+            state.clone(),
+            editor.clone(),
+            suggest.clone(),
+            prefs.clone(),
+            nav.clone(),
+        ));
+        app.add_system(sync_rich_paragraph_heights::system());
+        app.on_event(
+            Quit::EVENT,
+            on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+        );
+        app.on_event(
+            TextCommitted::EVENT,
+            on_app_text_committed::callback(editor.clone()),
+        );
+
+        let root = app.spawn_root().id();
+        app.compose(
+            root,
+            app_shell(
+                bus.clone(),
+                state.clone(),
+                editor.clone(),
+                suggest.clone(),
+                prefs.clone(),
+                nav.clone(),
+                export_dir,
+            ),
+        );
+
+        Self {
+            app,
+            fb,
+            bus,
+            state,
+            editor,
+            suggest,
+            prefs,
+            nav,
+            tmp_dir,
+            db_path,
+        }
+    }
+
+    pub(super) fn wait_until(&mut self, timeout: Duration, mut pred: impl FnMut(&mut Self) -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let _ = self.app.try_step();
+            if pred(self) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        pred(self)
+    }
+}
+
+fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
+    PageViewData {
+        page: Page {
+            id: 1,
+            name: name.to_string(),
+            journal_day: None,
+            is_explicit: true,
+            pinned: false,
+            created_at: 1,
+            aliases: aliases.into_iter().map(str::to_string).collect(),
+            block_count: 1,
+            backlink_count: 0,
+            has_hashtag: false,
+            has_wikilink: true,
+        },
+        blocks: vec![Block {
+            id: 101,
+            page_id: 1,
+            page_name: name.to_string(),
+            page_journal_day: None,
+            content: format!("正文属于 {name}"),
+            markdown: Vec::new(),
+            created_at: 1,
+            updated_at: 1,
+        }],
+        backlinks: Vec::new(),
+        unlinked_mentions: Vec::new(),
+        child_pages: Vec::new(),
+        heatmap: Vec::new(),
+    }
+}
+
+#[test]
+fn autosave_dirty_flag_clears_only_after_matching_block_saved_ack() {
+    let mut ed = ActiveEditor::default();
+    ed.begin_edit_block(42, "今日", "初始内容");
+    assert!(!ed.is_dirty);
+
+    // Edit text and let debounce expire
+    let _ = ed.edit_draft.set_text("修改后的内容");
+    ed.last_edit_revision = ed.edit_draft.revision();
+    ed.mark_edited();
+    assert!(ed.is_dirty);
+    ed.tick_debounce(400);
+    assert!(ed.autosave_due());
+
+    // Dispatching UpdateBlock clears autosave_due but keeps draft dirty until ack arrives
+    ed.mark_save_dispatched(42);
+    assert!(!ed.autosave_due());
+    assert!(ed.is_dirty, "dirty must stay true until CoreEvent::BlockSaved arrives");
+
+    // Wrong block id ack must keep draft dirty
+    ed.ack_block_saved(999);
+    assert!(ed.is_dirty, "unrelated block ack must leave active draft dirty");
+
+    // A newer edit while the first save is in flight must stay dirty when the older ack arrives
+    let _ = ed.edit_draft.set_text("修改后的内容+追加");
+    ed.last_edit_revision = ed.edit_draft.revision();
+    ed.mark_edited();
+    ed.ack_block_saved(42);
+    assert!(ed.is_dirty, "stale save ack must keep newer edits dirty");
+
+    // Dispatching and acknowledging the latest edit sequence clears dirty
+    ed.tick_debounce(400);
+    assert!(ed.autosave_due());
+    ed.mark_save_dispatched(42);
+    assert!(ed.is_dirty);
+    ed.ack_block_saved(42);
+    assert!(!ed.is_dirty, "matching BlockSaved ack clears dirty flag");
+}
+
+#[test]
+fn quit_flushes_unsaved_editor_draft_before_worker_shutdown() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    let target_block = h.state.journal_days()[0].blocks[0].clone();
+    h.editor
+        .begin_edit_block(target_block.id, &target_block.page_name, &target_block.content);
+    h.app.try_step().expect("mount editor");
+    h.app.try_step().expect("focus editor");
+
+    // Commit text and immediately send Quit without waiting for the 400ms debounce timer
+    let suffix = " · 退出前瞬间补写";
+    h.app
+        .send_input(TextCommitted::new(suffix).into());
+    h.app.send_input(mirui::surface::InputEvent::Quit);
+    let _ = h.app.try_step();
+
+    let db_path = h.db_path.clone();
+    let tmp_dir = h.tmp_dir.clone();
+    // Dropping harness drops App -> WorkerResource -> SuWorkerHandle (sends Shutdown & joins)
+    drop(h);
+
+    let storage = SuStorage::open(&db_path).expect("reopen test db");
+    let view = storage
+        .load_page_view(&target_block.page_name)
+        .expect("reload page from sqlite");
+    let saved = view
+        .blocks
+        .iter()
+        .find(|b| b.id == target_block.id)
+        .expect("edited block exists");
+    assert!(
+        saved.content.ends_with(suffix),
+        "text typed immediately before Quit must be flushed to SQLite, got: {}",
+        saved.content
+    );
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn apply_page_loaded_ignores_mismatched_and_stale_routes() {
+    let mut state = AppState::default();
+
+    // When route expects "老王", a late "跑步" payload is ignored
+    state.apply_page_loaded(make_page_view("跑步", vec![]), Some("老王"));
+    assert!(state.active_page.is_none());
+
+    // Matching canonical page name is accepted
+    state.apply_page_loaded(make_page_view("老王", vec!["王哥"]), Some("老王"));
+    assert_eq!(
+        state.active_page.as_ref().map(|p| p.page.name.as_str()),
+        Some("老王")
+    );
+
+    // When route returns to Journal root (expected = None), late PageLoaded is ignored
+    state.clear_active_page();
+    state.apply_page_loaded(make_page_view("跑步", vec![]), None);
+    assert!(state.active_page.is_none());
+
+    // Alias target ("王哥") matches canonical page "老王" carrying alias "王哥"
+    state.apply_page_loaded(make_page_view("老王", vec!["王哥"]), Some("王哥"));
+    assert_eq!(
+        state.active_page.as_ref().map(|p| p.page.name.as_str()),
+        Some("老王")
+    );
+}
+
+#[test]
+fn navigation_back_and_home_reload_expected_page_without_mixup() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    // Open 老王 -> verify loaded
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "老王".to_string());
+    assert!(h.wait_until(Duration::from_secs(3), |h| {
+        h.state
+            .active_page()
+            .is_some_and(|p| p.page.name == "老王")
+    }));
+
+    // Enter 跑步 from 老王 -> verify loaded
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "跑步".to_string());
+    assert!(h.wait_until(Duration::from_secs(3), |h| {
+        h.state
+            .active_page()
+            .is_some_and(|p| p.page.name == "跑步")
+    }));
+
+    // Navigate back -> route becomes 老王, stale 跑步 body is cleared immediately, then 老王 loads
+    navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest);
+    assert_eq!(h.nav.top(), Some(Route::Page("老王".to_string())));
+    assert!(
+        h.state
+            .active_page()
+            .is_none_or(|p| p.page.name == "老王"),
+        "going back to 老王 must never keep 跑步 as active_page"
+    );
+    assert!(h.wait_until(Duration::from_secs(3), |h| {
+        h.state
+            .active_page()
+            .is_some_and(|p| p.page.name == "老王")
+    }));
+
+    // Return home -> nav empty, active_page cleared, journal stream available
+    navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest);
+    assert!(h.nav.is_empty());
+    assert!(h.state.active_page().is_none());
+    assert!(h.wait_until(Duration::from_secs(3), |h| !h.state.journal_days().is_empty()));
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn navigation_path_supports_fifty_plus_nested_levels() {
+    let mut nav = NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY);
+    for depth in 0..60 {
+        nav.push(Route::Page(format!("层级-{depth}")))
+            .expect("pushing up to 60 levels must succeed");
+    }
+    assert_eq!(nav.len(), 60);
+    assert_eq!(nav.top(), Some(Route::Page("层级-59".to_string())));
+
+    for _ in 0..60 {
+        nav.pop().expect("popping nested level succeeds");
+    }
+    assert!(nav.is_empty());
+}
+
+#[test]
+fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
+    let h = HeadlessHarness::new(false);
+    let pages: Vec<Page> = (0..2300)
+        .map(|i| Page {
+            id: i as i64 + 1,
+            name: format!("page-{i}"),
+            journal_day: None,
+            is_explicit: true,
+            pinned: false,
+            created_at: i as i64,
+            aliases: Vec::new(),
+            block_count: 1,
+            backlink_count: 0,
+            has_hashtag: false,
+            has_wikilink: true,
+        })
+        .collect();
+
+    h.state
+        .apply_sidebar_data(20261229, Vec::new(), Vec::new(), pages, Vec::new(), Vec::new(), Vec::new());
+
+    assert_eq!(h.state.all_pages_len(), 2300);
+    assert_eq!(h.state.all_pages().len(), 2300);
+    let last = h
+        .state
+        .all_pages()
+        .get(2299)
+        .expect("2300th page must be present");
+    assert_eq!(last.page_name(), "page-2299");
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn accepting_completion_moves_live_caret_to_end_of_inserted_link() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    let blk = h.state.journal_days()[0].blocks[0].clone();
+    h.editor.begin_edit_block(blk.id, &blk.page_name, "");
+    h.app.try_step().expect("mount editor");
+    h.app.try_step().expect("focus editor");
+
+    // Type "[[" then accept "跑步" via suggest popover callback path
+    h.app.send_input(TextCommitted::new("[[").into());
+    h.app.try_step().expect("commit [[");
+
+    h.suggest
+        .begin_query(SuggestMode::WikiLink, 0, 2, String::new());
+    let req_id = h.suggest.latest_request_id();
+    h.suggest.set_results(
+        req_id,
+        SuggestMode::WikiLink,
+        vec![SuggestItem {
+            page_id: 1,
+            page_name: "跑步".to_string(),
+            matched_alias: None,
+            backlink_count: 2,
+            pinned: false,
+        }],
+    );
+
+    let _ = accept_suggest_candidate(&h.editor, &h.suggest, "跑步");
+    h.app.try_step().expect("sync live editor selection after completion");
+
+    // Typing "吃饭" immediately after completion must append after "[[跑步]]"
+    h.app.send_input(TextCommitted::new("吃饭").into());
+    h.app.try_step().expect("commit 吃饭 after completion");
+
+    assert_eq!(
+        h.editor.edit_draft_text(),
+        "[[跑步]]吃饭",
+        "typing after accepting [[跑步]] must append after closing brackets"
+    );
+    assert_eq!(h.editor.cursor_byte(), "[[跑步]]吃饭".len());
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn suggest_popover_highlight_follows_keyboard_selection_reactively() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    h.suggest
+        .begin_query(SuggestMode::WikiLink, 0, 2, String::new());
+    let req_id = h.suggest.latest_request_id();
+    h.suggest.set_results(
+        req_id,
+        SuggestMode::WikiLink,
+        vec![
+            SuggestItem {
+                page_id: 1,
+                page_name: "候选项甲".to_string(),
+                matched_alias: None,
+                backlink_count: 3,
+                pinned: false,
+            },
+            SuggestItem {
+                page_id: 2,
+                page_name: "候选项乙".to_string(),
+                matched_alias: None,
+                backlink_count: 2,
+                pinned: false,
+            },
+            SuggestItem {
+                page_id: 3,
+                page_name: "候选项丙".to_string(),
+                matched_alias: None,
+                backlink_count: 1,
+                pinned: false,
+            },
+        ],
+    );
+    h.app.try_step().expect("mount suggest popover");
+    h.app.try_step().expect("settle suggest popover");
+    h.app.try_step().expect("settle suggest rows");
+
+    let primary: ThemedColor = ColorToken::Primary.into();
+    let on_primary: ThemedColor = ColorToken::OnPrimary.into();
+    let on_surface: ThemedColor = ColorToken::OnSurface.into();
+
+    let label_color = |world: &mirui::ecs::World, label: &str| -> ThemedColor {
+        let (ent, _) = world
+            .query::<mirui::ui::widgets::Text>()
+            .iter()
+            .find(|(_, t)| t.resolve(None).as_ref() == label)
+            .unwrap_or_else(|| panic!("candidate label {label:?} not found"));
+        let style = world
+            .get::<mirui::ui::Style>(ent)
+            .expect("candidate label has Style");
+        style
+            .text_color
+            .unwrap_or_else(|| panic!("candidate label {label:?} has text_color=None; style={style:?}"))
+    };
+    let primary_row_buttons = |world: &mirui::ecs::World| -> Vec<Entity> {
+        world
+            .query::<Button>()
+            .iter()
+            .filter(|(_, btn)| btn.normal_color == primary)
+            .filter(|(ent, _)| {
+                world.get::<mirui::ui::Style>(*ent).is_some_and(|s| {
+                    s.layout.height == Dimension::px(30)
+                        && s.border_radius == Fixed::from_int(6)
+                })
+            })
+            .map(|(ent, _)| ent)
+            .collect()
+    };
+
+    assert_eq!(label_color(&h.app.world, "候选项甲"), on_primary);
+    assert_eq!(label_color(&h.app.world, "候选项乙"), on_surface);
+    assert_eq!(label_color(&h.app.world, "候选项丙"), on_surface);
+    let initial_primary = primary_row_buttons(&h.app.world);
+    assert_eq!(initial_primary.len(), 1, "exactly one candidate button highlighted initially");
+
+    h.suggest.move_down();
+    h.app.try_step().expect("reactive update on move_down");
+    assert_eq!(
+        label_color(&h.app.world, "候选项甲"),
+        on_surface,
+        "previous candidate unhighlights on move_down"
+    );
+    assert_eq!(
+        label_color(&h.app.world, "候选项乙"),
+        on_primary,
+        "selected candidate highlights on move_down"
+    );
+    assert_eq!(label_color(&h.app.world, "候选项丙"), on_surface);
+    let after_down_primary = primary_row_buttons(&h.app.world);
+    assert_eq!(after_down_primary.len(), 1);
+    assert_ne!(
+        after_down_primary[0], initial_primary[0],
+        "highlighted button entity must move on move_down"
+    );
+
+    h.suggest.move_up();
+    h.app.try_step().expect("reactive update on move_up");
+    assert_eq!(
+        label_color(&h.app.world, "候选项甲"),
+        on_primary,
+        "highlight returns to first candidate on move_up"
+    );
+    assert_eq!(label_color(&h.app.world, "候选项乙"), on_surface);
+    assert_eq!(
+        primary_row_buttons(&h.app.world),
+        initial_primary,
+        "highlighted button entity returns on move_up"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn long_cjk_text_over_6000_chars_is_accepted_intact() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    let blk = h.state.journal_days()[0].blocks[0].clone();
+    h.editor.begin_edit_block(blk.id, &blk.page_name, "");
+    h.app.try_step().expect("mount editor");
+    h.app.try_step().expect("focus editor");
+
+    let long_cjk = "溯".repeat(6500);
+    assert!(long_cjk.len() > 18 * 1024, "payload exceeds legacy 16KB cap");
+
+    h.app.send_input(TextCommitted::new(long_cjk.clone()).into());
+    h.app.try_step().expect("commit 6500 CJK characters");
+
+    assert_eq!(
+        h.editor.edit_draft_text(),
+        long_cjk,
+        "6500 CJK chars (~19.5KB) must be accepted intact without truncation or rejection"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn font_size_slider_restyles_existing_rich_paragraphs_reactively() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    h.app.try_step().expect("layout at 15px");
+    h.app.render().expect("render at 15px");
+    h.app.try_step().expect("sync heights at 15px");
+    h.app.render().expect("re-render at 15px");
+
+    let before_fb = h.fb.borrow().clone();
+    let before_sizes: Vec<(Entity, u16, Fixed)> = h
+        .app
+        .world
+        .query::<RichParagraph>()
+        .iter()
+        .filter_map(|(ent, rp)| {
+            Some((ent, rp.laid_out_font_size()?, rp.laid_out_height()?))
+        })
+        .collect();
+    assert!(
+        before_sizes.iter().any(|(_, sz, _)| *sz == 15),
+        "initial journal reading text should be laid out at 15px"
+    );
+
+    // Move font size slider from 15 to 20 without remounting blocks
+    h.prefs.set_body_font_size(20);
+    h.app.try_step().expect("propagate reactive font_size");
+    h.app.render().expect("re-layout and paint at 20px");
+    h.app.try_step().expect("sync taller paragraph heights");
+    h.app.render().expect("final paint at 20px");
+
+    let after_fb = h.fb.borrow().clone();
+    assert_ne!(
+        before_fb, after_fb,
+        "rendered pixels must update when font size moves from 15 to 20"
+    );
+
+    let mut grew_count = 0usize;
+    for (target_ent, old_size, old_h) in &before_sizes {
+        if *old_size == 15 {
+            let updated = h
+                .app
+                .world
+                .query::<RichParagraph>()
+                .iter()
+                .find(|(ent, _)| ent == target_ent)
+                .map(|(_, rp)| (rp.laid_out_font_size(), rp.laid_out_height()));
+            if let Some((Some(new_size), Some(new_h))) = updated {
+                assert_eq!(new_size, 20, "existing RichParagraph must restyle to 20px");
+                assert!(
+                    new_h > *old_h,
+                    "existing RichParagraph height must grow from {old_h:?} to {new_h:?}"
+                );
+                grew_count += 1;
+            }
+        }
+    }
+    assert!(
+        grew_count > 0,
+        "at least one existing body RichParagraph must restyle in place"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn core_error_toast_keeps_active_editor_draft_dirty() {
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+
+    let blk = h.state.journal_days()[0].blocks[0].clone();
+    h.editor
+        .begin_edit_block(blk.id, &blk.page_name, &blk.content);
+    h.app.try_step().expect("mount editor");
+    h.app.try_step().expect("focus editor");
+
+    h.app.send_input(TextCommitted::new(" 未落盘").into());
+    h.app.try_step().expect("mark dirty");
+    assert!(h.editor.is_dirty());
+
+    // Dispatch autosave without receiving BlockSaved; a CoreEvent::Error must show toast & keep draft dirty
+    h.editor.mark_save_dispatched(blk.id);
+    assert!(h.editor.is_dirty());
+    apply_core_event(
+        CoreEvent::Error {
+            message: "simulated write error".to_string(),
+        },
+        &h.bus,
+        &h.state,
+        &h.editor,
+        &h.suggest,
+        &h.nav,
+    );
+    assert!(h.state.toast_visible());
+    assert!(
+        h.editor.is_dirty(),
+        "failed DB write must keep draft dirty"
+    );
+
+    // CoreEvent::BlockSaved with is_new = true must not clear dirty for an edited existing block
+    apply_core_event(
+        CoreEvent::BlockSaved {
+            block: blk.clone(),
+            is_new: true,
+            focus_after_create: false,
+        },
+        &h.bus,
+        &h.state,
+        &h.editor,
+        &h.suggest,
+        &h.nav,
+    );
+    assert!(
+        h.editor.is_dirty(),
+        "is_new=true BlockSaved must keep existing edited draft dirty"
+    );
+
+    // CoreEvent::BlockSaved with is_new = false for this block id clears dirty
+    apply_core_event(
+        CoreEvent::BlockSaved {
+            block: blk,
+            is_new: false,
+            focus_after_create: false,
+        },
+        &h.bus,
+        &h.state,
+        &h.editor,
+        &h.suggest,
+        &h.nav,
+    );
+    assert!(
+        !h.editor.is_dirty(),
+        "matching BlockSaved(is_new=false) clears dirty flag"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

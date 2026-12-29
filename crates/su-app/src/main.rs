@@ -1,6 +1,8 @@
 mod bridge;
 mod fonts;
 mod models;
+#[cfg(test)]
+mod regression_tests;
 mod theme;
 mod views;
 mod widgets;
@@ -13,6 +15,8 @@ use mirui::app::plugins::{
     KeymapTriggered,
 };
 use mirui::input::event::contract::Event;
+use mirui::input::event::input::TextCommitted;
+use mirui::input::event::lifecycle::Quit;
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::FileStorage;
 use mirui::prelude::*;
@@ -21,9 +25,11 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{CoreCmd, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
-use crate::bridge::{CoreBus, WorkerResource, bridge_tick, on_keymap};
+use crate::bridge::{
+    CoreBus, WorkerResource, bridge_tick, on_app_quit, on_app_text_committed, on_keymap,
+};
 use crate::fonts::build_font_manager;
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
@@ -117,7 +123,7 @@ fn main() -> Result<(), SoftbufferError> {
             let editor = app.add_model(ActiveEditor::default()).finish();
             let suggest = app.add_model(LinkSuggest::default()).finish();
             let nav = app
-                .add_model(NavigationPath::<Route>::with_capacity(16))
+                .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
                 .finish();
 
             // 5. Register #[system(order = Normal)] non-blocking bridge & rich-text height sync
@@ -140,6 +146,14 @@ fn main() -> Result<(), SoftbufferError> {
                     nav.clone(),
                 ),
             );
+            app.on_event(
+                Quit::EVENT,
+                on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+            );
+            app.on_event(
+                TextCommitted::EVENT,
+                on_app_text_committed::callback(editor.clone()),
+            );
 
             *keep_awake_build.borrow_mut() = Some((editor.clone(), state.clone()));
 
@@ -153,7 +167,9 @@ fn main() -> Result<(), SoftbufferError> {
         },
         move |_, _| {
             keep_awake.borrow().as_ref().is_some_and(|(ed, st)| {
-                ed.pending_focus_block().is_some() || ed.is_dirty() || st.toast_visible()
+                ed.pending_focus_block().is_some()
+                    || ed.needs_debounce_tick()
+                    || st.toast_visible()
             })
         },
     )
@@ -289,7 +305,7 @@ mod tests {
         let editor = app.add_model(ActiveEditor::default()).finish();
         let suggest = app.add_model(LinkSuggest::default()).finish();
         let nav = app
-            .add_model(NavigationPath::<Route>::with_capacity(16))
+            .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
             .finish();
 
         app.add_system(bridge_tick::system(
@@ -301,6 +317,14 @@ mod tests {
             nav.clone(),
         ));
         app.add_system(sync_rich_paragraph_heights::system());
+        app.on_event(
+            Quit::EVENT,
+            on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+        );
+        app.on_event(
+            TextCommitted::EVENT,
+            on_app_text_committed::callback(editor.clone()),
+        );
 
         let root = app.spawn_root().id();
         app.compose(

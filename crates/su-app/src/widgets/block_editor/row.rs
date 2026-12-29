@@ -99,6 +99,7 @@ pub fn block_row(
                             if !ev.focused
                                 && editor.editing_block_id() == Some(block_id)
                                 && editor.pending_focus_block() != Some(block_id)
+                                && !editor.has_pending_split_for(block_id)
                             {
                                 flush_and_exit_editor(&bus, &editor, &suggest);
                             }

@@ -32,6 +32,18 @@ pub fn on_editor_key(
     if !ev.pressed {
         return false;
     }
+    if editor.has_pending_split() {
+        let is_backspace = ev.code == KEY_BACKSPACE || ev.physical == Some(PhysicalKey::Backspace);
+        if is_backspace {
+            editor.pop_pending_split_char();
+            return true;
+        }
+        if ev.code == KEY_ESCAPE || ev.physical == Some(PhysicalKey::Escape) {
+            flush_and_exit_editor(&bus, &editor, &suggest);
+            return true;
+        }
+        return true;
+    }
     let mods = ev.modifiers.unwrap_or_default();
     let primary_mod = (mods.meta || mods.control) && !mods.alt;
 
@@ -107,7 +119,16 @@ pub fn on_editor_key(
             }
             Some(PhysicalKey::Tab) => {
                 if let Some(name) = suggest.selected_page_name() {
-                    accept_suggest_candidate(&editor, &suggest, &name);
+                    let pos = accept_suggest_candidate(&editor, &suggest, &name);
+                    if let Some(mut te) = editors.get(node) {
+                        let clamped = pos.min(te.len());
+                        let _ = te.set_selection(TextSelection {
+                            anchor: clamped,
+                            cursor: clamped,
+                        });
+                        editor.update_cursor(clamped);
+                        editor.clear_pending_focus();
+                    }
                     return true;
                 }
             }
@@ -203,13 +224,22 @@ pub fn on_editor_key(
     false
 }
 
-/// Swallows the trailing ghost character (`"z"` / `"y"`) emitted by macOS winit right after
-/// `Cmd+Z` / `Cmd+Y`, while passing all normal text commits through (`false`).
+/// Captures characters typed while a block split is in flight or waiting for focus,
+/// and swallows the trailing ghost character (`"z"` / `"y"`) emitted by macOS winit
+/// right after `Cmd+Z` / `Cmd+Y`, while passing all normal text commits through (`false`).
 #[event]
 pub fn on_editor_text_committed(
     ev: event!(TextCommitted),
     editor: model!(ActiveEditor),
 ) -> bool {
+    if editor.has_pending_split() {
+        editor.queue_pending_split_text(ev.text());
+        return true;
+    }
+    if editor.pending_focus_block().is_some() {
+        editor.insert_text_before_focus(ev.text());
+        return true;
+    }
     let suppress = editor.should_suppress_commit(ev.text());
     editor.clear_suppressed_commit();
     suppress

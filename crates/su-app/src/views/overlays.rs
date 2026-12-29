@@ -99,7 +99,7 @@ pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSu
                                 ) [PointerFocus::Preserve] on Tap {
                                     let q = suggest.query().trim().to_string();
                                     if !q.is_empty() {
-                                        accept_suggest_candidate(&editor, &suggest, &q);
+                                        let _ = accept_suggest_candidate(&editor, &suggest, &q);
                                     }
                                 }
                             }
@@ -129,7 +129,6 @@ fn suggest_candidate_row(
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
 ) -> Entity {
-    let selected = idx == suggest.selected_idx();
     let alias_hint = item
         .matched_alias
         .as_ref()
@@ -149,19 +148,23 @@ fn suggest_candidate_row(
             align: AlignItems::Center,
             border_radius: 6,
             size: ButtonSize::Custom,
-            normal_color: if selected {
-                ColorToken::Primary
-            } else {
-                tokens::CARD_BG
+            normal_color: ${
+                if idx == suggest.selected_idx() {
+                    ColorToken::Primary
+                } else {
+                    tokens::CARD_BG
+                }
             }
         ) [PointerFocus::Preserve] {
             Text (
                 label,
                 font_size: 13,
-                text_color: if selected {
-                    ColorToken::OnPrimary
-                } else {
-                    ColorToken::OnSurface
+                text_color: ${
+                    if idx == suggest.selected_idx() {
+                        ColorToken::OnPrimary
+                    } else {
+                        ColorToken::OnSurface
+                    }
                 },
                 paragraph: ParagraphStyle::label_start()
             )
@@ -169,15 +172,17 @@ fn suggest_candidate_row(
                 count_label,
                 font: FontToken::Mono,
                 font_size: 11,
-                text_color: if selected {
-                    ColorToken::OnPrimary
-                } else {
-                    tokens::TEXT_FAINT
+                text_color: ${
+                    if idx == suggest.selected_idx() {
+                        ColorToken::OnPrimary
+                    } else {
+                        tokens::TEXT_FAINT
+                    }
                 },
                 paragraph: ParagraphStyle::label_end()
             )
         } on Tap {
-            accept_suggest_candidate(&editor, &suggest, &target_name);
+            let _ = accept_suggest_candidate(&editor, &suggest, &target_name);
         }
     }
 }
@@ -208,7 +213,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
                     border_radius: 12
                 ) {
                     Text (
-                        "确认全局重构",
+                        "确认批量修改引用",
                         font_size: 18,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
@@ -255,7 +260,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
                             text: ${
                                 state
                                     .pending_refactor()
-                                    .map(|(_, p)| format!("同步级联子标签：{}", p.affected_children.join("、")))
+                                    .map(|(_, p)| format!("同时同步子页面标签：{}", p.affected_children.join("、")))
                                     .unwrap_or_default()
                             },
                             width: Dimension::FULL,
