@@ -341,6 +341,7 @@ fn markdown_block_node(
                                 bus_chk.send(CoreCmd::UpdateBlock {
                                     block_id,
                                     content: updated,
+                                    save_seq: None,
                                 });
                             }
                         } {

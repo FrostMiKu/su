@@ -123,6 +123,8 @@ impl SuStorage {
             .unwrap_or_else(|| name_or_alias.trim().to_string());
 
         let all_pages = self.list_all_pages()?;
+        let all_canonical_names: HashSet<String> =
+            all_pages.iter().map(|p| p.name.clone()).collect();
         let direct_page = all_pages.iter().find(|p| p.name == canonical).cloned();
 
         let prefix = format!("{canonical}/");
@@ -164,6 +166,13 @@ impl SuStorage {
             Vec::new()
         };
 
+        let shadowed_aliases: Vec<String> = page
+            .aliases
+            .iter()
+            .filter(|alias| **alias != page.name && all_canonical_names.contains(alias.as_str()))
+            .cloned()
+            .collect();
+
         let unlinked_mentions = self.find_unlinked_mentions(&page)?;
 
         Ok(PageViewData {
@@ -173,6 +182,7 @@ impl SuStorage {
             unlinked_mentions,
             child_pages,
             heatmap,
+            shadowed_aliases,
         })
     }
 

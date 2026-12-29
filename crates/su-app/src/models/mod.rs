@@ -4,12 +4,14 @@ mod prefs;
 mod state;
 mod trigger;
 
+#[cfg(test)]
+pub use editor::AUTOSAVE_DEBOUNCE_MS;
 pub use editor::{ActiveEditor, ActiveEditorHandle, LinkSuggest, LinkSuggestHandle};
 pub use items::{NAV_PATH_CAPACITY, Route};
 pub use prefs::UiPrefs;
 #[cfg(test)]
 pub use prefs::UiPrefsHandle;
-pub use state::{AppState, AppStateHandle, page_view_matches_route};
+pub use state::{AppState, AppStateHandle};
 pub use trigger::{detect_trigger, format_completion};
 
 use mirui::core::model::BindType;

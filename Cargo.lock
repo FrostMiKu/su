@@ -1645,6 +1645,7 @@ dependencies = [
  "directories",
  "mirui",
  "mirx",
+ "rusqlite",
  "serde",
  "su-core",
 ]

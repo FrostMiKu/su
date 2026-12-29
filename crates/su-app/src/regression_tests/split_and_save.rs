@@ -4,7 +4,7 @@ use mirui::input::event::focus::FocusState;
 use mirui::input::event::input::{KEY_RETURN, TextCommitted};
 use mirui::prelude::*;
 use mirui::ui::widgets::recipes::ToastTone;
-use su_core::model::{CoreCmd, CoreEvent};
+use su_core::model::{BlockWriteOp, CoreCmd, CoreEvent};
 use su_core::storage::SuStorage;
 
 use crate::bridge::{apply_core_event, flush_and_exit_editor};
@@ -57,11 +57,13 @@ fn enter_split_at_end_preserves_inflight_and_post_focus_typing_in_db() {
     );
     match &emitted[0] {
         CoreCmd::SplitBlock {
+            split_id,
             block_id,
             left_content,
             right_content,
             focus_after_create,
         } => {
+            assert!(*split_id > 0);
             assert_eq!(*block_id, original.id);
             assert_eq!(left_content, left_expected);
             assert_eq!(right_content, "");
@@ -178,11 +180,13 @@ fn enter_split_mid_block_preserves_unfocused_inflight_typing_before_right_half()
     assert!(ui_cmd_rx.try_recv().is_err(), "must emit only one command");
     match &split_cmd {
         CoreCmd::SplitBlock {
+            split_id,
             block_id,
             left_content,
             right_content,
             focus_after_create,
         } => {
+            assert!(*split_id > 0);
             assert_eq!(*block_id, original.id);
             assert_eq!(left_content, "前半");
             assert_eq!(right_content, "后半");
@@ -325,7 +329,10 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     h.app.send_input(enter_key_event());
     h.app.try_step().expect("send SplitBlock");
     let split_cmd = ui_cmd_rx.try_recv().expect("SplitBlock sent");
-    assert!(matches!(split_cmd, CoreCmd::SplitBlock { .. }));
+    let sent_split_id = match split_cmd {
+        CoreCmd::SplitBlock { split_id, .. } => split_id,
+        other => panic!("expected SplitBlock, got {other:?}"),
+    };
     assert!(h.editor.has_pending_split());
 
     // 1. Direct CoreEvent::BlockSaveFailed delivery
@@ -333,6 +340,9 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     apply_core_event(
         CoreEvent::BlockSaveFailed {
             block_id: original.id,
+            op: BlockWriteOp::Split {
+                split_id: sent_split_id,
+            },
             message: err_msg.clone(),
         },
         &h.bus,
@@ -363,8 +373,10 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     h.editor
         .begin_edit_block_at(missing_id, &original.page_name, original_text, split_pos);
     h.editor.begin_pending_split(missing_id, split_pos, true);
+    let split_id_2 = h.editor.pending_split_id().expect("split_id_2 recorded");
     worker_tx
         .send(CoreCmd::SplitBlock {
+            split_id: split_id_2,
             block_id: missing_id,
             left_content: "前半".to_string(),
             right_content: "后半".to_string(),
@@ -420,10 +432,14 @@ fn block_save_failed_keeps_draft_dirty_and_shows_message_until_matching_block_sa
 
     // Dispatch save, then fail it via CoreEvent::BlockSaveFailed
     h.editor.mark_save_dispatched(blk.id);
+    let seq1 = h.editor.in_flight_save_seq().expect("seq1 recorded");
     let fail_msg = "保存失败：磁盘空间不足".to_string();
     apply_core_event(
         CoreEvent::BlockSaveFailed {
             block_id: blk.id,
+            op: BlockWriteOp::Update {
+                save_seq: Some(seq1),
+            },
             message: fail_msg.clone(),
         },
         &h.bus,
@@ -446,6 +462,7 @@ fn block_save_failed_keeps_draft_dirty_and_shows_message_until_matching_block_sa
             block: other_blk,
             is_new: false,
             focus_after_create: false,
+            save_seq: Some(seq1),
         },
         &h.bus,
         &h.state,
@@ -464,6 +481,7 @@ fn block_save_failed_keeps_draft_dirty_and_shows_message_until_matching_block_sa
             block: blk.clone(),
             is_new: false,
             focus_after_create: false,
+            save_seq: Some(seq1),
         },
         &h.bus,
         &h.state,
@@ -478,11 +496,13 @@ fn block_save_failed_keeps_draft_dirty_and_shows_message_until_matching_block_sa
 
     // Re-dispatching save and receiving matching BlockSaved(is_new=false) clears dirty
     h.editor.mark_save_dispatched(blk.id);
+    let seq2 = h.editor.in_flight_save_seq().expect("seq2 recorded");
     apply_core_event(
         CoreEvent::BlockSaved {
             block: blk.clone(),
             is_new: false,
             focus_after_create: false,
+            save_seq: Some(seq2),
         },
         &h.bus,
         &h.state,
@@ -502,9 +522,11 @@ fn block_save_failed_keeps_draft_dirty_and_shows_message_until_matching_block_sa
         .begin_edit_block(missing_id, &blk.page_name, "未能落盘的正文");
     h.editor.mark_edited();
     h.editor.mark_save_dispatched(missing_id);
+    let missing_seq = h.editor.in_flight_save_seq().expect("missing_seq recorded");
     h.bus.send(CoreCmd::UpdateBlock {
         block_id: missing_id,
         content: "未能落盘的正文".to_string(),
+        save_seq: Some(missing_seq),
     });
     assert!(
         h.wait_until(Duration::from_secs(5), |h| h.state.toast_visible()),

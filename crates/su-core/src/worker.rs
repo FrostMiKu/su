@@ -1,13 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::model::{CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
+use crate::model::{BlockWriteOp, CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
 use crate::storage::SuStorage;
 
 const DEFAULT_JOURNAL_WINDOW_DAYS: usize = 14;
+const MAX_TRACKED_SPLIT_RESULTS: usize = 64;
 
 /// Handle held by the UI thread to communicate asynchronously with the `su-core` worker thread.
 pub struct SuWorkerHandle {
@@ -63,6 +64,7 @@ impl Drop for SuWorkerHandle {
 struct WorkerState {
     loaded_journal_limit: usize,
     loaded_journal_days: BTreeSet<i32>,
+    completed_splits: VecDeque<(u64, i64, String)>,
 }
 
 impl WorkerState {
@@ -70,7 +72,26 @@ impl WorkerState {
         Self {
             loaded_journal_limit: DEFAULT_JOURNAL_WINDOW_DAYS,
             loaded_journal_days: BTreeSet::new(),
+            completed_splits: VecDeque::new(),
         }
+    }
+
+    fn record_split_result(&mut self, split_id: u64, new_block_id: i64, right_content: String) {
+        self.completed_splits.retain(|(id, _, _)| *id != split_id);
+        self.completed_splits
+            .push_back((split_id, new_block_id, right_content));
+        while self.completed_splits.len() > MAX_TRACKED_SPLIT_RESULTS {
+            self.completed_splits.pop_front();
+        }
+    }
+
+    fn take_split_result(&mut self, split_id: u64) -> Option<(i64, String)> {
+        let pos = self
+            .completed_splits
+            .iter()
+            .position(|(id, _, _)| *id == split_id)?;
+        let (_, new_block_id, right_content) = self.completed_splits.remove(pos)?;
+        Some((new_block_id, right_content))
     }
 
     fn record_stream_replace(&mut self, limit_days: usize, days: &[JournalPageBundle]) {
@@ -189,6 +210,7 @@ fn handle_cmd(
                     block,
                     is_new: true,
                     focus_after_create,
+                    save_seq: None,
                 });
                 emit_journal_refresh(storage, state, event_tx);
                 if let Ok(data) = storage.load_page_view(&pname) {
@@ -198,21 +220,30 @@ fn handle_cmd(
             }
             Err(e) => send_err(event_tx, e),
         },
-        CoreCmd::UpdateBlock { block_id, content } => {
-            match storage.update_block(block_id, &content) {
-                Ok(block) => {
-                    let _ = event_tx.send(CoreEvent::BlockSaved {
-                        block,
-                        is_new: false,
-                        focus_after_create: false,
-                    });
-                    emit_journal_refresh(storage, state, event_tx);
-                    emit_sidebar(storage, today_journal_day(), event_tx);
-                }
-                Err(e) => send_block_save_failed(event_tx, block_id, e),
+        CoreCmd::UpdateBlock {
+            block_id,
+            content,
+            save_seq,
+        } => match storage.update_block(block_id, &content) {
+            Ok(block) => {
+                let _ = event_tx.send(CoreEvent::BlockSaved {
+                    block,
+                    is_new: false,
+                    focus_after_create: false,
+                    save_seq,
+                });
+                emit_journal_refresh(storage, state, event_tx);
+                emit_sidebar(storage, today_journal_day(), event_tx);
             }
-        }
+            Err(e) => send_block_save_failed(
+                event_tx,
+                block_id,
+                BlockWriteOp::Update { save_seq },
+                e,
+            ),
+        },
         CoreCmd::SplitBlock {
+            split_id,
             block_id,
             left_content,
             right_content,
@@ -220,7 +251,9 @@ fn handle_cmd(
         } => match storage.split_block(block_id, &left_content, &right_content) {
             Ok((original_block, new_block)) => {
                 let pname = new_block.page_name.clone();
+                state.record_split_result(split_id, new_block.id, new_block.content.clone());
                 let _ = event_tx.send(CoreEvent::BlockSplit {
+                    split_id,
                     original_block,
                     new_block,
                     focus_after_create,
@@ -231,8 +264,45 @@ fn handle_cmd(
                 }
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
-            Err(e) => send_block_save_failed(event_tx, block_id, e),
+            Err(e) => send_block_save_failed(
+                event_tx,
+                block_id,
+                BlockWriteOp::Split { split_id },
+                e,
+            ),
         },
+        CoreCmd::FlushPendingSplit {
+            split_id,
+            prefix_text,
+        } => {
+            if let Some((new_block_id, right_content)) = state.take_split_result(split_id) {
+                let combined = format!("{prefix_text}{right_content}")
+                    .trim_end()
+                    .to_string();
+                match storage.update_block(new_block_id, &combined) {
+                    Ok(block) => {
+                        let pname = block.page_name.clone();
+                        let _ = event_tx.send(CoreEvent::BlockSaved {
+                            block,
+                            is_new: false,
+                            focus_after_create: false,
+                            save_seq: None,
+                        });
+                        emit_journal_refresh(storage, state, event_tx);
+                        if let Ok(data) = storage.load_page_view(&pname) {
+                            let _ = event_tx.send(CoreEvent::PageLoaded(data));
+                        }
+                        emit_sidebar(storage, today_journal_day(), event_tx);
+                    }
+                    Err(e) => send_block_save_failed(
+                        event_tx,
+                        new_block_id,
+                        BlockWriteOp::Update { save_seq: None },
+                        e,
+                    ),
+                }
+            }
+        }
         CoreCmd::DeleteBlock { block_id } => match storage.delete_block(block_id) {
             Ok(Some(page_name)) => {
                 let _ = event_tx.send(CoreEvent::BlockDeleted {
@@ -306,6 +376,7 @@ fn handle_cmd(
                     block,
                     is_new: false,
                     focus_after_create: false,
+                    save_seq: None,
                 });
                 emit_journal_refresh(storage, state, event_tx);
                 if let Ok(data) = storage.load_page_view(&target_page_name) {
@@ -313,7 +384,12 @@ fn handle_cmd(
                 }
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
-            Err(e) => send_block_save_failed(event_tx, block_id, e),
+            Err(e) => send_block_save_failed(
+                event_tx,
+                block_id,
+                BlockWriteOp::Update { save_seq: None },
+                e,
+            ),
         },
         CoreCmd::SearchBlocks {
             request_id,
@@ -414,10 +490,12 @@ fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent
 fn send_block_save_failed(
     event_tx: &Sender<CoreEvent>,
     block_id: i64,
+    op: BlockWriteOp,
     err: impl std::fmt::Display,
 ) {
     let _ = event_tx.send(CoreEvent::BlockSaveFailed {
         block_id,
+        op,
         message: err.to_string(),
     });
 }

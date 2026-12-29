@@ -32,7 +32,7 @@ pub fn on_editor_key(
     if !ev.pressed {
         return false;
     }
-    if editor.has_pending_split() {
+    if editor.is_buffering_pending_split() {
         let is_backspace = ev.code == KEY_BACKSPACE || ev.physical == Some(PhysicalKey::Backspace);
         if is_backspace {
             editor.pop_pending_split_char();
@@ -232,7 +232,7 @@ pub fn on_editor_text_committed(
     ev: event!(TextCommitted),
     editor: model!(ActiveEditor),
 ) -> bool {
-    if editor.has_pending_split() {
+    if editor.is_buffering_pending_split() {
         editor.queue_pending_split_text(ev.text());
         return true;
     }
