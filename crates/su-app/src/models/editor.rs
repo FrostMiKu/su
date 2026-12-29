@@ -1,7 +1,7 @@
 use mirui::core::history::HistoryLimits;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
-use su_core::model::{SuggestItem, SuggestMode};
+use su_core::model::{BlockWriteOp, SuggestItem, SuggestMode};
 
 pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 
@@ -21,6 +21,7 @@ fn clamp_char_boundary(
 /// on the storage worker, capturing any characters typed before `CoreEvent::BlockSplit` arrives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingSplit {
+    pub split_id: u64,
     pub source_block_id: i64,
     pub split_caret: usize,
     pub queued_input: String,
@@ -52,8 +53,11 @@ pub struct ActiveEditor {
     pub last_edit_revision: u64,
     pub edit_seq: u64,
     pub in_flight_save: Option<(i64, u64)>,
+    pub dispatched_save_seq: Option<u64>,
+    pub exit_after_save: bool,
+    pub next_split_id: u64,
     pub pending_split: Option<PendingSplit>,
-    pub detached_split_save: Option<(i64, String)>,
+    pub pending_split_flush: Option<(u64, String)>,
     #[observe]
     pub drag_over_block_id: Option<i64>,
     #[observe]
@@ -82,8 +86,11 @@ impl Default for ActiveEditor {
             last_edit_revision: 0,
             edit_seq: 0,
             in_flight_save: None,
+            dispatched_save_seq: None,
+            exit_after_save: false,
+            next_split_id: 0,
             pending_split: None,
-            detached_split_save: None,
+            pending_split_flush: None,
             drag_over_block_id: None,
             hovered_block_id: None,
             block_menu_target: None,
@@ -123,10 +130,10 @@ impl ActiveEditor {
         self.is_dirty = false;
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         self.in_flight_save = None;
-        if let Some(ref mut pending) = self.pending_split {
-            pending.focus_after_create = false;
-        }
+        self.exit_after_save = false;
+        self.pending_split = None;
         self.last_edit_revision = self.edit_draft.revision();
     }
 
@@ -136,13 +143,26 @@ impl ActiveEditor {
         self.pending_split = None;
     }
 
-    /// Leave inline editing while keeping an in-flight split active so any characters typed
-    /// before detaching can still be saved when `CoreEvent::BlockSplit` arrives.
-    pub fn detach_for_pending_split(&mut self) {
-        if let Some(ref mut pending) = self.pending_split {
-            pending.focus_after_create = false;
-        }
+    /// Detach the active editor from an in-flight split and stage any buffered text in
+    /// `pending_split_flush` so the caller can send `CoreCmd::FlushPendingSplit`.
+    pub fn detach_pending_split_for_flush(&mut self) {
+        let pending = self.pending_split.take();
         self.clear_active_edit_fields();
+        self.pending_split_flush = pending.and_then(|p| {
+            if p.queued_input.is_empty() {
+                None
+            } else {
+                Some((p.split_id, p.queued_input))
+            }
+        });
+    }
+
+    pub fn pending_split_flush(&self) -> Option<(u64, String)> {
+        self.pending_split_flush.clone()
+    }
+
+    pub fn clear_pending_split_flush(&mut self) {
+        self.pending_split_flush = None;
     }
 
     fn clear_active_edit_fields(&mut self) {
@@ -155,10 +175,13 @@ impl ActiveEditor {
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
         self.in_flight_save = None;
+        self.dispatched_save_seq = None;
+        self.exit_after_save = false;
         self.last_edit_revision = self.edit_draft.revision();
     }
 
     /// Record an in-flight atomic split while keeping the current block editor mounted and intact.
+    /// Read the assigned monotonic id via `pending_split_id()`.
     pub fn begin_pending_split(
         &mut self,
         block_id: i64,
@@ -168,7 +191,10 @@ impl ActiveEditor {
         let safe_caret = self
             .edit_draft
             .read(|s| clamp_char_boundary(s.len(), |p| s.is_char_boundary(p), split_caret));
+        self.next_split_id = self.next_split_id.wrapping_add(1).max(1);
+        let split_id = self.next_split_id;
         self.pending_split = Some(PendingSplit {
+            split_id,
             source_block_id: block_id,
             split_caret: safe_caret,
             queued_input: String::new(),
@@ -176,12 +202,25 @@ impl ActiveEditor {
         });
         self.is_dirty = true;
         self.in_flight_save = None;
+        self.dispatched_save_seq = None;
+        self.exit_after_save = false;
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
     }
 
+    pub fn pending_split_id(&self) -> Option<u64> {
+        self.pending_split.as_ref().map(|p| p.split_id)
+    }
+
     pub fn has_pending_split(&self) -> bool {
         self.pending_split.is_some()
+    }
+
+    /// Returns true strictly when the currently edited block is the source of an in-flight split.
+    pub fn is_buffering_pending_split(&self) -> bool {
+        self.pending_split
+            .as_ref()
+            .is_some_and(|p| self.editing_block_id == Some(p.source_block_id))
     }
 
     pub fn has_pending_split_for(&self, block_id: i64) -> bool {
@@ -191,13 +230,17 @@ impl ActiveEditor {
     }
 
     pub fn queue_pending_split_text(&mut self, text: &str) {
-        if let Some(ref mut pending) = self.pending_split {
+        if let Some(ref mut pending) = self.pending_split
+            && self.editing_block_id == Some(pending.source_block_id)
+        {
             pending.queued_input.push_str(text);
         }
     }
 
     pub fn pop_pending_split_char(&mut self) {
-        if let Some(ref mut pending) = self.pending_split {
+        if let Some(ref mut pending) = self.pending_split
+            && self.editing_block_id == Some(pending.source_block_id)
+        {
             pending.queued_input.pop();
         }
     }
@@ -221,84 +264,87 @@ impl ActiveEditor {
 
     /// Complete an atomic split when `CoreEvent::BlockSplit` arrives:
     /// opens the newly created block with the caret at its start (right after any text
-    /// typed during the in-flight window). Records `detached_split_save` if the editor had
-    /// already detached and queued text needs an immediate follow-up save.
+    /// typed during the in-flight window) strictly when this split is still active.
     pub fn complete_pending_split(
         &mut self,
+        split_id: u64,
         original_block_id: i64,
         new_block_id: i64,
         new_page_name: &str,
         new_content: &str,
         focus_after_create: bool,
     ) {
-        if let Some(pending) = self
+        let Some(pending) = self
             .pending_split
-            .take_if(|p| p.source_block_id == original_block_id)
-        {
-            let queued = pending.queued_input;
-            let should_focus = focus_after_create && pending.focus_after_create;
-            let combined = if queued.is_empty() {
-                new_content.to_string()
-            } else {
-                format!("{queued}{new_content}")
-            };
-            if should_focus {
-                let cursor_pos = queued.len();
-                self.begin_edit_block_at(new_block_id, new_page_name, &combined, cursor_pos);
-                if !queued.is_empty() {
-                    self.mark_edited();
-                }
-            } else if !queued.is_empty() {
-                self.detached_split_save = Some((new_block_id, combined.trim_end().to_string()));
-            }
+            .take_if(|p| p.split_id == split_id && p.source_block_id == original_block_id)
+        else {
             return;
-        }
+        };
 
-        if focus_after_create {
-            self.begin_edit_block_at_start(new_block_id, new_page_name, new_content);
-        }
-    }
-
-    pub fn detached_split_save(&self) -> Option<(i64, String)> {
-        self.detached_split_save.clone()
-    }
-
-    pub fn clear_detached_split_save(&mut self) {
-        self.detached_split_save = None;
-    }
-
-    /// Handle `CoreEvent::BlockSaveFailed`: keep the block's draft dirty, clear any
-    /// failed split/save flight state, and preserve the original text intact in the editor.
-    pub fn handle_block_save_failed(&mut self, block_id: i64) {
-        if let Some(pending) = self
-            .pending_split
-            .take_if(|p| p.source_block_id == block_id)
-        {
-            if self.editing_block_id == Some(block_id) {
-                if !pending.queued_input.is_empty() {
-                    let pos = self.edit_draft.read(|s| {
-                        clamp_char_boundary(s.len(), |p| s.is_char_boundary(p), pending.split_caret)
-                    });
-                    let _ = self.edit_draft.replace(pos..pos, &pending.queued_input);
-                    let new_pos = pos + pending.queued_input.len();
-                    self.cursor_byte = new_pos;
-                    self.pending_focus_block = Some(block_id);
-                    self.pending_focus_byte = Some(new_pos);
-                    self.last_edit_revision = self.edit_draft.revision();
-                }
-                self.edit_seq = self.edit_seq.wrapping_add(1);
-                self.is_dirty = true;
-                self.in_flight_save = None;
-                self.debounce_remaining_ms = 0;
-                self.autosave_due = false;
+        let queued = pending.queued_input;
+        let should_focus = focus_after_create && pending.focus_after_create;
+        let combined = if queued.is_empty() {
+            new_content.to_string()
+        } else {
+            format!("{queued}{new_content}")
+        };
+        if should_focus {
+            let cursor_pos = queued.len();
+            self.begin_edit_block_at(new_block_id, new_page_name, &combined, cursor_pos);
+            if !queued.is_empty() {
+                self.mark_edited();
             }
-            return;
         }
+    }
 
-        if self.editing_block_id == Some(block_id) {
-            self.is_dirty = true;
-            if self.in_flight_save.is_some_and(|(id, _)| id == block_id) {
-                self.in_flight_save = None;
+    /// Handle `CoreEvent::BlockSaveFailed`:
+    /// - A failed `Update` keeps the block's draft dirty and mounted in the editor without
+    ///   cancelling any in-flight split.
+    /// - A failed `Split` cancels only the matching `split_id`, restoring queued input intact.
+    pub fn handle_block_save_failed(&mut self, block_id: i64, op: BlockWriteOp) {
+        match op {
+            BlockWriteOp::Split { split_id } => {
+                if let Some(pending) = self
+                    .pending_split
+                    .take_if(|p| p.split_id == split_id && p.source_block_id == block_id)
+                    && self.editing_block_id == Some(block_id)
+                {
+                    if !pending.queued_input.is_empty() {
+                        let pos = self.edit_draft.read(|s| {
+                            clamp_char_boundary(
+                                s.len(),
+                                |p| s.is_char_boundary(p),
+                                pending.split_caret,
+                            )
+                        });
+                        let _ = self.edit_draft.replace(pos..pos, &pending.queued_input);
+                        let new_pos = pos + pending.queued_input.len();
+                        self.cursor_byte = new_pos;
+                        self.pending_focus_block = Some(block_id);
+                        self.pending_focus_byte = Some(new_pos);
+                        self.last_edit_revision = self.edit_draft.revision();
+                    }
+                    self.edit_seq = self.edit_seq.wrapping_add(1);
+                    self.is_dirty = true;
+                    self.in_flight_save = None;
+                    self.exit_after_save = false;
+                    self.debounce_remaining_ms = 0;
+                    self.autosave_due = false;
+                }
+            }
+            BlockWriteOp::Update { save_seq } => {
+                if self.editing_block_id == Some(block_id) {
+                    self.is_dirty = true;
+                    self.exit_after_save = false;
+                    let matches_flight = match (self.in_flight_save, save_seq) {
+                        (Some((id, seq)), Some(failed_seq)) => id == block_id && seq == failed_seq,
+                        (Some((id, _)), None) => id == block_id,
+                        (None, _) => false,
+                    };
+                    if matches_flight {
+                        self.in_flight_save = None;
+                    }
+                }
             }
         }
     }
@@ -331,30 +377,82 @@ impl ActiveEditor {
     pub fn mark_edited(&mut self) {
         self.edit_seq = self.edit_seq.wrapping_add(1);
         self.is_dirty = true;
+        self.exit_after_save = false;
         self.debounce_remaining_ms = AUTOSAVE_DEBOUNCE_MS;
         self.autosave_due = false;
+    }
+
+    /// Sync any unobserved draft revision and, if the latest edit is not yet in flight,
+    /// record the save dispatch and store its `save_seq` in `dispatched_save_seq()`.
+    pub fn prepare_save_dispatch(&mut self, block_id: i64, exit_after_save: bool) {
+        self.dispatched_save_seq = None;
+        if self.editing_block_id != Some(block_id) {
+            return;
+        }
+        let rev = self.edit_draft.revision();
+        if rev != self.last_edit_revision {
+            self.last_edit_revision = rev;
+            self.edit_seq = self.edit_seq.wrapping_add(1);
+            self.is_dirty = true;
+        }
+        if exit_after_save {
+            self.exit_after_save = true;
+        }
+        if !self.is_dirty {
+            return;
+        }
+        if self.in_flight_save == Some((block_id, self.edit_seq)) {
+            self.debounce_remaining_ms = 0;
+            self.autosave_due = false;
+            return;
+        }
+        let seq = self.edit_seq;
+        self.in_flight_save = Some((block_id, seq));
+        self.dispatched_save_seq = Some(seq);
+        self.debounce_remaining_ms = 0;
+        self.autosave_due = false;
+    }
+
+    pub fn dispatched_save_seq(&self) -> Option<u64> {
+        self.dispatched_save_seq
     }
 
     /// Record that an `UpdateBlock` command was dispatched for the current edit sequence
     /// while keeping `is_dirty` true until `ack_block_saved` confirms persistence.
     pub fn mark_save_dispatched(&mut self, block_id: i64) {
-        self.in_flight_save = Some((block_id, self.edit_seq));
+        let seq = self.edit_seq;
+        self.in_flight_save = Some((block_id, seq));
+        self.dispatched_save_seq = Some(seq);
         self.debounce_remaining_ms = 0;
         self.autosave_due = false;
     }
 
+    pub fn in_flight_save_seq(&self) -> Option<u64> {
+        self.in_flight_save.map(|(_, seq)| seq)
+    }
+
     /// Acknowledge a persisted `CoreEvent::BlockSaved` (`is_new == false`) for `block_id`.
-    /// Clears `is_dirty` strictly when the acknowledged save covers the latest draft state.
-    pub fn ack_block_saved(&mut self, block_id: i64) {
-        if self.pending_split.is_none()
+    /// Clears `is_dirty` strictly when `save_seq` matches the latest dispatched edit sequence,
+    /// and exits inline edit mode if the save was triggered by focus loss or explicit exit.
+    pub fn ack_block_saved(&mut self, block_id: i64, save_seq: Option<u64>) {
+        let Some(seq) = save_seq else {
+            return;
+        };
+        if !self.is_buffering_pending_split()
             && self.editing_block_id == Some(block_id)
-            && self.in_flight_save == Some((block_id, self.edit_seq))
+            && self.in_flight_save == Some((block_id, seq))
+            && seq == self.edit_seq
             && self.edit_draft.revision() == self.last_edit_revision
         {
+            let should_exit = self.exit_after_save;
             self.is_dirty = false;
             self.in_flight_save = None;
+            self.exit_after_save = false;
             self.debounce_remaining_ms = 0;
             self.autosave_due = false;
+            if should_exit {
+                self.exit_inline_edit();
+            }
         }
     }
 
@@ -368,7 +466,7 @@ impl ActiveEditor {
     /// Returns true while a debounce countdown or due autosave needs active frame pacing.
     pub fn needs_debounce_tick(&self) -> bool {
         self.editing_block_id.is_some()
-            && self.pending_split.is_none()
+            && !self.is_buffering_pending_split()
             && self.is_dirty
             && (self.debounce_remaining_ms > 0 || self.autosave_due)
     }
@@ -389,7 +487,7 @@ impl ActiveEditor {
     pub fn tick_debounce(&mut self, dt_ms: u32) {
         if !self.is_dirty
             || self.editing_block_id.is_none()
-            || self.pending_split.is_some()
+            || self.is_buffering_pending_split()
             || self.debounce_remaining_ms == 0
         {
             return;

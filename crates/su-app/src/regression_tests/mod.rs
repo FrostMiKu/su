@@ -1,3 +1,4 @@
+mod rework;
 mod split_and_save;
 
 use std::cell::RefCell;
@@ -235,6 +236,7 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
         unlinked_mentions: Vec::new(),
         child_pages: Vec::new(),
         heatmap: Vec::new(),
+        shadowed_aliases: Vec::new(),
     }
 }
 
@@ -254,26 +256,30 @@ fn autosave_dirty_flag_clears_only_after_matching_block_saved_ack() {
 
     // Dispatching UpdateBlock clears autosave_due but keeps draft dirty until ack arrives
     ed.mark_save_dispatched(42);
+    let seq1 = ed.in_flight_save_seq().expect("seq1 recorded");
     assert!(!ed.autosave_due());
     assert!(ed.is_dirty, "dirty must stay true until CoreEvent::BlockSaved arrives");
 
     // Wrong block id ack must keep draft dirty
-    ed.ack_block_saved(999);
+    ed.ack_block_saved(999, Some(seq1));
     assert!(ed.is_dirty, "unrelated block ack must leave active draft dirty");
 
     // A newer edit while the first save is in flight must stay dirty when the older ack arrives
     let _ = ed.edit_draft.set_text("修改后的内容+追加");
     ed.last_edit_revision = ed.edit_draft.revision();
     ed.mark_edited();
-    ed.ack_block_saved(42);
+    ed.ack_block_saved(42, Some(seq1));
     assert!(ed.is_dirty, "stale save ack must keep newer edits dirty");
 
     // Dispatching and acknowledging the latest edit sequence clears dirty
     ed.tick_debounce(400);
     assert!(ed.autosave_due());
     ed.mark_save_dispatched(42);
+    let seq2 = ed.in_flight_save_seq().expect("seq2 recorded");
     assert!(ed.is_dirty);
-    ed.ack_block_saved(42);
+    ed.ack_block_saved(42, Some(seq1));
+    assert!(ed.is_dirty, "earlier save_seq ack must keep seq2 edit dirty");
+    ed.ack_block_saved(42, Some(seq2));
     assert!(!ed.is_dirty, "matching BlockSaved ack clears dirty flag");
 }
 
@@ -720,6 +726,7 @@ fn core_error_toast_keeps_active_editor_draft_dirty() {
 
     // Dispatch autosave without receiving BlockSaved; a CoreEvent::Error must show toast & keep draft dirty
     h.editor.mark_save_dispatched(blk.id);
+    let save_seq = h.editor.in_flight_save_seq().expect("save_seq recorded");
     assert!(h.editor.is_dirty());
     apply_core_event(
         CoreEvent::Error {
@@ -743,6 +750,7 @@ fn core_error_toast_keeps_active_editor_draft_dirty() {
             block: blk.clone(),
             is_new: true,
             focus_after_create: false,
+            save_seq: Some(save_seq),
         },
         &h.bus,
         &h.state,
@@ -755,12 +763,13 @@ fn core_error_toast_keeps_active_editor_draft_dirty() {
         "is_new=true BlockSaved must keep existing edited draft dirty"
     );
 
-    // CoreEvent::BlockSaved with is_new = false for this block id clears dirty
+    // CoreEvent::BlockSaved with is_new = false for this block id and save_seq clears dirty
     apply_core_event(
         CoreEvent::BlockSaved {
             block: blk,
             is_new: false,
             focus_after_create: false,
+            save_seq: Some(save_seq),
         },
         &h.bus,
         &h.state,

@@ -341,7 +341,11 @@ mod tests {
         );
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        while state.total_journal_blocks() == 0 && Instant::now() < deadline {
+        while (state.total_journal_blocks() == 0
+            || state.tag_rows_len() == 0
+            || state.on_this_day_len() == 0)
+            && Instant::now() < deadline
+        {
             app.try_step().expect("app step renders cleanly");
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -4,8 +4,8 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 
 pub use commands::{
-    CoreCmd, CoreEvent, DeleteMode, RefactorAction, RefactorLogEntry, RefactorPreview,
-    RefactorResult,
+    BlockWriteOp, CoreCmd, CoreEvent, DeleteMode, RefactorAction, RefactorLogEntry,
+    RefactorPreview, RefactorResult,
 };
 
 /// Format YYYYMMDD integer for today in local timezone.
@@ -227,6 +227,21 @@ pub struct PageViewData {
     pub unlinked_mentions: Vec<UnlinkedMention>,
     pub child_pages: Vec<Page>,
     pub heatmap: Vec<HeatmapDay>,
+    /// Aliases configured on `page` that equal another existing page's canonical name,
+    /// so route matching treats those names as belonging to that other page.
+    #[serde(default)]
+    pub shadowed_aliases: Vec<String>,
+}
+
+impl PageViewData {
+    /// Returns true when the view represents a persisted page or an active virtual parent
+    /// with backlinks or child pages.
+    pub fn has_page_record(&self) -> bool {
+        self.page.id > 0
+            || !self.blocks.is_empty()
+            || !self.backlinks.is_empty()
+            || !self.child_pages.is_empty()
+    }
 }
 
 /// Hierarchical tag/path tree node for sidebar filtering.

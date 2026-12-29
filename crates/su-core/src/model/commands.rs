@@ -57,6 +57,15 @@ pub struct RefactorResult {
     pub summary: String,
     pub affected_blocks: usize,
     pub affected_occurrences: usize,
+    pub renamed_from: Option<String>,
+    pub renamed_to: Option<String>,
+}
+
+/// Identifies which block write command failed in `CoreEvent::BlockSaveFailed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockWriteOp {
+    Update { save_seq: Option<u64> },
+    Split { split_id: u64 },
 }
 
 /// Metadata for a stored undo snapshot in `refactor_log`.
@@ -92,14 +101,21 @@ pub enum CoreCmd {
     UpdateBlock {
         block_id: i64,
         content: String,
+        save_seq: Option<u64>,
     },
     /// Atomically update `block_id` to `left_content` and insert a new block
     /// containing `right_content` immediately after it in sort order.
     SplitBlock {
+        split_id: u64,
         block_id: i64,
         left_content: String,
         right_content: String,
         focus_after_create: bool,
+    },
+    /// Flush text typed while `split_id` was in flight onto the split's newly created block.
+    FlushPendingSplit {
+        split_id: u64,
+        prefix_text: String,
     },
     DeleteBlock {
         block_id: i64,
@@ -165,9 +181,11 @@ pub enum CoreEvent {
         block: Block,
         is_new: bool,
         focus_after_create: bool,
+        save_seq: Option<u64>,
     },
     /// Emitted when `CoreCmd::SplitBlock` commits both halves atomically.
     BlockSplit {
+        split_id: u64,
         original_block: Block,
         new_block: Block,
         focus_after_create: bool,
@@ -175,6 +193,7 @@ pub enum CoreEvent {
     /// Emitted when saving or splitting a specific block fails.
     BlockSaveFailed {
         block_id: i64,
+        op: BlockWriteOp,
         message: String,
     },
     BlockDeleted {

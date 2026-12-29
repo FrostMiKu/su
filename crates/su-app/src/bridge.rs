@@ -107,7 +107,7 @@ pub fn bridge_tick(
     let edit_rev = editor.edit_draft().revision();
     if edit_rev != editor.last_edit_revision() {
         editor.set_last_edit_revision(edit_rev);
-        if editor.editing_block_id().is_some() && !editor.has_pending_split() {
+        if editor.editing_block_id().is_some() && !editor.is_buffering_pending_split() {
             editor.mark_edited();
             let text = editor.edit_draft_text();
             update_suggest_for_text(&bus, &editor, &suggest, &text);
@@ -117,11 +117,18 @@ pub fn bridge_tick(
     // 5. Tick 400ms auto-save debounce for inline block edits
     let dt_ms = u32::from(delta.0.min(100));
     editor.tick_debounce(dt_ms);
-    if editor.autosave_due() && !editor.has_pending_split() {
-        if let Some(block_id) = editor.editing_block_id() {
+    if editor.autosave_due()
+        && !editor.is_buffering_pending_split()
+        && let Some(block_id) = editor.editing_block_id()
+    {
+        editor.prepare_save_dispatch(block_id, false);
+        if let Some(save_seq) = editor.dispatched_save_seq() {
             let content = editor.edit_draft_text();
-            bus.send(CoreCmd::UpdateBlock { block_id, content });
-            editor.mark_save_dispatched(block_id);
+            bus.send(CoreCmd::UpdateBlock {
+                block_id,
+                content,
+                save_seq: Some(save_seq),
+            });
         }
     }
 
@@ -187,35 +194,38 @@ pub(crate) fn apply_core_event(
             block,
             is_new,
             focus_after_create,
+            save_seq,
         } => {
             if is_new && focus_after_create {
                 editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
             } else if !is_new {
-                editor.ack_block_saved(block.id);
+                editor.ack_block_saved(block.id, save_seq);
             }
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
             }
         }
         CoreEvent::BlockSplit {
+            split_id,
             original_block,
             new_block,
             focus_after_create,
         } => {
             editor.complete_pending_split(
+                split_id,
                 original_block.id,
                 new_block.id,
                 &new_block.page_name,
                 &new_block.content,
                 focus_after_create,
             );
-            if let Some((block_id, content)) = editor.detached_split_save() {
-                editor.clear_detached_split_save();
-                bus.send(CoreCmd::UpdateBlock { block_id, content });
-            }
         }
-        CoreEvent::BlockSaveFailed { block_id, message } => {
-            editor.handle_block_save_failed(block_id);
+        CoreEvent::BlockSaveFailed {
+            block_id,
+            op,
+            message,
+        } => {
+            editor.handle_block_save_failed(block_id, op);
             state.show_toast(ToastTone::Error, message, None, 4500);
         }
         CoreEvent::BlockDeleted { .. } => {
@@ -269,7 +279,18 @@ pub(crate) fn apply_core_event(
             state.clear_pending_refactor();
             state.show_toast(ToastTone::Success, result.summary, Some(result.log_id), 5000);
             if let Some(page_name) = expected_page_name(nav) {
-                bus.send(CoreCmd::LoadPage { page_name });
+                if result.renamed_from.as_deref() == Some(page_name.as_str())
+                    && let Some(target_name) = result.renamed_to
+                {
+                    let _ = nav.pop();
+                    let _ = nav.push(Route::Page(target_name.clone()));
+                    state.sync_active_page_with_route(Some(&target_name));
+                    bus.send(CoreCmd::LoadPage {
+                        page_name: target_name,
+                    });
+                } else {
+                    bus.send(CoreCmd::LoadPage { page_name });
+                }
             }
         }
         CoreEvent::RefactorUndone { summary } => {
@@ -307,8 +328,9 @@ pub(crate) fn apply_core_event(
     }
 }
 
-/// Flush the active inline block (deleting it automatically if left completely blank)
-/// and return to reading mode.
+/// Flush the active inline block (deleting it automatically if left completely blank).
+/// Keeps a non-empty dirty draft mounted until `CoreEvent::BlockSaved` confirms persistence
+/// so a failed database write preserves the user's text in the editor.
 pub fn flush_and_exit_editor(
     bus: &CoreBusRef,
     editor: &ActiveEditorRef,
@@ -316,20 +338,33 @@ pub fn flush_and_exit_editor(
 ) {
     suggest.close();
     if editor.has_pending_split() {
-        editor.detach_for_pending_split();
+        editor.detach_pending_split_for_flush();
+        if let Some((split_id, prefix_text)) = editor.pending_split_flush() {
+            editor.clear_pending_split_flush();
+            bus.send(CoreCmd::FlushPendingSplit {
+                split_id,
+                prefix_text,
+            });
+        }
         return;
     }
     if let Some(block_id) = editor.editing_block_id() {
         let content = editor.edit_draft_text();
         if content.trim().is_empty() {
             bus.send(CoreCmd::DeleteBlock { block_id });
+            editor.exit_inline_edit();
         } else if editor.has_unsaved_changes() {
-            bus.send(CoreCmd::UpdateBlock {
-                block_id,
-                content: content.trim_end().to_string(),
-            });
+            editor.prepare_save_dispatch(block_id, true);
+            if let Some(save_seq) = editor.dispatched_save_seq() {
+                bus.send(CoreCmd::UpdateBlock {
+                    block_id,
+                    content: content.trim_end().to_string(),
+                    save_seq: Some(save_seq),
+                });
+            }
+        } else {
+            editor.exit_inline_edit();
         }
-        editor.exit_inline_edit();
     }
 }
 
@@ -344,7 +379,7 @@ pub fn on_app_text_committed(
     if focus.focused.is_some() {
         return false;
     }
-    if editor.has_pending_split() {
+    if editor.is_buffering_pending_split() {
         editor.queue_pending_split_text(ev.text());
         return true;
     }
@@ -392,14 +427,16 @@ pub fn split_and_focus_block(
     suggest.close();
     if let Some(block_id) = editor.editing_block_id() {
         if after_block_id == Some(block_id) {
-            if editor.has_pending_split() {
+            if editor.is_buffering_pending_split() {
                 return;
             }
             let raw_left = left_override.unwrap_or_else(|| editor.edit_draft_text());
             let left_content = raw_left.trim_end().to_string();
             let split_caret = raw_left.len().min(editor.edit_draft_len());
             editor.begin_pending_split(block_id, split_caret, true);
+            let split_id = editor.pending_split_id().unwrap_or(1);
             bus.send(CoreCmd::SplitBlock {
+                split_id,
                 block_id,
                 left_content,
                 right_content: new_block_content,

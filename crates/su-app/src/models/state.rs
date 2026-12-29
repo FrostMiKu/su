@@ -24,6 +24,8 @@ pub struct AppState {
     #[observe]
     pub active_page: Option<PageViewData>,
     #[observe]
+    pub missing_page_name: Option<String>,
+    #[observe]
     pub page_settings_open: bool,
 
     pub search_hits: model!(owned ModelList<SearchHitItem>),
@@ -98,6 +100,7 @@ impl Default for AppState {
             journal_days: Vec::new(),
             has_more_older: false,
             active_page: None,
+            missing_page_name: None,
             page_settings_open: false,
             search_hits: ModelList::new().into(),
             search_hits_len: 0,
@@ -230,8 +233,43 @@ impl AppState {
         blocks.get(target).cloned()
     }
 
+    /// Returns true when a canonical page with exact `name` exists in the loaded workspace index.
+    pub fn has_canonical_page(&self, name: &str) -> bool {
+        let target = name.trim();
+        if self.journal_days.iter().any(|d| d.page.name == target) {
+            return true;
+        }
+        (0..self.all_pages.len()).any(|i| {
+            self.all_pages
+                .get(i)
+                .is_some_and(|item| item.page_name() == target)
+        })
+    }
+
+    /// Single source of truth for whether `view` is valid for the route `expected_page_name`.
+    /// Rejects alias matches whenever `expected_page_name` is already shown as its own canonical
+    /// page or exists as a canonical page in storage/index.
+    pub fn view_matches_expected_page(&self, view: &PageViewData, expected_page_name: &str) -> bool {
+        let target = expected_page_name.trim();
+        if !page_view_matches_route(view, target) {
+            return false;
+        }
+        if view.page.name != target
+            && (self
+                .active_page
+                .as_ref()
+                .is_some_and(|cur| cur.page.name == target)
+                || self.has_canonical_page(target))
+        {
+            return false;
+        }
+        true
+    }
+
     /// Apply an incoming `PageLoaded` payload strictly when it matches the authoritative
     /// `expected_page_name` derived from the active route; stale responses are ignored.
+    /// If the page has no stored record (e.g. an old name after rename without alias), clears
+    /// `active_page` and records `missing_page_name` instead of displaying a synthetic ID 0 page.
     pub fn apply_page_loaded(
         &mut self,
         view: PageViewData,
@@ -240,13 +278,20 @@ impl AppState {
         let Some(expected) = expected_page_name else {
             return;
         };
-        if !page_view_matches_route(&view, expected) {
+        if !self.view_matches_expected_page(&view, expected) {
+            return;
+        }
+        if !view.has_page_record() {
+            self.active_page = None;
+            self.page_settings_open = false;
+            self.missing_page_name = Some(expected.trim().to_string());
             return;
         }
         let same_page = matches!(&self.active_page, Some(cur) if cur.page.name == view.page.name);
         if !same_page {
             self.page_settings_open = false;
         }
+        self.missing_page_name = None;
         let aliases_csv = view.page.aliases.join(", ");
         let _ = self.page_aliases_doc.set_text(&aliases_csv);
         let _ = self.rename_input_doc.set_text(&view.page.name);
@@ -255,18 +300,26 @@ impl AppState {
 
     /// Clear `active_page` whenever it no longer matches the current route target.
     pub fn sync_active_page_with_route(&mut self, expected_page_name: Option<&str>) {
-        let matches_current = match (&self.active_page, expected_page_name) {
-            (Some(cur), Some(expected)) => page_view_matches_route(cur, expected),
+        let expected_trimmed = expected_page_name.map(str::trim);
+        let matches_current = match (&self.active_page, expected_trimmed) {
+            (Some(cur), Some(expected)) => {
+                page_view_matches_route(cur, expected)
+                    && (cur.page.name == expected || !self.has_canonical_page(expected))
+            }
             _ => false,
         };
         if self.active_page.is_some() && !matches_current {
             self.active_page = None;
             self.page_settings_open = false;
         }
+        if self.missing_page_name.as_deref() != expected_trimmed {
+            self.missing_page_name = None;
+        }
     }
 
     pub fn clear_active_page(&mut self) {
         self.active_page = None;
+        self.missing_page_name = None;
         self.page_settings_open = false;
     }
 
@@ -441,10 +494,14 @@ impl AppState {
 }
 
 /// Single source of truth for whether a loaded `PageViewData` matches the expected route
-/// target (either by canonical page name or one of its resolved aliases).
+/// target (either by canonical page name or one of its unshadowed aliases).
 pub fn page_view_matches_route(view: &PageViewData, expected_page_name: &str) -> bool {
     let target = expected_page_name.trim();
-    view.page.name == target || view.page.aliases.iter().any(|alias| alias == target)
+    if view.page.name == target {
+        return true;
+    }
+    view.page.aliases.iter().any(|alias| alias == target)
+        && !view.shadowed_aliases.iter().any(|shadow| shadow == target)
 }
 
 /// Replace all entries of a `ModelList`, dynamically reserving capacity on demand so

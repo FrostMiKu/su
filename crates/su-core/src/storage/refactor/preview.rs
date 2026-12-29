@@ -28,7 +28,16 @@ impl SuStorage {
                 affected_children: p.affected_children,
             }),
             RefactorPlan::Merge(p) => {
-                let summary = if p.from_rename_collision {
+                let summary = if p.from_rename_collision && p.collision_via_alias {
+                    let req = p
+                        .requested_target_name
+                        .as_deref()
+                        .unwrap_or(p.dst.name.as_str());
+                    format!(
+                        "目标名称「{}」已是页面「{}」的别名，将合并「{}」→「{}」（影响 {} 条笔记块、{} 处）",
+                        req, p.dst.name, p.src.name, p.dst.name, affected_blocks, affected_occurrences
+                    )
+                } else if p.from_rename_collision {
                     format!(
                         "目标页面「{}」已存在，将合并「{}」→「{}」（影响 {} 条笔记块、{} 处）",
                         p.dst.name, p.src.name, p.dst.name, affected_blocks, affected_occurrences

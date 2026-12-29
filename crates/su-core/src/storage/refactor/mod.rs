@@ -19,6 +19,7 @@ const MAX_REFACTOR_LOG_KEEP: i64 = 10;
 pub(super) struct BlockSnapshot {
     pub id: i64,
     pub old_page_id: i64,
+    pub post_page_id: i64,
     pub old_content: String,
     pub old_updated_at: i64,
     pub post_content: String,
@@ -33,6 +34,19 @@ pub(super) struct PageSnapshot {
     pub pinned: bool,
     pub created_at: i64,
     pub aliases: Vec<String>,
+    #[serde(default)]
+    pub post_name: Option<String>,
+    #[serde(default)]
+    pub post_pinned: Option<bool>,
+    #[serde(default)]
+    pub post_is_explicit: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct MovedAlias {
+    pub from_page_id: i64,
+    pub to_page_id: i64,
+    pub alias: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +56,10 @@ pub(super) struct RefactorSnapshot {
     pub touched_page_ids: Vec<i64>,
     #[serde(default)]
     pub created_page_ids: Vec<i64>,
+    #[serde(default)]
+    pub added_aliases: Vec<(i64, String)>,
+    #[serde(default)]
+    pub moved_aliases: Vec<MovedAlias>,
 }
 
 pub(super) type RenameMaps = (
@@ -66,6 +84,8 @@ pub(super) struct MergeTargetPlan {
     pub dst: PageSnapshot,
     pub keep_old_as_alias: bool,
     pub from_rename_collision: bool,
+    pub collision_via_alias: bool,
+    pub requested_target_name: Option<String>,
     pub rename_map: HashMap<String, String>,
     pub alias_map: HashMap<String, String>,
     pub affected_page_ids: Vec<i64>,
@@ -109,6 +129,9 @@ impl SuStorage {
                         pinned: r.get::<_, i64>(4)? != 0,
                         created_at: r.get(5)?,
                         aliases: Vec::new(),
+                        post_name: None,
+                        post_pinned: None,
+                        post_is_explicit: None,
                     })
                 },
             )
@@ -123,6 +146,38 @@ impl SuStorage {
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(PageSnapshot { aliases, ..row })
+    }
+
+    /// Find another page (`id != exclude_page_id`) that owns `target_name` either as its
+    /// canonical name or as an alias. Returns `(target_page_id, matched_via_alias)`.
+    pub(super) fn find_name_or_alias_collision(
+        &self,
+        target_name: &str,
+        exclude_page_id: i64,
+    ) -> Result<Option<(i64, bool)>, RefactorError> {
+        if let Some(id) = self
+            .conn
+            .query_row(
+                "SELECT id FROM pages WHERE name = ?1 AND id != ?2",
+                params![target_name, exclude_page_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some((id, false)));
+        }
+        if let Some(id) = self
+            .conn
+            .query_row(
+                "SELECT page_id FROM page_aliases WHERE alias = ?1 AND page_id != ?2",
+                params![target_name, exclude_page_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some((id, true)));
+        }
+        Ok(None)
     }
 
     /// Build the single authoritative execution & preview plan for a refactor action.
@@ -142,16 +197,9 @@ impl SuStorage {
                     return Err(RefactorError::EmptyName);
                 }
                 let root = self.fetch_page_snapshot_conn(*page_id)?;
-                let collision_id: Option<i64> = self
-                    .conn
-                    .query_row(
-                        "SELECT id FROM pages WHERE name = ?1 AND id != ?2",
-                        params![trimmed, page_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-
-                if let Some(target_id) = collision_id {
+                if let Some((target_id, collision_via_alias)) =
+                    self.find_name_or_alias_collision(trimmed, *page_id)?
+                {
                     let dst = self.fetch_page_snapshot_conn(target_id)?;
                     let (rename_map, alias_map, affected_page_ids, _) =
                         self.build_rename_maps(&root, &dst.name, false)?;
@@ -160,6 +208,8 @@ impl SuStorage {
                         dst,
                         keep_old_as_alias: *keep_old_as_alias,
                         from_rename_collision: true,
+                        collision_via_alias,
+                        requested_target_name: Some(trimmed.to_string()),
                         rename_map,
                         alias_map,
                         affected_page_ids,
@@ -195,6 +245,8 @@ impl SuStorage {
                     dst,
                     keep_old_as_alias: *keep_old_as_alias,
                     from_rename_collision: false,
+                    collision_via_alias: false,
+                    requested_target_name: None,
                     rename_map,
                     alias_map,
                     affected_page_ids,
@@ -246,6 +298,7 @@ impl SuStorage {
                         block_snapshots.push(BlockSnapshot {
                             id: blk.id,
                             old_page_id: blk.page_id,
+                            post_page_id: blk.page_id,
                             old_content: blk.content.clone(),
                             old_updated_at: blk.updated_at,
                             post_content: new_content.clone(),
@@ -282,6 +335,7 @@ impl SuStorage {
                 block_snapshots.push(BlockSnapshot {
                     id: blk.id,
                     old_page_id: blk.page_id,
+                    post_page_id: blk.page_id,
                     old_content: blk.content.clone(),
                     old_updated_at: blk.updated_at,
                     post_content: new_content.clone(),

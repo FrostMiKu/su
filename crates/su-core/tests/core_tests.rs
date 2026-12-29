@@ -749,6 +749,7 @@ fn worker_editing_older_journal_day_keeps_28_day_window() {
     worker.send(CoreCmd::UpdateBlock {
         block_id: older_block_id,
         content: "第 24 天前日记（已修改）".to_string(),
+        save_seq: Some(1),
     });
 
     let mut saw_saved = false;
@@ -849,39 +850,51 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
 
     let worker = SuWorkerHandle::spawn(db_path.clone());
 
-    // 1. UpdateBlock success echoes block id with is_new = false
+    // 1. UpdateBlock success echoes block id and save_seq with is_new = false
     worker.send(CoreCmd::UpdateBlock {
         block_id: initial_block_id,
         content: "更新后的内容".to_string(),
+        save_seq: Some(7),
     });
     let mut got_update_ok = false;
     for _ in 0..10 {
-        if let CoreEvent::BlockSaved { block, is_new, .. } = worker
+        if let CoreEvent::BlockSaved {
+            block,
+            is_new,
+            save_seq,
+            ..
+        } = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
             assert_eq!(block.id, initial_block_id);
             assert!(!is_new);
+            assert_eq!(save_seq, Some(7));
             got_update_ok = true;
             break;
         }
     }
     assert!(got_update_ok);
 
-    // 2. UpdateBlock failure carries block_id via BlockSaveFailed
+    // 2. UpdateBlock failure carries block_id and op via BlockSaveFailed
     worker.send(CoreCmd::UpdateBlock {
         block_id: 999_999,
         content: "不存在的块".to_string(),
+        save_seq: Some(8),
     });
     let mut got_update_fail = false;
     for _ in 0..10 {
-        if let CoreEvent::BlockSaveFailed { block_id, .. } = worker
+        if let CoreEvent::BlockSaveFailed { block_id, op, .. } = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
             assert_eq!(block_id, 999_999);
+            assert_eq!(
+                op,
+                su_core::model::BlockWriteOp::Update { save_seq: Some(8) }
+            );
             got_update_fail = true;
             break;
         }
@@ -890,6 +903,7 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
 
     // 3. SplitBlock success emits BlockSplit with both halves and new block id
     worker.send(CoreCmd::SplitBlock {
+        split_id: 11,
         block_id: initial_block_id,
         left_content: "左半边".to_string(),
         right_content: "右半边".to_string(),
@@ -898,6 +912,7 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
     let mut split_new_id = None;
     for _ in 0..10 {
         if let CoreEvent::BlockSplit {
+            split_id,
             original_block,
             new_block,
             focus_after_create,
@@ -906,6 +921,7 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
+            assert_eq!(split_id, 11);
             assert_eq!(original_block.id, initial_block_id);
             assert_eq!(original_block.content, "左半边");
             assert_ne!(new_block.id, initial_block_id);
@@ -917,7 +933,7 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
     }
     assert!(split_new_id.is_some());
 
-    // 4. SplitBlock failure emits BlockSaveFailed carrying block_id and leaves original intact
+    // 4. SplitBlock failure emits BlockSaveFailed carrying block_id and split_id and leaves original intact
     let raw_conn = rusqlite::Connection::open(&db_path).unwrap();
     raw_conn
         .execute_batch(
@@ -930,6 +946,7 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
         .unwrap();
 
     worker.send(CoreCmd::SplitBlock {
+        split_id: 12,
         block_id: initial_block_id,
         left_content: "不应落盘".to_string(),
         right_content: "也不会落盘".to_string(),
@@ -937,12 +954,13 @@ fn worker_emits_split_and_block_save_failure_acknowledgements() {
     });
     let mut got_split_fail = false;
     for _ in 0..10 {
-        if let CoreEvent::BlockSaveFailed { block_id, .. } = worker
+        if let CoreEvent::BlockSaveFailed { block_id, op, .. } = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
             assert_eq!(block_id, initial_block_id);
+            assert_eq!(op, su_core::model::BlockWriteOp::Split { split_id: 12 });
             got_split_fail = true;
             break;
         }

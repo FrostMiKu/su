@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -37,6 +37,19 @@ impl SuStorage {
                 .push(blk);
         }
 
+        let mut all_journal_bases_lower: HashSet<String> = HashSet::new();
+        let mut all_page_bases_lower: HashSet<String> = HashSet::new();
+        for (journal_day, page_name) in by_page.keys() {
+            let base_lower = encode_export_filename(page_name).to_lowercase();
+            if journal_day.is_some() {
+                all_journal_bases_lower.insert(base_lower);
+            } else {
+                all_page_bases_lower.insert(base_lower);
+            }
+        }
+
+        let mut used_journal_stems: HashSet<String> = HashSet::new();
+        let mut used_page_stems: HashSet<String> = HashSet::new();
         let mut file_count = 0usize;
         let mut block_count = 0usize;
         for ((journal_day, page_name), page_blocks) in by_page {
@@ -49,11 +62,21 @@ impl SuStorage {
                 md.push_str(blk.content.trim_end());
                 md.push_str("\n\n");
             }
-            let safe_name = encode_export_filename(&page_name);
+            let base_name = encode_export_filename(&page_name);
             let path = if journal_day.is_some() {
-                journals_dir.join(format!("{safe_name}.md"))
+                let stem = allocate_export_stem(
+                    &base_name,
+                    &mut used_journal_stems,
+                    &all_journal_bases_lower,
+                );
+                journals_dir.join(format!("{stem}.md"))
             } else {
-                pages_dir.join(format!("{safe_name}.md"))
+                let stem = allocate_export_stem(
+                    &base_name,
+                    &mut used_page_stems,
+                    &all_page_bases_lower,
+                );
+                pages_dir.join(format!("{stem}.md"))
             };
             fs::write(path, md)?;
             file_count += 1;
@@ -135,6 +158,27 @@ impl SuStorage {
         }
 
         Ok(total_blocks)
+    }
+}
+
+fn allocate_export_stem(
+    base: &str,
+    used_lower: &mut HashSet<String>,
+    all_bases_lower: &HashSet<String>,
+) -> String {
+    let base_lower = base.to_lowercase();
+    if used_lower.insert(base_lower) {
+        return base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        let cand_lower = candidate.to_lowercase();
+        if !used_lower.contains(&cand_lower) && !all_bases_lower.contains(&cand_lower) {
+            used_lower.insert(cand_lower);
+            return candidate;
+        }
+        suffix += 1;
     }
 }
 
