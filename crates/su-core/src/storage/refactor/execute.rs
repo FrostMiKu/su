@@ -2,82 +2,41 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::model::{Block, DeleteMode, RefactorAction, RefactorResult, now_millis};
-use crate::refactor::{
-    RefactorError, apply_patches, compute_delete_patches, compute_rename_patches,
-};
+use crate::model::{Block, RefactorAction, RefactorResult, now_millis};
+use crate::refactor::RefactorError;
 use crate::storage::links::sync_block_links;
 use crate::storage::refactor::{
-    BlockSnapshot, RefactorSnapshot, insert_refactor_log, merge_page_rows, update_page_name,
+    BlockSnapshot, DeleteLinksPlan, MergeTargetPlan, PlanImpact, RefactorPlan, RefactorSnapshot,
+    RenameTargetPlan, insert_refactor_log, merge_page_rows, update_page_name,
 };
 use crate::storage::{SuStorage, fts_delete, fts_insert};
 
 impl SuStorage {
-    /// Execute a global refactor inside a single `BEGIN IMMEDIATE` transaction,
-    /// recording a full undo snapshot in `refactor_log` (rolling keep 10).
+    /// Execute a batch reference refactor inside a single `BEGIN IMMEDIATE` transaction,
+    /// recording an undo snapshot in `refactor_log` (rolling keep 10).
     pub fn execute_refactor(
         &mut self,
         action: &RefactorAction,
     ) -> Result<RefactorResult, RefactorError> {
         let now = now_millis();
-        match action {
-            RefactorAction::Rename {
-                page_id,
-                new_name,
-                cascade_children,
-                keep_old_as_alias,
-            } => self.execute_rename(
-                *page_id,
-                new_name,
-                *cascade_children,
-                *keep_old_as_alias,
-                now,
-            ),
-            RefactorAction::Merge {
-                source_page_id,
-                target_page_id,
-                keep_old_as_alias,
-            } => self.execute_merge(*source_page_id, *target_page_id, *keep_old_as_alias, now),
-            RefactorAction::DeleteLinks { page_id, mode } => {
-                self.execute_delete_links(*page_id, *mode, now)
-            }
+        let plan = self.build_refactor_plan(action)?;
+        let impact = self.compute_plan_impact(&plan)?;
+
+        match plan {
+            RefactorPlan::Rename(p) => self.apply_rename_plan(p, impact, now),
+            RefactorPlan::Merge(p) => self.apply_merge_plan(p, impact, now),
+            RefactorPlan::DeleteLinks(p) => self.apply_delete_links_plan(p, impact, now),
         }
     }
 
-    fn execute_rename(
+    fn apply_rename_plan(
         &mut self,
-        page_id: i64,
-        raw_new_name: &str,
-        cascade_children: bool,
-        keep_old_as_alias: bool,
+        plan: RenameTargetPlan,
+        impact: PlanImpact,
         now: i64,
     ) -> Result<RefactorResult, RefactorError> {
-        let new_name = raw_new_name.trim().to_string();
-        if new_name.is_empty() {
-            return Err(RefactorError::EmptyName);
-        }
-
-        // If target page already exists, seamlessly route into Merge.
-        let collision_id: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT id FROM pages WHERE name = ?1 AND id != ?2",
-                params![&new_name, page_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(target_id) = collision_id {
-            return self.execute_merge(page_id, target_id, keep_old_as_alias, now);
-        }
-
-        let root_page = self.fetch_page_snapshot_conn(page_id)?;
-        let (rename_map, alias_map, affected_page_ids, _) =
-            self.build_rename_plan(&root_page, &new_name, cascade_children)?;
-
-        let candidate_blocks = self.fetch_blocks_referencing_page_ids(&affected_page_ids)?;
-
         let mut page_snapshots = Vec::new();
-        for pid in &affected_page_ids {
+        for pid in &plan.affected_page_ids {
             page_snapshots.push(self.fetch_page_snapshot_conn(*pid)?);
         }
 
@@ -86,8 +45,8 @@ impl SuStorage {
         let mut extra_snapshots = Vec::new();
         let mut own_blocks_to_snapshot = Vec::new();
         for snap in &page_snapshots {
-            if let Some(target_name) = rename_map.get(&snap.name) {
-                if let Some(existing_id) = self
+            if let Some(target_name) = plan.rename_map.get(&snap.name)
+                && let Some(existing_id) = self
                     .conn
                     .query_row(
                         "SELECT id FROM pages WHERE name = ?1 AND id != ?2",
@@ -95,30 +54,33 @@ impl SuStorage {
                         |row| row.get::<_, i64>(0),
                     )
                     .optional()?
-                {
-                    merged_into_existing.insert(snap.id, existing_id);
-                    if !affected_page_ids.contains(&existing_id) {
-                        extra_snapshots.push(self.fetch_page_snapshot_conn(existing_id)?);
-                    }
-                    own_blocks_to_snapshot.extend(self.load_blocks_for_page_id(snap.id)?);
+            {
+                merged_into_existing.insert(snap.id, existing_id);
+                if !plan.affected_page_ids.contains(&existing_id) {
+                    extra_snapshots.push(self.fetch_page_snapshot_conn(existing_id)?);
                 }
+                own_blocks_to_snapshot.extend(self.load_blocks_for_page_id(snap.id)?);
             }
         }
         page_snapshots.extend(extra_snapshots);
 
-        let (mut block_snapshots, patched_blocks, total_occurrences) =
-            collect_rename_patches(candidate_blocks, &rename_map, &alias_map)?;
+        let PlanImpact {
+            mut block_snapshots,
+            patched_blocks,
+            affected_occurrences,
+        } = impact;
         append_own_block_snapshots(&mut block_snapshots, own_blocks_to_snapshot);
 
         let summary = format!(
             "重命名 {} → {}（{} 处）",
-            root_page.name, new_name, total_occurrences
+            plan.root.name, plan.new_name, affected_occurrences
         );
 
         let snapshot = RefactorSnapshot {
             blocks: block_snapshots,
             pages: page_snapshots.clone(),
             touched_page_ids: page_snapshots.iter().map(|p| p.id).collect(),
+            created_page_ids: Vec::new(),
         };
         let snapshot_json = serde_json::to_string(&snapshot)?;
 
@@ -129,14 +91,14 @@ impl SuStorage {
         let log_id = insert_refactor_log(&tx, now, &summary, &snapshot_json)?;
 
         for snap in &page_snapshots {
-            let Some(target_name) = rename_map.get(&snap.name) else {
+            let Some(target_name) = plan.rename_map.get(&snap.name) else {
                 continue;
             };
             if let Some(&target_id) = merged_into_existing.get(&snap.id) {
-                merge_page_rows(&tx, snap, target_id, keep_old_as_alias)?;
+                merge_page_rows(&tx, snap, target_id, plan.keep_old_as_alias)?;
             } else {
                 update_page_name(&tx, snap.id, target_name)?;
-                if keep_old_as_alias && snap.name != *target_name {
+                if plan.keep_old_as_alias && snap.name != *target_name {
                     tx.execute(
                         "INSERT OR IGNORE INTO page_aliases (alias, page_id) VALUES (?1, ?2)",
                         params![&snap.name, snap.id],
@@ -156,36 +118,33 @@ impl SuStorage {
             log_id,
             summary,
             affected_blocks: patched_blocks.len(),
-            affected_occurrences: total_occurrences,
+            affected_occurrences,
         })
     }
 
-    fn execute_merge(
+    fn apply_merge_plan(
         &mut self,
-        source_page_id: i64,
-        target_page_id: i64,
-        keep_old_as_alias: bool,
+        plan: MergeTargetPlan,
+        impact: PlanImpact,
         now: i64,
     ) -> Result<RefactorResult, RefactorError> {
-        if source_page_id == target_page_id {
-            return Err(RefactorError::SelfMerge);
-        }
-        let src = self.fetch_page_snapshot_conn(source_page_id)?;
-        let dst = self.fetch_page_snapshot_conn(target_page_id)?;
-        let (rename_map, alias_map, affected_page_ids, _) =
-            self.build_rename_plan(&src, &dst.name, false)?;
-
-        let candidate_blocks = self.fetch_blocks_referencing_page_ids(&affected_page_ids)?;
-        let src_own_blocks = self.load_blocks_for_page_id(src.id)?;
-        let (mut block_snapshots, patched_blocks, total_occurrences) =
-            collect_rename_patches(candidate_blocks, &rename_map, &alias_map)?;
+        let src_own_blocks = self.load_blocks_for_page_id(plan.src.id)?;
+        let PlanImpact {
+            mut block_snapshots,
+            patched_blocks,
+            affected_occurrences,
+        } = impact;
         append_own_block_snapshots(&mut block_snapshots, src_own_blocks);
 
-        let summary = format!("合并 {} → {}（{} 处）", src.name, dst.name, total_occurrences);
+        let summary = format!(
+            "合并 {} → {}（{} 处）",
+            plan.src.name, plan.dst.name, affected_occurrences
+        );
         let snapshot = RefactorSnapshot {
             blocks: block_snapshots,
-            pages: vec![src.clone(), dst.clone()],
-            touched_page_ids: vec![src.id, dst.id],
+            pages: vec![plan.src.clone(), plan.dst.clone()],
+            touched_page_ids: vec![plan.src.id, plan.dst.id],
+            created_page_ids: Vec::new(),
         };
         let snapshot_json = serde_json::to_string(&snapshot)?;
 
@@ -194,7 +153,7 @@ impl SuStorage {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let log_id = insert_refactor_log(&tx, now, &summary, &snapshot_json)?;
 
-        merge_page_rows(&tx, &src, dst.id, keep_old_as_alias)?;
+        merge_page_rows(&tx, &plan.src, plan.dst.id, plan.keep_old_as_alias)?;
         commit_patched_blocks(&tx, &patched_blocks, now)?;
         tx.commit()?;
 
@@ -202,48 +161,28 @@ impl SuStorage {
             log_id,
             summary,
             affected_blocks: patched_blocks.len(),
-            affected_occurrences: total_occurrences,
+            affected_occurrences,
         })
     }
 
-    fn execute_delete_links(
+    fn apply_delete_links_plan(
         &mut self,
-        page_id: i64,
-        mode: DeleteMode,
+        plan: DeleteLinksPlan,
+        impact: PlanImpact,
         now: i64,
     ) -> Result<RefactorResult, RefactorError> {
-        let page = self.fetch_page_snapshot_conn(page_id)?;
-        let mut targets = HashSet::new();
-        targets.insert(page.name.clone());
-        for a in &page.aliases {
-            targets.insert(a.clone());
-        }
+        let PlanImpact {
+            block_snapshots,
+            patched_blocks,
+            affected_occurrences,
+        } = impact;
 
-        let candidate_blocks = self.fetch_blocks_referencing_page_ids(&[page_id])?;
-        let mut block_snapshots = Vec::new();
-        let mut patched_blocks: Vec<(Block, String)> = Vec::new();
-        let mut total_occurrences = 0usize;
-
-        for blk in candidate_blocks {
-            let patches = compute_delete_patches(&blk.content, &targets, mode);
-            if !patches.is_empty() {
-                total_occurrences += patches.len();
-                let new_content = apply_patches(&blk.content, patches)?;
-                block_snapshots.push(BlockSnapshot {
-                    id: blk.id,
-                    old_page_id: blk.page_id,
-                    old_content: blk.content.clone(),
-                    old_updated_at: blk.updated_at,
-                });
-                patched_blocks.push((blk, new_content));
-            }
-        }
-
-        let summary = format!("移除链接 {}（{} 处）", page.name, total_occurrences);
+        let summary = format!("移除链接 {}（{} 处）", plan.page.name, affected_occurrences);
         let snapshot = RefactorSnapshot {
             blocks: block_snapshots,
-            pages: vec![page.clone()],
-            touched_page_ids: vec![page.id],
+            pages: vec![plan.page.clone()],
+            touched_page_ids: vec![plan.page.id],
+            created_page_ids: Vec::new(),
         };
         let snapshot_json = serde_json::to_string(&snapshot)?;
 
@@ -258,36 +197,9 @@ impl SuStorage {
             log_id,
             summary,
             affected_blocks: patched_blocks.len(),
-            affected_occurrences: total_occurrences,
+            affected_occurrences,
         })
     }
-}
-
-fn collect_rename_patches(
-    candidate_blocks: Vec<Block>,
-    rename_map: &HashMap<String, String>,
-    alias_map: &HashMap<String, String>,
-) -> Result<(Vec<BlockSnapshot>, Vec<(Block, String)>, usize), RefactorError> {
-    let mut block_snapshots = Vec::new();
-    let mut patched_blocks = Vec::new();
-    let mut total_occurrences = 0usize;
-
-    for blk in candidate_blocks {
-        let patches = compute_rename_patches(&blk.content, rename_map, alias_map);
-        if !patches.is_empty() {
-            total_occurrences += patches.len();
-            let new_content = apply_patches(&blk.content, patches)?;
-            block_snapshots.push(BlockSnapshot {
-                id: blk.id,
-                old_page_id: blk.page_id,
-                old_content: blk.content.clone(),
-                old_updated_at: blk.updated_at,
-            });
-            patched_blocks.push((blk, new_content));
-        }
-    }
-
-    Ok((block_snapshots, patched_blocks, total_occurrences))
 }
 
 fn append_own_block_snapshots(snapshots: &mut Vec<BlockSnapshot>, own_blocks: Vec<Block>) {
@@ -297,8 +209,9 @@ fn append_own_block_snapshots(snapshots: &mut Vec<BlockSnapshot>, own_blocks: Ve
             snapshots.push(BlockSnapshot {
                 id: blk.id,
                 old_page_id: blk.page_id,
-                old_content: blk.content,
+                old_content: blk.content.clone(),
                 old_updated_at: blk.updated_at,
+                post_content: blk.content,
             });
         }
     }

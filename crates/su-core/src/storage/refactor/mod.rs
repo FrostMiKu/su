@@ -2,13 +2,15 @@ mod execute;
 mod preview;
 mod undo;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::model::Block;
-use crate::refactor::{RefactorError, compute_rename_patches};
+use crate::model::{Block, DeleteMode, RefactorAction};
+use crate::refactor::{
+    RefactorError, apply_patches, compute_delete_patches, compute_rename_patches,
+};
 use crate::storage::{SuStorage, escape_like, infer_journal_day, row_to_block};
 
 const MAX_REFACTOR_LOG_KEEP: i64 = 10;
@@ -19,6 +21,7 @@ pub(super) struct BlockSnapshot {
     pub old_page_id: i64,
     pub old_content: String,
     pub old_updated_at: i64,
+    pub post_content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,14 +40,54 @@ pub(super) struct RefactorSnapshot {
     pub blocks: Vec<BlockSnapshot>,
     pub pages: Vec<PageSnapshot>,
     pub touched_page_ids: Vec<i64>,
+    #[serde(default)]
+    pub created_page_ids: Vec<i64>,
 }
 
-pub(super) type RenamePlan = (
+pub(super) type RenameMaps = (
     HashMap<String, String>,
     HashMap<String, String>,
     Vec<i64>,
     Vec<String>,
 );
+
+pub(super) struct RenameTargetPlan {
+    pub root: PageSnapshot,
+    pub new_name: String,
+    pub keep_old_as_alias: bool,
+    pub rename_map: HashMap<String, String>,
+    pub alias_map: HashMap<String, String>,
+    pub affected_page_ids: Vec<i64>,
+    pub affected_children: Vec<String>,
+}
+
+pub(super) struct MergeTargetPlan {
+    pub src: PageSnapshot,
+    pub dst: PageSnapshot,
+    pub keep_old_as_alias: bool,
+    pub from_rename_collision: bool,
+    pub rename_map: HashMap<String, String>,
+    pub alias_map: HashMap<String, String>,
+    pub affected_page_ids: Vec<i64>,
+}
+
+pub(super) struct DeleteLinksPlan {
+    pub page: PageSnapshot,
+    pub mode: DeleteMode,
+    pub targets: HashSet<String>,
+}
+
+pub(super) enum RefactorPlan {
+    Rename(RenameTargetPlan),
+    Merge(MergeTargetPlan),
+    DeleteLinks(DeleteLinksPlan),
+}
+
+pub(super) struct PlanImpact {
+    pub block_snapshots: Vec<BlockSnapshot>,
+    pub patched_blocks: Vec<(Block, String)>,
+    pub affected_occurrences: usize,
+}
 
 impl SuStorage {
     pub(super) fn fetch_page_snapshot_conn(
@@ -82,20 +125,215 @@ impl SuStorage {
         Ok(PageSnapshot { aliases, ..row })
     }
 
-    pub(super) fn build_rename_plan(
+    /// Build the single authoritative execution & preview plan for a refactor action.
+    pub(super) fn build_refactor_plan(
+        &self,
+        action: &RefactorAction,
+    ) -> Result<RefactorPlan, RefactorError> {
+        match action {
+            RefactorAction::Rename {
+                page_id,
+                new_name,
+                cascade_children,
+                keep_old_as_alias,
+            } => {
+                let trimmed = new_name.trim();
+                if trimmed.is_empty() {
+                    return Err(RefactorError::EmptyName);
+                }
+                let root = self.fetch_page_snapshot_conn(*page_id)?;
+                let collision_id: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM pages WHERE name = ?1 AND id != ?2",
+                        params![trimmed, page_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+
+                if let Some(target_id) = collision_id {
+                    let dst = self.fetch_page_snapshot_conn(target_id)?;
+                    let (rename_map, alias_map, affected_page_ids, _) =
+                        self.build_rename_maps(&root, &dst.name, false)?;
+                    return Ok(RefactorPlan::Merge(MergeTargetPlan {
+                        src: root,
+                        dst,
+                        keep_old_as_alias: *keep_old_as_alias,
+                        from_rename_collision: true,
+                        rename_map,
+                        alias_map,
+                        affected_page_ids,
+                    }));
+                }
+
+                let (rename_map, alias_map, affected_page_ids, affected_children) =
+                    self.build_rename_maps(&root, trimmed, *cascade_children)?;
+                Ok(RefactorPlan::Rename(RenameTargetPlan {
+                    root,
+                    new_name: trimmed.to_string(),
+                    keep_old_as_alias: *keep_old_as_alias,
+                    rename_map,
+                    alias_map,
+                    affected_page_ids,
+                    affected_children,
+                }))
+            }
+            RefactorAction::Merge {
+                source_page_id,
+                target_page_id,
+                keep_old_as_alias,
+            } => {
+                if source_page_id == target_page_id {
+                    return Err(RefactorError::SelfMerge);
+                }
+                let src = self.fetch_page_snapshot_conn(*source_page_id)?;
+                let dst = self.fetch_page_snapshot_conn(*target_page_id)?;
+                let (rename_map, alias_map, affected_page_ids, _) =
+                    self.build_rename_maps(&src, &dst.name, false)?;
+                Ok(RefactorPlan::Merge(MergeTargetPlan {
+                    src,
+                    dst,
+                    keep_old_as_alias: *keep_old_as_alias,
+                    from_rename_collision: false,
+                    rename_map,
+                    alias_map,
+                    affected_page_ids,
+                }))
+            }
+            RefactorAction::DeleteLinks { page_id, mode } => {
+                let page = self.fetch_page_snapshot_conn(*page_id)?;
+                let mut targets = HashSet::new();
+                targets.insert(page.name.clone());
+                for alias in self.active_aliases_for_page(&page)? {
+                    targets.insert(alias);
+                }
+                Ok(RefactorPlan::DeleteLinks(DeleteLinksPlan {
+                    page,
+                    mode: *mode,
+                    targets,
+                }))
+            }
+        }
+    }
+
+    /// Compute the exact set of block patches for a plan so preview counts always match applied writes.
+    pub(super) fn compute_plan_impact(
+        &self,
+        plan: &RefactorPlan,
+    ) -> Result<PlanImpact, RefactorError> {
+        match plan {
+            RefactorPlan::Rename(p) => self.collect_rename_plan_impact(
+                &p.affected_page_ids,
+                &p.rename_map,
+                &p.alias_map,
+            ),
+            RefactorPlan::Merge(p) => self.collect_rename_plan_impact(
+                &p.affected_page_ids,
+                &p.rename_map,
+                &p.alias_map,
+            ),
+            RefactorPlan::DeleteLinks(p) => {
+                let candidate_blocks = self.fetch_blocks_referencing_page_ids(&[p.page.id])?;
+                let mut block_snapshots = Vec::new();
+                let mut patched_blocks = Vec::new();
+                let mut affected_occurrences = 0usize;
+
+                for blk in candidate_blocks {
+                    let patches = compute_delete_patches(&blk.content, &p.targets, p.mode);
+                    if !patches.is_empty() {
+                        affected_occurrences += patches.len();
+                        let new_content = apply_patches(&blk.content, patches)?;
+                        block_snapshots.push(BlockSnapshot {
+                            id: blk.id,
+                            old_page_id: blk.page_id,
+                            old_content: blk.content.clone(),
+                            old_updated_at: blk.updated_at,
+                            post_content: new_content.clone(),
+                        });
+                        patched_blocks.push((blk, new_content));
+                    }
+                }
+
+                Ok(PlanImpact {
+                    block_snapshots,
+                    patched_blocks,
+                    affected_occurrences,
+                })
+            }
+        }
+    }
+
+    fn collect_rename_plan_impact(
+        &self,
+        affected_page_ids: &[i64],
+        rename_map: &HashMap<String, String>,
+        alias_map: &HashMap<String, String>,
+    ) -> Result<PlanImpact, RefactorError> {
+        let candidate_blocks = self.fetch_blocks_referencing_page_ids(affected_page_ids)?;
+        let mut block_snapshots = Vec::new();
+        let mut patched_blocks = Vec::new();
+        let mut affected_occurrences = 0usize;
+
+        for blk in candidate_blocks {
+            let patches = compute_rename_patches(&blk.content, rename_map, alias_map);
+            if !patches.is_empty() {
+                affected_occurrences += patches.len();
+                let new_content = apply_patches(&blk.content, patches)?;
+                block_snapshots.push(BlockSnapshot {
+                    id: blk.id,
+                    old_page_id: blk.page_id,
+                    old_content: blk.content.clone(),
+                    old_updated_at: blk.updated_at,
+                    post_content: new_content.clone(),
+                });
+                patched_blocks.push((blk, new_content));
+            }
+        }
+
+        Ok(PlanImpact {
+            block_snapshots,
+            patched_blocks,
+            affected_occurrences,
+        })
+    }
+
+    /// Return only aliases of `page` that are distinct from every other page's canonical name.
+    pub(super) fn active_aliases_for_page(
+        &self,
+        page: &PageSnapshot,
+    ) -> Result<Vec<String>, RefactorError> {
+        let mut active = Vec::new();
+        for alias in &page.aliases {
+            let names_other_page = self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM pages WHERE name = ?1 AND id != ?2 LIMIT 1",
+                    params![alias, page.id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !names_other_page {
+                active.push(alias.clone());
+            }
+        }
+        Ok(active)
+    }
+
+    fn build_rename_maps(
         &self,
         root: &PageSnapshot,
         new_name: &str,
         cascade_children: bool,
-    ) -> Result<RenamePlan, RefactorError> {
+    ) -> Result<RenameMaps, RefactorError> {
         let mut rename_map = HashMap::new();
         let mut alias_map = HashMap::new();
         let mut affected_ids = vec![root.id];
         let mut affected_children = Vec::new();
 
         rename_map.insert(root.name.clone(), new_name.to_string());
-        for a in &root.aliases {
-            alias_map.insert(a.clone(), root.name.clone());
+        for alias in self.active_aliases_for_page(root)? {
+            alias_map.insert(alias, root.name.clone());
         }
 
         if cascade_children {
@@ -116,8 +354,8 @@ impl SuStorage {
                     affected_children.push(cname.clone());
 
                     let child_snap = self.fetch_page_snapshot_conn(cid)?;
-                    for a in child_snap.aliases {
-                        alias_map.insert(a, cname.clone());
+                    for alias in self.active_aliases_for_page(&child_snap)? {
+                        alias_map.insert(alias, cname.clone());
                     }
                 }
             }
@@ -147,25 +385,6 @@ impl SuStorage {
             .query_map(rusqlite::params_from_iter(page_ids.iter()), row_to_block)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
-    }
-
-    pub(super) fn count_rename_impact(
-        &self,
-        page_ids: &[i64],
-        rename_map: &HashMap<String, String>,
-        alias_map: &HashMap<String, String>,
-    ) -> Result<(usize, usize), RefactorError> {
-        let blocks = self.fetch_blocks_referencing_page_ids(page_ids)?;
-        let mut affected_blocks = 0usize;
-        let mut affected_occurrences = 0usize;
-        for b in &blocks {
-            let patches = compute_rename_patches(&b.content, rename_map, alias_map);
-            if !patches.is_empty() {
-                affected_blocks += 1;
-                affected_occurrences += patches.len();
-            }
-        }
-        Ok((affected_blocks, affected_occurrences))
     }
 }
 

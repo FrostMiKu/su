@@ -17,11 +17,13 @@ pub enum RefactorError {
     OverlappingPatches { prev_start: usize, cur_end: usize },
     #[error("页面不存在: id={0}")]
     PageNotFound(i64),
-    #[error("新名称不能为空")]
+    #[error("笔记块不存在: id={0}")]
+    BlockNotFound(i64),
+    #[error("请输入新名称")]
     EmptyName,
-    #[error("不能将页面合并到自身")]
+    #[error("请选择不同的目标页面")]
     SelfMerge,
-    #[error("没有可撤销的重构记录")]
+    #[error("暂无可撤销的批量修改引用记录")]
     NothingToUndo,
     #[error("数据库错误: {0}")]
     Db(#[from] rusqlite::Error),
