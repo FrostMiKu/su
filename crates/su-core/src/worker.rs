@@ -176,6 +176,21 @@ fn handle_cmd(storage: &mut SuStorage, cmd: CoreCmd, event_tx: &Sender<CoreEvent
             Ok(None) => {}
             Err(e) => send_err(event_tx, e),
         },
+        CoreCmd::MoveBlock {
+            block_id,
+            target_page_name,
+            after_block_id,
+        } => match storage.move_block(block_id, &target_page_name, after_block_id) {
+            Ok(true) => {
+                emit_journal_refresh(storage, event_tx);
+                if let Ok(data) = storage.load_page_view(&target_page_name) {
+                    let _ = event_tx.send(CoreEvent::PageLoaded(data));
+                }
+                emit_sidebar(storage, today_journal_day(), event_tx);
+            }
+            Ok(false) => {}
+            Err(e) => send_err(event_tx, e),
+        },
         CoreCmd::QuerySuggest {
             request_id,
             mode,

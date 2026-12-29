@@ -96,6 +96,13 @@ pub enum CoreCmd {
     DeleteBlock {
         block_id: i64,
     },
+    /// Move `block_id` into `target_page_name` immediately after `after_block_id`
+    /// (`None` places it at the very top of `target_page_name`).
+    MoveBlock {
+        block_id: i64,
+        target_page_name: String,
+        after_block_id: Option<i64>,
+    },
     QuerySuggest {
         request_id: u64,
         mode: SuggestMode,

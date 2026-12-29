@@ -1,6 +1,7 @@
 use mirui::prelude::*;
+use mirui::ui::icons::ICON_CROSS;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
+use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
 use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, accept_suggest_candidate};
@@ -26,90 +27,90 @@ pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSu
         .with_dismiss(DismissPolicy::PassThrough);
 
     ui! {
-        View (
-            width: 320,
-            padding: (12, 10),
-            bg_color: tokens::CANVAS,
-            border: (ColorToken::Primary, 1),
-            border_radius: 10
-        ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
+        Stack (width: 332) [PointerFocus::Preserve, popover] on Popover::Dismissed {
             suggest.close();
         } {
-            Column (width: Dimension::FULL, gap: 6) [PointerFocus::Preserve] {
-                Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) [PointerFocus::Preserve] {
-                    Text (
-                        text: ${
-                            if suggest.mode_is_hashtag() {
-                                format!("# 标签补全 · {}", suggest.query())
-                            } else {
-                                format!("[[ 双链补全 · {}", suggest.query())
-                            }
-                        },
-                        font_size: 12,
-                        text_color: ColorToken::Primary,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                    Button (text: "关闭", style: SUBTLE_BTN, size: ButtonSize::Compact) [PointerFocus::Preserve] on Tap {
-                        suggest.close();
-                    }
-                }
+            View [
+                DropShadow::new(id("su_suggest_card"))
+                    .with_blur_radius(14)
+                    .with_offset(0, 6)
+                    .with_opacity(72)
+            ]
 
-                if ${ suggest.items().is_empty() } {
-                    Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) [PointerFocus::Preserve] {
+            View (
+                id: "su_suggest_card",
+                width: Dimension::FULL,
+                padding: (12, 10),
+                bg_color: tokens::CANVAS,
+                border: (tokens::HAIRLINE, 1),
+                border_radius: 10
+            ) [PointerFocus::Preserve] {
+                Column (width: Dimension::FULL, gap: 6) [PointerFocus::Preserve] {
+                    Row (
+                        width: Dimension::FULL,
+                        justify: JustifyContent::SpaceBetween,
+                        align: AlignItems::Center
+                    ) [PointerFocus::Preserve] {
                         Text (
-                            "暂无已有页面，可直接创建：",
+                            text: ${
+                                if suggest.mode_is_hashtag() {
+                                    format!("# 标签补全 · {}", suggest.query())
+                                } else {
+                                    format!("[[ 双链补全 · {}", suggest.query())
+                                }
+                            },
                             font_size: 12,
-                            text_color: ColorToken::OnSurfaceVariant,
+                            text_color: ColorToken::Primary,
                             paragraph: ParagraphStyle::label_start()
                         )
-                        if ${ !suggest.query().trim().is_empty() } {
-                            Button (
-                                text: ${ format!("插入「{}」", suggest.query().trim()) },
-                                style: PRIMARY_BTN,
-                                size: ButtonSize::Compact
-                            ) [PointerFocus::Preserve] on Tap {
-                                let q = suggest.query().trim().to_string();
-                                if !q.is_empty() {
-                                    accept_suggest_candidate(&editor, &suggest, &q);
+                        Button (
+                            style: SUBTLE_BTN,
+                            height: 22,
+                            padding: (6, 2),
+                            size: ButtonSize::Compact
+                        ) [PointerFocus::Preserve] on Tap {
+                            suggest.close();
+                        } {
+                            Icon (ICON_CROSS, frame: 10, color: ColorToken::OnSurfaceVariant)
+                        }
+                    }
+
+                    Divider (color: tokens::HAIRLINE)
+
+                    if ${ suggest.items().is_empty() } {
+                        Row (
+                            width: Dimension::FULL,
+                            justify: JustifyContent::SpaceBetween,
+                            align: AlignItems::Center
+                        ) [PointerFocus::Preserve] {
+                            Text (
+                                "暂无已有页面，可直接创建：",
+                                font_size: 12,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                            if ${ !suggest.query().trim().is_empty() } {
+                                Button (
+                                    text: ${ format!("插入「{}」", suggest.query().trim()) },
+                                    style: PRIMARY_BTN,
+                                    size: ButtonSize::Compact
+                                ) [PointerFocus::Preserve] on Tap {
+                                    let q = suggest.query().trim().to_string();
+                                    if !q.is_empty() {
+                                        accept_suggest_candidate(&editor, &suggest, &q);
+                                    }
                                 }
                             }
                         }
-                    }
-                } else {
-                    Column (width: Dimension::FULL, gap: 3) [PointerFocus::Preserve] {
-                        walk ${ suggest.items().into_iter().enumerate().collect::<Vec<_>>() } with pair {
-                            Button (
-                                text: {
-                                    let alias_hint = pair
-                                        .1
-                                        .matched_alias
-                                        .as_ref()
-                                        .map(|a| format!(" (别名: {a})"))
-                                        .unwrap_or_default();
-                                    let prefix = if suggest.mode_is_hashtag() { "# " } else { "· " };
-                                    format!(
-                                        "{prefix}{}{alias_hint}  · {}",
-                                        pair.1.page_name,
-                                        pair.1.backlink_count
-                                    )
-                                },
-                                width: Dimension::FULL,
-                                height: 30,
-                                border_radius: 6,
-                                font_size: 13,
-                                size: ButtonSize::Compact,
-                                normal_color: if pair.0 == suggest.selected_idx() {
-                                    ColorToken::Primary
-                                } else {
-                                    tokens::CARD_BG
-                                },
-                                text_color: if pair.0 == suggest.selected_idx() {
-                                    ColorToken::OnPrimary
-                                } else {
-                                    ColorToken::OnSurface
-                                }
-                            ) [PointerFocus::Preserve] on Tap {
-                                accept_suggest_candidate(&editor, &suggest, &pair.1.page_name);
+                    } else {
+                        Column (width: Dimension::FULL, gap: 3) [PointerFocus::Preserve] {
+                            walk ${ suggest.items().into_iter().enumerate().collect::<Vec<_>>() } with pair {
+                                suggest_candidate_row(
+                                    pair.0,
+                                    pair.1,
+                                    editor.clone(),
+                                    suggest.clone(),
+                                )
                             }
                         }
                     }
@@ -119,87 +120,165 @@ pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSu
     }
 }
 
-/// Global Refactor Preview Confirmation Dialog overlay.
+#[compose]
+fn suggest_candidate_row(
+    idx: usize,
+    item: su_core::model::SuggestItem,
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+) -> Entity {
+    let selected = idx == suggest.selected_idx();
+    let alias_hint = item
+        .matched_alias
+        .as_ref()
+        .map(|a| format!(" ({a})"))
+        .unwrap_or_default();
+    let prefix = if suggest.mode_is_hashtag() { "# " } else { "" };
+    let label = format!("{prefix}{}{alias_hint}", item.page_name);
+    let count_label = format!("{}", item.backlink_count);
+    let target_name = item.page_name;
+
+    ui! {
+        Button (
+            width: Dimension::FULL,
+            height: 30,
+            padding: (10, 4),
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Center,
+            border_radius: 6,
+            size: ButtonSize::Custom,
+            normal_color: if selected {
+                ColorToken::Primary
+            } else {
+                tokens::CARD_BG
+            }
+        ) [PointerFocus::Preserve] {
+            Text (
+                label,
+                font_size: 13,
+                text_color: if selected {
+                    ColorToken::OnPrimary
+                } else {
+                    ColorToken::OnSurface
+                },
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                count_label,
+                font: FontToken::Mono,
+                font_size: 11,
+                text_color: if selected {
+                    ColorToken::OnPrimary
+                } else {
+                    tokens::TEXT_FAINT
+                },
+                paragraph: ParagraphStyle::label_end()
+            )
+        } on Tap {
+            accept_suggest_candidate(&editor, &suggest, &target_name);
+        }
+    }
+}
+
+/// Global Refactor Preview Confirmation Dialog overlay with `DropShadow` elevation.
 #[compose]
 pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
         View (
             style: [StylePreset::OVERLAY, StylePreset::CENTER],
-            bg_color: Color::rgba(15, 23, 42, 130)
+            bg_color: Color::rgba(15, 20, 28, 128)
         ) {
-            Column (
-                width: 440,
-                padding: (22, 20),
-                gap: 14,
-                bg_color: tokens::CANVAS,
-                border: (tokens::HAIRLINE, 1),
-                border_radius: 12
-            ) {
-                Text (
-                    "确认全局重构",
-                    font_size: 18,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label_start()
-                )
-                Text (
-                    text: ${
-                        state
-                            .pending_refactor()
-                            .map(|(_, p)| p.summary)
-                            .unwrap_or_default()
-                    },
+            Stack (width: 452) {
+                View [
+                    DropShadow::new(id("su_refactor_dialog"))
+                        .with_blur_radius(20)
+                        .with_offset(0, 8)
+                        .with_opacity(95)
+                ]
+
+                Column (
+                    id: "su_refactor_dialog",
                     width: Dimension::FULL,
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: BODY_PARAGRAPH
-                )
-                if ${
-                    state
-                        .pending_refactor()
-                        .is_some_and(|(_, p)| p.is_collision)
-                } {
+                    padding: (22, 20),
+                    gap: 14,
+                    bg_color: tokens::CANVAS,
+                    border: (tokens::HAIRLINE, 1),
+                    border_radius: 12
+                ) {
                     Text (
-                        "检测到同名目标页面：确认后将自动执行合并、迁移正文块与引用，并合并别名。",
-                        width: Dimension::FULL,
-                        font_size: 13,
-                        text_color: ColorToken::Tertiary,
-                        paragraph: BODY_PARAGRAPH
+                        "确认全局重构",
+                        font_size: 18,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
                     )
-                }
-                if ${
-                    state
-                        .pending_refactor()
-                        .is_some_and(|(_, p)| !p.affected_children.is_empty())
-                } {
                     Text (
                         text: ${
                             state
                                 .pending_refactor()
-                                .map(|(_, p)| format!("同步级联子标签：{}", p.affected_children.join("、")))
+                                .map(|(_, p)| p.summary)
                                 .unwrap_or_default()
                         },
                         width: Dimension::FULL,
-                        font_size: 12,
-                        text_color: ColorToken::OnSurfaceVariant,
+                        font_size: 14,
+                        text_color: ColorToken::OnSurface,
                         paragraph: BODY_PARAGRAPH
                     )
-                }
-
-                Text (
-                    "执行后可在底部提示条一键撤销全部改动。",
-                    font_size: 12,
-                    text_color: tokens::TEXT_FAINT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-
-                Row (width: Dimension::FULL, justify: JustifyContent::FlexEnd, gap: 8) {
-                    Button (text: "取消", style: SUBTLE_BTN) on Tap {
-                        state.clear_pending_refactor();
+                    if ${
+                        state
+                            .pending_refactor()
+                            .is_some_and(|(_, p)| p.is_collision)
+                    } {
+                        View (
+                            width: Dimension::FULL,
+                            padding: (12, 10),
+                            bg_color: tokens::WARN_BG,
+                            border: (ColorToken::Tertiary, 1),
+                            border_radius: 8
+                        ) {
+                            Text (
+                                "检测到同名目标页面：确认后将自动执行合并、迁移正文块与引用，并合并别名。",
+                                width: Dimension::FULL,
+                                font_size: 13,
+                                text_color: ColorToken::Tertiary,
+                                paragraph: BODY_PARAGRAPH
+                            )
+                        }
                     }
-                    Button (text: "确认执行", style: DANGER_BTN) on Tap {
-                        if let Some((action, _)) = state.pending_refactor() {
+                    if ${
+                        state
+                            .pending_refactor()
+                            .is_some_and(|(_, p)| !p.affected_children.is_empty())
+                    } {
+                        Text (
+                            text: ${
+                                state
+                                    .pending_refactor()
+                                    .map(|(_, p)| format!("同步级联子标签：{}", p.affected_children.join("、")))
+                                    .unwrap_or_default()
+                            },
+                            width: Dimension::FULL,
+                            font_size: 12,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            paragraph: BODY_PARAGRAPH
+                        )
+                    }
+
+                    Text (
+                        "执行后可在底部提示条一键撤销全部改动。",
+                        font_size: 12,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+
+                    Row (width: Dimension::FULL, justify: JustifyContent::FlexEnd, gap: 8) {
+                        Button (text: "取消", style: SUBTLE_BTN) on Tap {
                             state.clear_pending_refactor();
-                            bus.send(CoreCmd::ExecuteRefactor { action });
+                        }
+                        Button (text: "确认执行", style: DANGER_BTN) on Tap {
+                            if let Some((action, _)) = state.pending_refactor() {
+                                state.clear_pending_refactor();
+                                bus.send(CoreCmd::ExecuteRefactor { action });
+                            }
                         }
                     }
                 }
@@ -208,54 +287,76 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
     }
 }
 
-/// 5-second Bottom Toast bar with explicit width & centered bottom placement (fixes collapsed text).
+/// Elevated bottom Toast bar styled with MirUI's native `ToastTone` and `DropShadow`.
 #[compose]
 pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
-        Row (
+        Stack (
             position: Position::Absolute,
-            left: @width { ((width - Fixed::from_int(360)) / 2).max(Fixed::from_int(16)) },
-            top: @height { (height - Fixed::from_int(58)).max(Fixed::from_int(60)) },
-            width: 360,
-            height: 40,
-            padding: (14, 6),
-            gap: 10,
-            justify: JustifyContent::SpaceBetween,
-            align: AlignItems::Center,
-            bg_color: ColorToken::OnSurface,
-            border_radius: 10
+            left: @width { ((width - Fixed::from_int(380)) / 2).max(Fixed::from_int(16)) },
+            top: @height { (height - Fixed::from_int(76)).max(Fixed::from_int(60)) },
+            width: 380,
+            height: 42
         ) [PointerFocus::Preserve] {
-            Text (
-                text: ${ state.toast_message() },
-                grow: 1.0,
-                font_size: 13,
-                text_color: tokens::CANVAS,
-                paragraph: ParagraphStyle::label_start()
-            )
-            Row (gap: 6, align: AlignItems::Center, shrink: 0) [PointerFocus::Preserve] {
-                if ${ state.toast_undo_log_id().is_some() } {
-                    Button (
-                        text: "撤销",
-                        style: PRIMARY_BTN,
-                        height: 26,
-                        size: ButtonSize::Compact
-                    ) [PointerFocus::Preserve] on Tap {
-                        let log_id = state.toast_undo_log_id();
-                        state.dismiss_toast();
-                        bus.send(CoreCmd::UndoRefactor { log_id });
-                    }
+            View [
+                DropShadow::new(id("su_toast_surface"))
+                    .with_blur_radius(14)
+                    .with_offset(0, 5)
+                    .with_opacity(84)
+            ]
+
+            Row (
+                id: "su_toast_surface",
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: (14, 6),
+                gap: 10,
+                justify: JustifyContent::SpaceBetween,
+                align: AlignItems::Center,
+                bg_color: ColorToken::OnSurface,
+                border_radius: 10
+            ) [PointerFocus::Preserve] {
+                Row (grow: 1, gap: 8, align: AlignItems::Center) {
+                    View (
+                        frame: (8, 8),
+                        border_radius: 4,
+                        bg_color: ${ state.toast_tone().accent_color() },
+                        shrink: 0
+                    )
+                    Text (
+                        text: ${ state.toast_message() },
+                        grow: 1,
+                        font_size: 13,
+                        text_color: tokens::CANVAS,
+                        paragraph: ParagraphStyle::label_start()
+                    )
                 }
-                Button (
-                    text: "×",
-                    height: 24,
-                    padding: (6, 2),
-                    border_radius: 6,
-                    font_size: 12,
-                    size: ButtonSize::Compact,
-                    normal_color: ColorToken::OnSurface,
-                    text_color: tokens::CANVAS
-                ) [PointerFocus::Preserve] on Tap {
-                    state.dismiss_toast();
+                Row (gap: 6, align: AlignItems::Center, shrink: 0) [PointerFocus::Preserve] {
+                    if ${ state.toast_undo_log_id().is_some() } {
+                        Button (
+                            text: "撤销",
+                            style: PRIMARY_BTN,
+                            height: 26,
+                            size: ButtonSize::Compact
+                        ) [PointerFocus::Preserve] on Tap {
+                            let log_id = state.toast_undo_log_id();
+                            state.dismiss_toast();
+                            bus.send(CoreCmd::UndoRefactor { log_id });
+                        }
+                    }
+                    Button (
+                        frame: (24, 24),
+                        border_radius: 6,
+                        size: ButtonSize::Custom,
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center,
+                        normal_color: ColorToken::OnSurface,
+                        pressed_color: ColorToken::OnSurfaceVariant
+                    ) [PointerFocus::Preserve] on Tap {
+                        state.dismiss_toast();
+                    } {
+                        Icon (ICON_CROSS, frame: 10, color: tokens::CANVAS)
+                    }
                 }
             }
         }

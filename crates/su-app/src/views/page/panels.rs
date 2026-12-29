@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::{ButtonSize, Checkbox, ParagraphStyle, Placeholder, TextEditing};
 use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
@@ -6,7 +7,7 @@ use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
 use crate::bridge::{CoreBus, flush_and_exit_editor};
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
 use crate::theme::tokens;
-use crate::views::journal::on_single_line_key;
+use crate::widgets::block_editor::on_single_line_key;
 use crate::views::styles::{
     DANGER_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN, TWO_LINE_SNIPPET,
 };
@@ -93,12 +94,20 @@ pub fn page_refactor_panel(
             Row (width: Dimension::FULL, wrap: FlexWrap::Wrap, gap: 10, align: AlignItems::Center) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Checkbox (
-                        width: 16,
-                        height: 16,
+                        frame: (16, 16),
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center,
+                        border: (tokens::THREAD, 1),
+                        border_radius: 4,
                         checked: ${ state.cascade_children() },
-                        checked_color: ColorToken::Primary
+                        checked_color: ColorToken::Primary,
+                        unchecked_color: tokens::INPUT_BG
                     ) on Checkbox::Toggled {
                         state.toggle_cascade_children();
+                    } {
+                        if ${ state.cascade_children() } {
+                            Icon (ICON_CHECK, frame: 11, color: ColorToken::OnPrimary)
+                        }
                     }
                     Text (
                         "级联子页面",
@@ -109,12 +118,20 @@ pub fn page_refactor_panel(
                 }
                 Row (gap: 6, align: AlignItems::Center) {
                     Checkbox (
-                        width: 16,
-                        height: 16,
+                        frame: (16, 16),
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center,
+                        border: (tokens::THREAD, 1),
+                        border_radius: 4,
                         checked: ${ state.keep_old_as_alias() },
-                        checked_color: ColorToken::Primary
+                        checked_color: ColorToken::Primary,
+                        unchecked_color: tokens::INPUT_BG
                     ) on Checkbox::Toggled {
                         state.toggle_keep_old_as_alias();
+                    } {
+                        if ${ state.keep_old_as_alias() } {
+                            Icon (ICON_CHECK, frame: 11, color: ColorToken::OnPrimary)
+                        }
                     }
                     Text (
                         "旧名留作别名",

@@ -1,18 +1,19 @@
 mod panels;
 
 use mirui::prelude::*;
+use mirui::ui::icons::ICON_STAR;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
-use su_core::model::{CoreCmd, format_journal_day, format_page_heading};
+use su_core::model::{CoreCmd, format_page_heading};
 
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
-use crate::views::journal::{block_card, ghost_append_line};
 use crate::views::page::panels::{
     page_aliases_panel, page_refactor_panel, parse_aliases_csv, unlinked_mentions_panel,
 };
 use crate::views::styles::{GHOST_BTN, HASHTAG_PILL, PANEL_CARD, SECTION_LABEL, SUBTLE_BTN};
+use crate::widgets::block_editor::{block_ghost_line, block_row};
 
 /// Unified Notion-style Page View for both standalone topic pages and calendar date pages.
 #[compose]
@@ -72,13 +73,6 @@ pub fn page_detail_view(
 
                         Row (gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
                             Button (
-                                text: ${
-                                    if state.active_page().is_some_and(|d| d.page.pinned) {
-                                        "★ 已置顶"
-                                    } else {
-                                        "☆ 置顶"
-                                    }
-                                },
                                 style: SUBTLE_BTN,
                                 size: ButtonSize::Compact
                             ) on Tap {
@@ -97,6 +91,32 @@ pub fn page_detail_view(
                                             page_name: view.page.name,
                                         });
                                     }
+                                }
+                            } {
+                                Row (gap: 5, align: AlignItems::Center) {
+                                    Icon (
+                                        ICON_STAR,
+                                        frame: 12,
+                                        color: ${
+                                            if state.active_page().is_some_and(|d| d.page.pinned) {
+                                                ColorToken::Tertiary
+                                            } else {
+                                                ColorToken::OnSurfaceVariant
+                                            }
+                                        }
+                                    )
+                                    Text (
+                                        text: ${
+                                            if state.active_page().is_some_and(|d| d.page.pinned) {
+                                                "已置顶"
+                                            } else {
+                                                "置顶"
+                                            }
+                                        },
+                                        font_size: 12,
+                                        text_color: ColorToken::OnSurface,
+                                        paragraph: ParagraphStyle::label_start()
+                                    )
                                 }
                             }
 
@@ -136,7 +156,7 @@ pub fn page_detail_view(
                             .map(|d| d.blocks)
                             .unwrap_or_default()
                     } with blk by (blk.id, if editor.editing_block_id() == Some(blk.id) { 0 } else { blk.updated_at }) {
-                        block_card(
+                        block_row(
                             bus.clone(),
                             state.clone(),
                             blk,
@@ -148,7 +168,7 @@ pub fn page_detail_view(
                         )
                     }
 
-                    ghost_append_line(
+                    block_ghost_line(
                         bus.clone(),
                         editor.clone(),
                         suggest.clone(),
@@ -220,7 +240,7 @@ pub fn page_detail_view(
                                     .map(|d| d.backlinks)
                                     .unwrap_or_default()
                             } with bl {
-                                block_card(
+                                block_row(
                                     bus.clone(),
                                     state.clone(),
                                     bl,
@@ -230,52 +250,6 @@ pub fn page_detail_view(
                                     nav.clone(),
                                     true,
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // Backlink Activity Heatmap
-                if ${ state.active_page().is_some_and(|d| !d.heatmap.is_empty()) } {
-                    Column (style: PANEL_CARD, gap: 8) {
-                        Text ("引用日期分布", style: SECTION_LABEL)
-                        Row (width: Dimension::FULL, wrap: FlexWrap::Wrap, gap: 6) {
-                            walk ${
-                                state
-                                    .active_page()
-                                    .map(|d| d.heatmap)
-                                    .unwrap_or_default()
-                            } with cell {
-                                Button (
-                                    text: format!("{} · {}", format_journal_day(cell.journal_day), cell.count),
-                                    height: 24,
-                                    padding: (8, 2),
-                                    border_radius: 5,
-                                    font_size: 11,
-                                    size: ButtonSize::Compact,
-                                    normal_color: if cell.count >= 3 {
-                                        ColorToken::Primary
-                                    } else if cell.count == 2 {
-                                        tokens::TAG_BG
-                                    } else {
-                                        tokens::LINK_BG
-                                    },
-                                    text_color: if cell.count >= 3 {
-                                        ColorToken::OnPrimary
-                                    } else if cell.count == 2 {
-                                        tokens::TAG_FG
-                                    } else {
-                                        tokens::LINK_FG
-                                    }
-                                ) on Tap {
-                                    open_page(
-                                        &bus,
-                                        &nav,
-                                        &editor,
-                                        &suggest,
-                                        format_journal_day(cell.journal_day),
-                                    );
-                                }
                             }
                         }
                     }

@@ -263,6 +263,58 @@ impl SuStorage {
         Ok(Some(page_name))
     }
 
+    /// Reorder or move `block_id` into `target_page_name` right after `after_block_id`
+    /// (`None` places it at the very beginning of the page).
+    pub fn move_block(
+        &mut self,
+        block_id: i64,
+        target_page_name: &str,
+        after_block_id: Option<i64>,
+    ) -> Result<bool, RefactorError> {
+        if after_block_id == Some(block_id) {
+            return Ok(false);
+        }
+        let trimmed = target_page_name.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let now = now_millis();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM blocks WHERE id = ?1",
+                params![block_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(false);
+        }
+
+        let target_page_id = resolve_or_create_page(&tx, trimmed, now, true)?;
+        let new_order = match after_block_id {
+            Some(after_id) => compute_insert_sort_order(&tx, target_page_id, Some(after_id))?,
+            None => {
+                let min_order: Option<f64> = tx.query_row(
+                    "SELECT MIN(sort_order) FROM blocks WHERE page_id = ?1 AND id != ?2",
+                    params![target_page_id, block_id],
+                    |r| r.get::<_, Option<f64>>(0),
+                )?;
+                min_order.unwrap_or(1000.0) - 1000.0
+            }
+        };
+
+        tx.execute(
+            "UPDATE blocks SET page_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+            params![target_page_id, new_order, now, block_id],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn get_block(&self, block_id: i64) -> Result<Option<Block>, RefactorError> {
         let row = self
             .conn

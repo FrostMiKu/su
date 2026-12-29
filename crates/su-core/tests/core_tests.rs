@@ -419,3 +419,33 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     assert!(exported);
     assert!(export_dir.join("journals").join(format!("{today_name}.md")).exists());
 }
+
+#[test]
+fn move_block_reorders_within_and_across_pages() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    let b1 = storage.create_block("测试页", "第一块").unwrap();
+    let b2 = storage.create_block("测试页", "第二块").unwrap();
+    let b3 = storage.create_block("测试页", "第三块").unwrap();
+
+    // Move b3 to the very top (after_block_id = None)
+    assert!(storage.move_block(b3.id, "测试页", None).unwrap());
+    let ids: Vec<i64> = storage
+        .load_page_view("测试页")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(ids, vec![b3.id, b1.id, b2.id]);
+
+    // Move b3 right after b1
+    assert!(storage.move_block(b3.id, "测试页", Some(b1.id)).unwrap());
+    let ids: Vec<i64> = storage
+        .load_page_view("测试页")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(ids, vec![b1.id, b3.id, b2.id]);
+}

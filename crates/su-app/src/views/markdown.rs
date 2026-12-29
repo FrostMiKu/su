@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{Checkbox, ParagraphStyle};
 use su_core::model::{Block, CoreCmd, MarkdownBlock, RichSpan};
@@ -310,17 +311,35 @@ fn markdown_block_node(
                         shrink: 0
                     ) [PointerFocus::Preserve] {
                         Checkbox (
-                            width: 16,
-                            height: 16,
+                            frame: (16, 16),
+                            justify: JustifyContent::Center,
+                            align: AlignItems::Center,
+                            border: (
+                                if checked {
+                                    ColorToken::Primary
+                                } else {
+                                    tokens::THREAD
+                                },
+                                1,
+                            ),
+                            border_radius: 4,
                             checked: checked,
                             checked_color: ColorToken::Primary,
-                            unchecked_color: tokens::HAIRLINE
+                            unchecked_color: tokens::INPUT_BG
                         ) [PointerFocus::Preserve] on Checkbox::Toggled {
                             if let Some(updated) = toggle_task_checkbox(&raw_chk, checkbox_byte) {
                                 bus_chk.send(CoreCmd::UpdateBlock {
                                     block_id,
                                     content: updated,
                                 });
+                            }
+                        } {
+                            if checked {
+                                Icon (
+                                    ICON_CHECK,
+                                    frame: 11,
+                                    color: ColorToken::OnPrimary
+                                )
                             }
                         }
                     }

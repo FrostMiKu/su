@@ -29,6 +29,11 @@ pub struct ActiveEditor {
     pub debounce_remaining_ms: u32,
     pub autosave_due: bool,
     pub last_edit_revision: u64,
+    #[observe]
+    pub drag_over_block_id: Option<i64>,
+    #[observe]
+    pub block_menu_target: Option<(i64, String)>,
+    pub block_menu_anchor: Option<Entity>,
 }
 
 impl Default for ActiveEditor {
@@ -49,6 +54,9 @@ impl Default for ActiveEditor {
             debounce_remaining_ms: 0,
             autosave_due: false,
             last_edit_revision: 0,
+            drag_over_block_id: None,
+            block_menu_target: None,
+            block_menu_anchor: None,
         }
     }
 }
@@ -200,6 +208,33 @@ impl ActiveEditor {
 
     pub fn clear_suppressed_commit(&mut self) {
         self.suppress_commit_char = None;
+    }
+
+    pub fn set_drag_over_block(&mut self, block_id: Option<i64>) {
+        self.drag_over_block_id = block_id;
+    }
+
+    pub fn open_block_menu(&mut self, block_id: i64, page_name: String, anchor: Entity) {
+        if self
+            .block_menu_target
+            .as_ref()
+            .is_some_and(|(id, _)| *id == block_id)
+        {
+            self.block_menu_target = None;
+            self.block_menu_anchor = None;
+        } else {
+            self.block_menu_target = Some((block_id, page_name));
+            self.block_menu_anchor = Some(anchor);
+        }
+    }
+
+    pub fn close_block_menu(&mut self) {
+        self.block_menu_target = None;
+        self.block_menu_anchor = None;
+    }
+
+    pub fn block_menu_anchor(&self) -> Option<Entity> {
+        self.block_menu_anchor
     }
 
     /// Apply an autocomplete insertion into the active block draft.

@@ -3,6 +3,7 @@ mod fonts;
 mod models;
 mod theme;
 mod views;
+mod widgets;
 
 use std::path::PathBuf;
 
@@ -325,11 +326,96 @@ mod tests {
         assert!(state.tag_rows_len() > 0, "tag tree should populate");
         assert!(state.on_this_day_len() > 0, "on_this_day should populate");
 
+        // Regression test: real pointer click in the middle of a RichParagraph must place
+        // the caret near the clicked character (neither 0 nor end of string).
+        app.try_step().expect("layout before pointer click");
+        app.render().expect("paint RichParagraph so last_screen_origin is recorded");
+        let first_blk_raw = state.journal_days()[0].blocks[0].clone();
+        // Locate the first rendered RichParagraph's exact logical screen origin
+        let first_origin = app
+            .world
+            .query::<crate::views::rich_text::RichParagraph>()
+            .iter()
+            .map(|(_, r)| r.screen_origin())
+            .filter(|p| p.y > Fixed::ZERO)
+            .min_by_key(|p| (p.y.to_bits(), p.x.to_bits()))
+            .expect("at least one visible RichParagraph rendered");
+        let click_x = first_origin.x + Fixed::from_int(60);
+        let click_y = first_origin.y + Fixed::from_int(10);
+        app.send_input(mirui::surface::InputEvent::PointerDown {
+            x: click_x,
+            y: click_y,
+            button: mirui::input::event::input::PointerButton::Primary,
+            kind: mirui::input::event::input::PointerKind::Mouse,
+            id: 0,
+        });
+        app.try_step().expect("handle pointer down");
+        app.send_input(mirui::surface::InputEvent::PointerUp {
+            x: click_x,
+            y: click_y,
+            button: mirui::input::event::input::PointerButton::Primary,
+            kind: mirui::input::event::input::PointerKind::Mouse,
+            id: 0,
+        });
+        app.try_step().expect("handle pointer tap");
+        app.try_step().expect("mount & focus inline editor at clicked caret");
+        assert_eq!(
+            editor.editing_block_id(),
+            Some(first_blk_raw.id),
+            "clicking on first block must enter inline edit mode"
+        );
+        assert!(
+            editor.cursor_byte() > 0 && editor.cursor_byte() < first_blk_raw.content.len(),
+            "clicking in the middle of block must place caret inside text, got {} of {}",
+            editor.cursor_byte(),
+            first_blk_raw.content.len()
+        );
+        editor.exit_inline_edit();
+        app.try_step().expect("exit pointer click edit");
+
+        // Regression test: clicking the grip handle must open the anchored block menu nearby
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_POPOVER") {
+            let grip_x = Fixed::from_int(268);
+            let grip_y = Fixed::from_int(130);
+            app.send_input(mirui::surface::InputEvent::PointerDown {
+                x: grip_x,
+                y: grip_y,
+                button: mirui::input::event::input::PointerButton::Primary,
+                kind: mirui::input::event::input::PointerKind::Mouse,
+                id: 0,
+            });
+            app.try_step().expect("grip pointer down");
+            app.send_input(mirui::surface::InputEvent::PointerUp {
+                x: grip_x,
+                y: grip_y,
+                button: mirui::input::event::input::PointerButton::Primary,
+                kind: mirui::input::event::input::PointerKind::Mouse,
+                id: 0,
+            });
+            app.try_step().expect("open block grip popover");
+            app.try_step().expect("layout block grip popover");
+            state.dismiss_toast();
+            app.render().expect("render block grip popover");
+            let _ = std::fs::write(path, &*fb.borrow());
+            editor.close_block_menu();
+            app.try_step().expect("close block grip popover");
+        }
+
         // Regression test: verify TextInput handles Backspace deletion (not swallowed by on Key)
         let first_blk = state.journal_days()[0].blocks[0].clone();
-        editor.begin_edit_block(first_blk.id, &first_blk.page_name, "abc");
+        editor.begin_edit_block(first_blk.id, &first_blk.page_name, &first_blk.content);
         app.try_step().expect("mount inline editor");
         app.try_step().expect("auto-focus inline editor");
+        assert!(app.focused().is_some(), "inline editor must be focused");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_EDITING") {
+            state.dismiss_toast();
+            app.try_step().expect("editing snapshot step");
+            app.render().expect("editing snapshot render");
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
+        editor.begin_edit_block(first_blk.id, &first_blk.page_name, "abc");
+        app.try_step().expect("mount abc inline editor");
+        app.try_step().expect("auto-focus abc inline editor");
         assert!(app.focused().is_some(), "inline editor must be focused");
         app.send_input(mirui::surface::InputEvent::Key {
             code: mirui::input::event::input::KEY_BACKSPACE,

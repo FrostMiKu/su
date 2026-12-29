@@ -4,6 +4,7 @@ use mirui::ecs::DeltaTimeMs;
 use mirui::input::event::focus::FocusState;
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
+use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
 use su_core::model::{CoreCmd, CoreEvent};
 use su_core::worker::SuWorkerHandle;
@@ -207,7 +208,12 @@ fn apply_core_event(
             suggest.set_results(request_id, mode, items);
         }
         CoreEvent::PageMetaUpdated { page } => {
-            state.show_toast(format!("已保存页面「{}」的设置", page.name), None, 3000);
+            state.show_toast(
+                ToastTone::Success,
+                format!("已保存页面「{}」的设置", page.name),
+                None,
+                3000,
+            );
         }
         CoreEvent::SearchResults {
             request_id, hits, ..
@@ -238,7 +244,7 @@ fn apply_core_event(
         }
         CoreEvent::RefactorCompleted { result } => {
             state.clear_pending_refactor();
-            state.show_toast(result.summary, Some(result.log_id), 5000);
+            state.show_toast(ToastTone::Success, result.summary, Some(result.log_id), 5000);
             if let Some(current) = state.active_page() {
                 bus.send(CoreCmd::LoadPage {
                     page_name: current.page.name,
@@ -246,7 +252,7 @@ fn apply_core_event(
             }
         }
         CoreEvent::RefactorUndone { summary } => {
-            state.show_toast(format!("已撤销：{summary}"), None, 3500);
+            state.show_toast(ToastTone::Info, format!("已撤销：{summary}"), None, 3500);
             if let Some(current) = state.active_page() {
                 bus.send(CoreCmd::LoadPage {
                     page_name: current.page.name,
@@ -260,6 +266,7 @@ fn apply_core_event(
             block_count,
         } => {
             state.show_toast(
+                ToastTone::Success,
                 format!(
                     "已导出 {file_count} 个页面共 {block_count} 条笔记块至 {}",
                     output_dir.display()
@@ -269,10 +276,15 @@ fn apply_core_event(
             );
         }
         CoreEvent::DemoDataSeeded { block_count } => {
-            state.show_toast(format!("已载入 {block_count} 条示例笔记"), None, 3500);
+            state.show_toast(
+                ToastTone::Info,
+                format!("已载入 {block_count} 条示例笔记"),
+                None,
+                3500,
+            );
         }
         CoreEvent::Error { message } => {
-            state.show_toast(message, None, 4500);
+            state.show_toast(ToastTone::Error, message, None, 4500);
         }
     }
 }

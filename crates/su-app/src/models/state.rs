@@ -6,6 +6,7 @@ use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
+use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::tree_view::{TreeNavAction, TreeNodeId, TreeProjection};
 
 use crate::models::items::{
@@ -72,6 +73,8 @@ pub struct AppState {
     #[observe]
     pub toast_message: String,
     #[observe]
+    pub toast_tone: ToastTone,
+    #[observe]
     pub toast_undo_log_id: Option<i64>,
     pub toast_remaining_ms: u32,
 }
@@ -123,6 +126,7 @@ impl Default for AppState {
             pending_refactor: None,
             toast_visible: false,
             toast_message: String::new(),
+            toast_tone: ToastTone::Info,
             toast_undo_log_id: None,
             toast_remaining_ms: 0,
         }
@@ -168,6 +172,35 @@ impl AppState {
             .iter()
             .map(|d| d.blocks.len() + d.backlinks.len())
             .sum()
+    }
+
+    pub fn journal_day_meta(&self, page_id: i64) -> Option<(String, Option<i32>, Option<i64>, usize)> {
+        self.journal_days
+            .iter()
+            .find(|d| d.page.id == page_id)
+            .map(|d| {
+                (
+                    d.page.name.clone(),
+                    d.page.journal_day,
+                    d.blocks.last().map(|b| b.id),
+                    d.backlinks.len(),
+                )
+            })
+    }
+
+    /// Resolve the owning page name for `block_id` across active page & loaded journal stream.
+    pub fn page_name_for_block(&self, block_id: i64) -> Option<String> {
+        if let Some(ref view) = self.active_page {
+            if let Some(b) = view.blocks.iter().find(|b| b.id == block_id) {
+                return Some(b.page_name.clone());
+            }
+        }
+        for day in &self.journal_days {
+            if let Some(b) = day.blocks.iter().find(|b| b.id == block_id) {
+                return Some(b.page_name.clone());
+            }
+        }
+        None
     }
 
     /// Find the previous (`delta = -1`) or next (`delta = 1`) sibling block in the same page
@@ -370,8 +403,15 @@ impl AppState {
         self.pending_refactor = None;
     }
 
-    pub fn show_toast(&mut self, message: String, undo_log_id: Option<i64>, duration_ms: u32) {
+    pub fn show_toast(
+        &mut self,
+        tone: ToastTone,
+        message: String,
+        undo_log_id: Option<i64>,
+        duration_ms: u32,
+    ) {
         self.toast_visible = true;
+        self.toast_tone = tone;
         self.toast_message = message;
         self.toast_undo_log_id = undo_log_id;
         self.toast_remaining_ms = duration_ms;

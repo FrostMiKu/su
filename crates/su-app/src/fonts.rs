@@ -72,7 +72,10 @@ impl SystemFontProvider {
         let mut buf = vec![0u8; (width * height) as usize];
         outlined.draw(|x, y, v| {
             if x < width && y < height {
-                let alpha = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                // Slight stem-darkening gamma curve compensates for unhinted A8 coverage
+                // so thin Latin & CJK strokes stay crisp instead of soft grey.
+                let darkened = v.clamp(0.0, 1.0).powf(0.82);
+                let alpha = (darkened * 255.0 + 0.5) as u8;
                 buf[(y * width + x) as usize] = alpha;
             }
         });

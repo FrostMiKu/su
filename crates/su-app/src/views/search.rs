@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::ui::icons::{ICON_CIRCLE, ICON_STAR};
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::lazy_list::CreateCell;
 use mirui::ui::widgets::list_selection::Activated as ListActivated;
@@ -11,7 +12,7 @@ use su_core::model::CoreCmd;
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route};
 use crate::theme::tokens;
-use crate::views::journal::on_single_line_key;
+use crate::widgets::block_editor::on_single_line_key;
 use crate::views::styles::{PANEL_CARD, PRIMARY_BTN, TWO_LINE_SNIPPET};
 
 /// Global full-text FTS5 search view across all pages and blocks.
@@ -264,27 +265,34 @@ fn page_directory_row(
                 open_page(&bus, &nav, &editor, &suggest, p.page_name());
             }
         } {
-            Text (
-                text: ${
+            Row (gap: 8, align: AlignItems::Center) {
+                if ${
                     cell.id()
                         .and_then(|id| state.all_pages().get_by_id(id))
-                        .map(|p| {
-                            let star = if p.pinned() { "★ " } else { "" };
-                            let kind = if p.journal_day().is_some() {
-                                "◷ "
-                            } else if p.has_hashtag() && !p.has_wikilink() {
-                                "# "
-                            } else {
-                                "· "
-                            };
-                            format!("{star}{kind}{}", p.page_name())
-                        })
-                        .unwrap_or_default()
-                },
-                font_size: 14,
-                text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label_start()
-            )
+                        .is_some_and(|p| p.pinned())
+                } {
+                    Icon (ICON_STAR, frame: 12, color: ColorToken::Tertiary)
+                } else {
+                    Icon (ICON_CIRCLE, frame: 8, color: tokens::TEXT_FAINT)
+                }
+                Text (
+                    text: ${
+                        cell.id()
+                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .map(|p| {
+                                if p.has_hashtag() && !p.has_wikilink() {
+                                    format!("#{}", p.page_name())
+                                } else {
+                                    p.page_name()
+                                }
+                            })
+                            .unwrap_or_default()
+                    },
+                    font_size: 14,
+                    text_color: ColorToken::OnSurface,
+                    paragraph: ParagraphStyle::label_start()
+                )
+            }
             Text (
                 text: ${
                     cell.id()
@@ -292,6 +300,7 @@ fn page_directory_row(
                         .map(|p| format!("{} 块 · {} 反链", p.block_count(), p.backlink_count()))
                         .unwrap_or_default()
                 },
+                font: FontToken::Mono,
                 font_size: 11,
                 text_color: tokens::TEXT_FAINT,
                 paragraph: ParagraphStyle::label_end()

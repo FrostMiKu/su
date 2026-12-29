@@ -16,6 +16,9 @@ pub struct UiPrefs {
     #[persist]
     #[observe]
     pub sidebar_tab: u8,
+    #[persist]
+    #[observe]
+    pub sidebar_ratio_permille: u16,
 }
 
 impl Default for UiPrefs {
@@ -25,6 +28,7 @@ impl Default for UiPrefs {
             body_font_size: 15,
             sidebar_open: true,
             sidebar_tab: 0,
+            sidebar_ratio_permille: 220,
         }
     }
 }
@@ -35,12 +39,8 @@ impl UiPrefs {
         self.dark_mode = !self.dark_mode;
     }
 
-    pub fn increase_font_size(&mut self) {
-        self.body_font_size = (self.body_font_size + 1).min(20);
-    }
-
-    pub fn decrease_font_size(&mut self) {
-        self.body_font_size = self.body_font_size.saturating_sub(1).max(12);
+    pub fn set_body_font_size(&mut self, size: u16) {
+        self.body_font_size = size.clamp(12, 20);
     }
 
     pub fn toggle_sidebar(&mut self) {
@@ -49,5 +49,14 @@ impl UiPrefs {
 
     pub fn set_sidebar_tab(&mut self, tab: u8) {
         self.sidebar_tab = tab.min(3);
+    }
+
+    pub fn set_sidebar_ratio(&mut self, ratio: Fixed) {
+        let clamped = (ratio.to_f32() * 1000.0).round().clamp(160.0, 380.0) as u16;
+        self.sidebar_ratio_permille = clamped;
+    }
+
+    pub fn sidebar_ratio(&self) -> Fixed {
+        Fixed::from_f32(f32::from(self.sidebar_ratio_permille.clamp(160, 380)) / 1000.0)
     }
 }

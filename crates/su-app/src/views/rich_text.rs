@@ -5,7 +5,7 @@ use su_core::model::{InlineStyle, RichSpan};
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
 use mirui::render::font::{Font, FontFaceId, FontManager, FontToken};
-use mirui::render::text_style::{GlyphStyle, UnderlineStyle};
+use mirui::render::text_style::GlyphStyle;
 use mirui::text::{FlowPoint, PositionedGlyph};
 use mirui::ui::Style;
 
@@ -124,6 +124,11 @@ impl RichParagraph {
         }
     }
 
+    /// Logical screen origin recorded on the most recent paint pass.
+    pub fn screen_origin(&self) -> Point {
+        self.state.borrow().last_screen_origin
+    }
+
     /// Hit-test a logical surface-space tap `(x, y)` against laid-out inline links/tags.
     pub fn hit_test(&self, tap_x: Fixed, tap_y: Fixed) -> Option<RichAction> {
         let state = self.state.borrow();
@@ -228,7 +233,7 @@ fn map_visible_char_to_raw_byte(visible: &str, visible_char_idx: usize, raw: &st
 /// Estimate initial paragraph height before the first paint pass measures exact glyph layout.
 pub fn estimate_rich_height(spans: &[RichSpan], font_size: u16, approx_width_px: i32) -> i32 {
     let f = f32::from(font_size.max(11));
-    let line_h = (f * 1.58).ceil() as i32;
+    let line_h = (f * 1.48).ceil() as i32;
     let width = approx_width_px.max(120) as f32;
     let mut lines = 1i32;
     let mut cursor_x = 0.0f32;
@@ -488,19 +493,17 @@ fn layout_rich_spans(
         FontToken::Default.cache_key()
     });
     let base_metrics = base_font.metrics(font_size);
-    let line_height = base_metrics
-        .line_height
-        .max(Fixed::from_f32(f32::from(font_size.max(11)) * 1.58));
+    let line_height = base_metrics.line_height;
     let text_span_h = base_metrics.ascender - base_metrics.descender;
     let vertical_pad = ((line_height - text_span_h) / 2).max(Fixed::ZERO);
     let line_baseline_offset = vertical_pad + base_metrics.ascender;
     let strike_offset = line_baseline_offset - Fixed::from_f32(f32::from(font_size) * 0.32);
 
     let max_w = max_width.max(Fixed::from_int(80));
-    let pill_pad_x = Fixed::from_int(5);
+    let pill_pad_x = Fixed::from_int(6);
     let pill_margin_x = Fixed::from_int(2);
     let pill_pad_y = Fixed::from_int(2);
-    let pill_h = (line_height - pill_pad_y * 2).max(Fixed::from_int(16));
+    let pill_h = (line_height - pill_pad_y * 2).max(Fixed::from_int(17));
 
     let atoms = tokenize_into_atoms(spans, muted, force_strike);
 
@@ -662,12 +665,9 @@ fn layout_rich_spans(
                         if style.strikethrough {
                             gstyle = gstyle.strikethrough();
                         }
-                        if action.is_some() {
-                            gstyle = gstyle.underline(UnderlineStyle::Single);
-                        }
                         runs.push(StyledGlyphRun {
-                            x: run_start_x,
-                            y: baseline_y - run_asc,
+                            x: run_start_x.round(),
+                            y: (baseline_y - run_asc).round(),
                             font: run_font,
                             color,
                             glyph_style: gstyle,

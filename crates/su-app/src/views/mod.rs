@@ -11,8 +11,11 @@ use std::path::PathBuf;
 
 use mirui::anim::SMOOTH;
 use mirui::prelude::*;
+use mirui::ui::icons::{ICON_ARROW_LEFT, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_HOME};
 use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition};
-use mirui::ui::widgets::{ButtonSize, SplitDirection};
+use mirui::ui::widgets::{
+    ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged,
+};
 use su_core::model::{CoreCmd, today_journal_day};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor};
@@ -23,10 +26,12 @@ use crate::views::overlays::{refactor_modal_card, suggest_popover_card, toast_ba
 use crate::views::page::page_detail_view;
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::sidebar::sidebar_panel;
-use crate::views::styles::{CANVAS_HEADER, GHOST_BTN};
+use crate::views::styles::{CANVAS_HEADER, GHOST_BTN, KBD_BADGE, search_shortcut_label};
+use crate::widgets::block_editor::block_action_menu_popover;
 
-/// Root Logseq-inspired workspace shell:
-/// Left navigation & index rail (`@width >= 820`) + pure centered writing canvas (`NavigationStack`).
+/// Root workspace shell:
+/// Persistent resizable `SplitPane` (left navigation & index rail + centered editorial canvas)
+/// with native `NavigationStack` and contextual top strip.
 #[compose]
 pub fn app_shell(
     bus: model!(CoreBus),
@@ -38,7 +43,7 @@ pub fn app_shell(
     export_dir: PathBuf,
 ) {
     ui! {
-        View (
+        Stack (
             style: StylePreset::FILL,
             bg_color: tokens::CANVAS,
             container: true
@@ -47,13 +52,16 @@ pub fn app_shell(
                 id: "su_workspace_split",
                 style: StylePreset::FILL,
                 orientation: SplitDirection::Horizontal,
-                ratio: Fixed::from_f32(0.22),
+                ratio: ${ prefs.sidebar_ratio() },
                 default_ratio: Fixed::from_f32(0.22),
-                min_first: 200,
-                min_second: 420
+                min_first: 210,
+                min_second: 420,
+                handle_size: 1,
+                handle_color: tokens::HAIRLINE,
+                active_handle_color: ColorToken::Primary
             ) {
                 View (
-                    grow: 1.0,
+                    grow: 1,
                     height: Dimension::FULL,
                     visible: ${ prefs.sidebar_open() },
                     clip_children: true
@@ -69,7 +77,7 @@ pub fn app_shell(
                     )
                 }
 
-                Column (grow: 1.0, height: Dimension::FULL, bg_color: tokens::CANVAS) {
+                Column (grow: 1, height: Dimension::FULL, bg_color: tokens::CANVAS) {
                     canvas_top_strip(
                         bus.clone(),
                         editor.clone(),
@@ -80,7 +88,7 @@ pub fn app_shell(
 
                     NavigationStack (
                         path: nav.clone(),
-                        grow: 1.0,
+                        grow: 1,
                         width: Dimension::FULL,
                         transition: PageTransition::slide(SMOOTH)
                     ) {
@@ -101,10 +109,20 @@ pub fn app_shell(
                         nav.clone(),
                     ))
                 }
-            }
+            } on SplitPane::RatioChanged(|ev: event!(SplitRatioChanged)| {
+                prefs.set_sidebar_ratio(ev.new);
+            })
 
             if ${ suggest.open() } {
                 suggest_popover_card(editor.clone(), suggest.clone())
+            }
+            walk ${ editor.block_menu_target().into_iter().collect::<Vec<_>>() } with target by target.0 {
+                block_action_menu_popover(
+                    bus.clone(),
+                    state.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                )
             }
             if ${ state.pending_refactor().is_some() } {
                 refactor_modal_card(bus.clone(), state.clone())
@@ -139,7 +157,7 @@ fn create_route_page(
     }
 }
 
-/// Minimal, whisper-quiet workspace strip above the writing canvas.
+/// Quiet contextual workspace header with native `Icon` navigation and route breadcrumb.
 #[compose]
 fn canvas_top_strip(
     bus: model!(CoreBus),
@@ -154,38 +172,129 @@ fn canvas_top_strip(
             justify: JustifyContent::SpaceBetween,
             align: AlignItems::Center
         ) {
-            Row (gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
+            Row (gap: 8, align: AlignItems::Center) [PointerFocus::Preserve] {
                 Button (
-                    text: ${ if prefs.sidebar_open() { "≡" } else { "≡ 侧栏" } },
                     style: GHOST_BTN,
                     size: ButtonSize::Compact
                 ) on Tap {
                     prefs.toggle_sidebar();
+                } {
+                    Row (gap: 5, align: AlignItems::Center) {
+                        Icon (
+                            path: ${
+                                if prefs.sidebar_open() {
+                                    ICON_CHEVRON_LEFT.path().clone()
+                                } else {
+                                    ICON_CHEVRON_RIGHT.path().clone()
+                                }
+                            },
+                            frame: 13,
+                            color: ColorToken::OnSurfaceVariant
+                        )
+                        if ${ !prefs.sidebar_open() } {
+                            Text (
+                                "侧栏",
+                                font_size: 12,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                        }
+                    }
                 }
 
                 if ${ !nav.is_empty() } {
                     Button (
-                        text: "← 返回",
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
                         let _ = nav.pop();
+                    } {
+                        Row (gap: 5, align: AlignItems::Center) {
+                            Icon (
+                                ICON_ARROW_LEFT,
+                                frame: 13,
+                                color: ColorToken::OnSurfaceVariant
+                            )
+                            Text (
+                                "返回",
+                                font_size: 12,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                        }
                     }
                 }
+
+                Text (
+                    text: ${
+                        match nav.top() {
+                            None => "今日日记".to_string(),
+                            Some(Route::Search) => "全文搜索".to_string(),
+                            Some(Route::AllPages) => "全部页面".to_string(),
+                            Some(Route::Page(name)) => format!("页面 / {name}"),
+                        }
+                    },
+                    font_size: 12,
+                    text_color: tokens::TEXT_FAINT,
+                    paragraph: ParagraphStyle::label_start()
+                )
             }
 
-            if ${ !nav.is_empty() } {
-                Button (
-                    text: "回到今日",
-                    style: GHOST_BTN,
-                    size: ButtonSize::Compact
-                ) [PointerFocus::Preserve] on Tap {
-                    flush_and_exit_editor(&bus, &editor, &suggest);
-                    let _ = nav.clear();
-                    bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
-                    bus.send(CoreCmd::LoadSidebarData {
-                        focus_day: today_journal_day(),
-                    });
+            Row (gap: 8, align: AlignItems::Center) [PointerFocus::Preserve] {
+                if ${ !prefs.sidebar_open() } {
+                    Button (
+                        style: GHOST_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        flush_and_exit_editor(&bus, &editor, &suggest);
+                        let _ = nav.push(Route::Search);
+                    } {
+                        Row (gap: 6, align: AlignItems::Center) {
+                            Text (
+                                "搜索",
+                                font_size: 12,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                            View (style: KBD_BADGE) {
+                                Text (
+                                    search_shortcut_label(),
+                                    font: FontToken::Mono,
+                                    font_size: 10,
+                                    text_color: tokens::TEXT_FAINT,
+                                    paragraph: ParagraphStyle::label()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if ${ !nav.is_empty() } {
+                    Button (
+                        style: GHOST_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        flush_and_exit_editor(&bus, &editor, &suggest);
+                        let _ = nav.clear();
+                        bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+                        bus.send(CoreCmd::LoadSidebarData {
+                            focus_day: today_journal_day(),
+                        });
+                    } {
+                        Row (gap: 5, align: AlignItems::Center) {
+                            Icon (
+                                ICON_HOME,
+                                frame: 13,
+                                color: ColorToken::Primary
+                            )
+                            Text (
+                                "回到今日",
+                                font_size: 12,
+                                text_color: ColorToken::Primary,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                        }
+                    }
                 }
             }
         }
