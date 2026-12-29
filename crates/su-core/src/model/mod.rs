@@ -1,0 +1,297 @@
+mod commands;
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
+
+pub use commands::{
+    CoreCmd, CoreEvent, DeleteMode, RefactorAction, RefactorLogEntry, RefactorPreview,
+    RefactorResult,
+};
+
+/// Format YYYYMMDD integer for today in local timezone.
+pub fn today_journal_day() -> i32 {
+    let now = Local::now();
+    now.year() * 10000 + (now.month() as i32) * 100 + (now.day() as i32)
+}
+
+/// Canonical page name for today's daily journal page, e.g. `"2026-12-29"`.
+pub fn today_page_name() -> String {
+    format_journal_day(today_journal_day())
+}
+
+/// Current Unix timestamp in milliseconds.
+pub fn now_millis() -> i64 {
+    Local::now().timestamp_millis()
+}
+
+/// Format YYYYMMDD integer as canonical journal page name `"YYYY-MM-DD"`.
+pub fn format_journal_day(day: i32) -> String {
+    let y = day / 10000;
+    let m = (day / 100) % 100;
+    let d = day % 100;
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Parse a canonical `"YYYY-MM-DD"` page name into `YYYYMMDD` integer if valid.
+pub fn parse_journal_day_name(name: &str) -> Option<i32> {
+    let trimmed = name.trim();
+    if trimmed.len() != 10 {
+        return None;
+    }
+    let nd = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()?;
+    Some(nd.year() * 10000 + (nd.month() as i32) * 100 + (nd.day() as i32))
+}
+
+/// Format YYYYMMDD integer as a friendly Chinese date heading, e.g. `"2026年12月29日 · 星期二"`.
+pub fn format_journal_day_zh(day: i32) -> String {
+    let y = day / 10000;
+    let m = ((day / 100) % 100) as u32;
+    let d = (day % 100) as u32;
+    let weekday = NaiveDate::from_ymd_opt(y, m, d)
+        .map(|nd| match nd.weekday() {
+            chrono::Weekday::Mon => "星期一",
+            chrono::Weekday::Tue => "星期二",
+            chrono::Weekday::Wed => "星期三",
+            chrono::Weekday::Thu => "星期四",
+            chrono::Weekday::Fri => "星期五",
+            chrono::Weekday::Sat => "星期六",
+            chrono::Weekday::Sun => "星期日",
+        })
+        .unwrap_or("");
+    if weekday.is_empty() {
+        format!("{y}年{m}月{d}日")
+    } else {
+        format!("{y}年{m}月{d}日 · {weekday}")
+    }
+}
+
+/// Format a page's display title: journal pages show friendly Chinese date, regular pages show name.
+pub fn format_page_heading(name: &str, journal_day: Option<i32>) -> String {
+    match journal_day {
+        Some(day) => format_journal_day_zh(day),
+        None => name.to_string(),
+    }
+}
+
+/// Format Unix millisecond timestamp as `"HH:MM"`.
+pub fn format_time_hm(ts_ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ts_ms)
+        .single()
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_else(|| "--:--".to_string())
+}
+
+/// Link syntax style preserved in `block_links`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkStyle {
+    WikiLink,
+    Hashtag,
+}
+
+impl LinkStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WikiLink => "wikilink",
+            Self::Hashtag => "hashtag",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "hashtag" => Self::Hashtag,
+            _ => Self::WikiLink,
+        }
+    }
+}
+
+/// Parsed inline reference with exact UTF-8 byte offsets into `Block::content`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineSpan {
+    pub style: LinkStyle,
+    pub target: String,
+    pub display_text: Option<String>,
+    pub byte_start: usize,
+    pub byte_end: usize,
+}
+
+/// Inline text formatting flags for reading-mode rich spans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InlineStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub strikethrough: bool,
+    pub code: bool,
+}
+
+/// Pre-parsed inline span for reading-mode rich text rendering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RichSpan {
+    Text {
+        text: String,
+        style: InlineStyle,
+    },
+    WikiLink {
+        target: String,
+        display: String,
+        style: InlineStyle,
+    },
+    Hashtag {
+        tag: String,
+        style: InlineStyle,
+    },
+}
+
+/// Pre-parsed block-level Markdown node for Logseq-style instant rendering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkdownBlock {
+    Heading {
+        level: u8,
+        spans: Vec<RichSpan>,
+    },
+    Paragraph {
+        spans: Vec<RichSpan>,
+    },
+    BlockQuote {
+        blocks: Vec<MarkdownBlock>,
+    },
+    BulletItem {
+        depth: u8,
+        spans: Vec<RichSpan>,
+    },
+    OrderedItem {
+        depth: u8,
+        number: u64,
+        spans: Vec<RichSpan>,
+    },
+    TaskItem {
+        depth: u8,
+        checked: bool,
+        /// Exact UTF-8 byte offset of `[` in `Block::content` for direct checkbox toggling.
+        checkbox_byte: usize,
+        spans: Vec<RichSpan>,
+    },
+    CodeBlock {
+        lang: Option<String>,
+        code: String,
+    },
+    Rule,
+}
+
+/// Unified note Page: daily journals (`journal_day: Some(YYYYMMDD)`) and regular pages (`None`)
+/// share the exact same model, block storage, and bidirectional backlink graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub id: i64,
+    pub name: String,
+    pub journal_day: Option<i32>,
+    pub is_explicit: bool,
+    pub pinned: bool,
+    pub created_at: i64,
+    pub aliases: Vec<String>,
+    pub block_count: usize,
+    pub backlink_count: usize,
+    pub has_wikilink: bool,
+    pub has_hashtag: bool,
+}
+
+/// A single Markdown note Block belonging to a `Page`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: i64,
+    pub page_id: i64,
+    pub page_name: String,
+    pub page_journal_day: Option<i32>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub content: String,
+    pub markdown: Vec<MarkdownBlock>,
+}
+
+/// One daily journal page rendered in the infinite-scrolling Journal stream,
+/// containing both its own blocks and any incoming backlinks referencing this date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalPageBundle {
+    pub page: Page,
+    pub blocks: Vec<Block>,
+    pub backlinks: Vec<Block>,
+}
+
+/// Full data bundle for opening any unified Page (journal date page or regular topic/entity page).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageViewData {
+    pub page: Page,
+    pub blocks: Vec<Block>,
+    pub backlinks: Vec<Block>,
+    pub unlinked_mentions: Vec<UnlinkedMention>,
+    pub child_pages: Vec<Page>,
+    pub heatmap: Vec<HeatmapDay>,
+}
+
+/// Hierarchical tag/path tree node for sidebar filtering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagTreeNode {
+    pub segment: String,
+    pub full_path: String,
+    pub direct_count: usize,
+    pub total_count: usize,
+    pub children: Vec<TagTreeNode>,
+}
+
+/// Activity point for page backlink frequency heatmap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeatmapDay {
+    pub journal_day: i32,
+    pub count: usize,
+}
+
+/// An unlinked plain-text mention of a page inside another block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlinkedMention {
+    pub block_id: i64,
+    pub page_name: String,
+    pub page_journal_day: Option<i32>,
+    pub created_at: i64,
+    pub snippet: String,
+    pub matched_text: String,
+    pub byte_start: usize,
+    pub byte_end: usize,
+}
+
+/// Search hit returned by FTS5 / substring search across all blocks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub block_id: i64,
+    pub page_name: String,
+    pub page_journal_day: Option<i32>,
+    pub created_at: i64,
+    pub snippet: String,
+    pub content: String,
+}
+
+/// Autocomplete mode for the inline suggestion popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SuggestMode {
+    WikiLink,
+    Hashtag,
+}
+
+/// Autocomplete candidate page item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestItem {
+    pub page_id: i64,
+    pub page_name: String,
+    pub matched_alias: Option<String>,
+    pub backlink_count: usize,
+    pub pinned: bool,
+}
+
+/// Summary of a journal day in the calendar quick-jump list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaySummary {
+    pub journal_day: i32,
+    pub page_name: String,
+    pub block_count: usize,
+    pub backlink_count: usize,
+}

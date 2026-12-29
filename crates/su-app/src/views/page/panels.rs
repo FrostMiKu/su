@@ -1,0 +1,217 @@
+use mirui::prelude::*;
+use mirui::ui::text_input::TextInputCaret;
+use mirui::ui::widgets::{ButtonSize, Checkbox, ParagraphStyle, Placeholder, TextEditing};
+use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
+
+use crate::bridge::{CoreBus, flush_and_exit_editor};
+use crate::models::{ActiveEditor, AppState, LinkSuggest};
+use crate::theme::tokens;
+use crate::views::journal::on_single_line_key;
+use crate::views::styles::{
+    DANGER_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN, TWO_LINE_SNIPPET,
+};
+
+/// Editable page alias metadata panel.
+#[compose]
+pub fn page_aliases_panel(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
+    ui! {
+        Column (style: PANEL_CARD, gap: 8) {
+            Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
+                Text ("页面别名", style: SECTION_LABEL)
+                Button (text: "保存别名", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
+                    if let Some(view) = state.active_page() {
+                        let aliases =
+                            parse_aliases_csv(&state.page_aliases_doc().read(|s| s.to_string()));
+                        bus.send(CoreCmd::UpdatePageMeta {
+                            page_id: view.page.id,
+                            pinned: view.page.pinned,
+                            aliases,
+                        });
+                    }
+                }
+            }
+            TextInput (
+                height: 34,
+                width: Dimension::FULL,
+                padding: (10, 6),
+                bg_color: tokens::INPUT_BG,
+                border: (tokens::HAIRLINE, 1),
+                border_radius: 7,
+                font_size: 13
+            ) [
+                TextEditing::new(state.page_aliases_doc()),
+                TextInputCaret::new(),
+                Placeholder::new("别名列表，用逗号分隔（如：王哥，老同学）"),
+            ] on Key(on_single_line_key::callback(state.page_aliases_doc()))
+        }
+    }
+}
+
+/// Global refactor controls (Rename / Merge / Delete Links with preview & undo).
+#[compose]
+pub fn page_refactor_panel(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+) -> Entity {
+    ui! {
+        Column (style: PANEL_CARD, gap: 10) {
+            Text ("全局重构（执行前预览，完成后支持一键撤销）", style: SECTION_LABEL)
+            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                TextInput (
+                    grow: 1.0,
+                    height: 34,
+                    padding: (10, 6),
+                    bg_color: tokens::INPUT_BG,
+                    border: (tokens::HAIRLINE, 1),
+                    border_radius: 7,
+                    font_size: 14
+                ) [
+                    TextEditing::new(state.rename_input_doc()),
+                    TextInputCaret::new(),
+                    Placeholder::new("输入新页面名（重名时自动引导合并）"),
+                ] on Key(on_single_line_key::callback(state.rename_input_doc()))
+                Button (text: "重命名 / 合并", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
+                    if let Some(view) = state.active_page() {
+                        let new_name = state.rename_input_doc().read(|s| s.trim().to_string());
+                        if !new_name.is_empty() && new_name != view.page.name {
+                            flush_and_exit_editor(&bus, &editor, &suggest);
+                            bus.send(CoreCmd::PreviewRefactor {
+                                action: RefactorAction::Rename {
+                                    page_id: view.page.id,
+                                    new_name,
+                                    cascade_children: state.cascade_children(),
+                                    keep_old_as_alias: state.keep_old_as_alias(),
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+
+            Row (width: Dimension::FULL, wrap: FlexWrap::Wrap, gap: 10, align: AlignItems::Center) {
+                Row (gap: 6, align: AlignItems::Center) {
+                    Checkbox (
+                        width: 16,
+                        height: 16,
+                        checked: ${ state.cascade_children() },
+                        checked_color: ColorToken::Primary
+                    ) on Checkbox::Toggled {
+                        state.toggle_cascade_children();
+                    }
+                    Text (
+                        "级联子页面",
+                        font_size: 12,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
+                Row (gap: 6, align: AlignItems::Center) {
+                    Checkbox (
+                        width: 16,
+                        height: 16,
+                        checked: ${ state.keep_old_as_alias() },
+                        checked_color: ColorToken::Primary
+                    ) on Checkbox::Toggled {
+                        state.toggle_keep_old_as_alias();
+                    }
+                    Text (
+                        "旧名留作别名",
+                        font_size: 12,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
+                Button (text: "脱壳移除链接", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
+                    if let Some(view) = state.active_page() {
+                        flush_and_exit_editor(&bus, &editor, &suggest);
+                        bus.send(CoreCmd::PreviewRefactor {
+                            action: RefactorAction::DeleteLinks {
+                                page_id: view.page.id,
+                                mode: DeleteMode::UnwrapText,
+                            },
+                        });
+                    }
+                }
+                Button (text: "彻底移除标签", style: DANGER_BTN, size: ButtonSize::Compact) on Tap {
+                    if let Some(view) = state.active_page() {
+                        flush_and_exit_editor(&bus, &editor, &suggest);
+                        bus.send(CoreCmd::PreviewRefactor {
+                            action: RefactorAction::DeleteLinks {
+                                page_id: view.page.id,
+                                mode: DeleteMode::RemoveHashtagAndSpaces,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unlinked Mentions list with 1-click conversion into WikiLink.
+#[compose]
+pub fn unlinked_mentions_panel(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
+    ui! {
+        Column (style: PANEL_CARD, gap: 10) {
+            Text ("未链接提及", style: SECTION_LABEL)
+            Column (width: Dimension::FULL, gap: 6) {
+                walk ${
+                    state
+                        .active_page()
+                        .map(|d: PageViewData| {
+                            let name = d.page.name;
+                            d.unlinked_mentions
+                                .into_iter()
+                                .map(move |m| (name.clone(), m))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                } with pair {
+                    Row (
+                        width: Dimension::FULL,
+                        justify: JustifyContent::SpaceBetween,
+                        align: AlignItems::Center,
+                        gap: 10,
+                        padding: (10, 8),
+                        bg_color: tokens::CANVAS,
+                        border: (tokens::HAIRLINE, 1),
+                        border_radius: 8
+                    ) {
+                        Column (grow: 1.0, gap: 2) {
+                            Text (
+                                pair.1.page_name.clone(),
+                                font_size: 11,
+                                font: FontToken::Mono,
+                                text_color: tokens::TEXT_FAINT,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                            Text (
+                                pair.1.snippet.clone(),
+                                font_size: 13,
+                                text_color: ColorToken::OnSurface,
+                                paragraph: TWO_LINE_SNIPPET
+                            )
+                        }
+                        Button (text: "转为双链", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
+                            bus.send(CoreCmd::ConvertUnlinkedMention {
+                                block_id: pair.1.block_id,
+                                byte_start: pair.1.byte_start,
+                                byte_end: pair.1.byte_end,
+                                target_page_name: pair.0.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn parse_aliases_csv(raw: &str) -> Vec<String> {
+    raw.split([',', '，', ';', '；'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}

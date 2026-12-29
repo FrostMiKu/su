@@ -1,0 +1,136 @@
+use mirui::prelude::*;
+use mirui::ui::widgets::{Button, ParagraphStyle, Text, TextOverflow, TextWrap};
+
+use crate::theme::tokens;
+
+/// Subtle top workspace strip on the main canvas (no harsh box borders).
+pub const CANVAS_HEADER: StylePreset = style!(
+    height: 44,
+    width: Dimension::FULL,
+    padding: (20, 6),
+    bg_color: ColorToken::Surface,
+    shrink: 0
+);
+
+/// Clean, low-elevation panel for composer & inspector cards.
+pub const PANEL_CARD: StylePreset = style!(
+    width: Dimension::FULL,
+    padding: (16, 14),
+    bg_color: ThemedColor::Token(tokens::CARD_BG),
+    border: (ColorToken::Outline, 1),
+    border_radius: 10,
+    shrink: 0
+);
+
+/// Primary action button (Logseq-style crisp teal/blue).
+pub const PRIMARY_BTN: StylePreset<Button> = style!(
+    height: 30,
+    padding: (14, 4),
+    border_radius: 7,
+    font_size: 13,
+    normal_color: ColorToken::Primary,
+    pressed_color: ColorToken::Secondary,
+    text_color: ColorToken::OnPrimary,
+    shrink: 0
+);
+
+/// Quiet ghost button blending seamlessly into canvas / card.
+pub const GHOST_BTN: StylePreset<Button> = style!(
+    height: 28,
+    padding: (8, 4),
+    border_radius: 6,
+    font_size: 12,
+    normal_color: ColorToken::Surface,
+    pressed_color: ColorToken::SurfaceVariant,
+    text_color: ColorToken::OnSurfaceVariant,
+    shrink: 0
+);
+
+/// Subtle tinted utility button.
+pub const SUBTLE_BTN: StylePreset<Button> = style!(
+    height: 28,
+    padding: (10, 4),
+    border_radius: 7,
+    font_size: 12,
+    normal_color: ColorToken::SurfaceVariant,
+    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
+    text_color: ColorToken::OnSurface,
+    shrink: 0
+);
+
+pub const DANGER_BTN: StylePreset<Button> = style!(
+    height: 28,
+    padding: (10, 4),
+    border_radius: 7,
+    font_size: 12,
+    normal_color: ColorToken::Error,
+    pressed_color: ColorToken::Error,
+    text_color: ColorToken::OnPrimary,
+    shrink: 0
+);
+
+/// Delicate Hashtag capsule pill (soft emerald/teal tint).
+pub const HASHTAG_PILL: StylePreset<Button> = style!(
+    height: 24,
+    padding: (9, 2),
+    border_radius: 12,
+    font_size: 12,
+    normal_color: ThemedColor::Token(tokens::TAG_BG),
+    pressed_color: ColorToken::Secondary,
+    text_color: ColorToken::Secondary,
+    pressed_text_color: ColorToken::OnSecondary,
+    shrink: 0
+);
+
+/// Quiet uppercase-style section heading inside sidebar & page views.
+pub const SECTION_LABEL: StylePreset<Text> = style!(
+    font_size: 11,
+    text_color: ThemedColor::Token(tokens::TEXT_FAINT),
+    paragraph: ParagraphStyle::label_start()
+);
+
+/// Sidebar search trigger button (`Cmd/Ctrl + K`).
+pub const SIDEBAR_SEARCH_BTN: StylePreset<Button> = style!(
+    width: Dimension::FULL,
+    height: 34,
+    padding: (10, 6),
+    border: (ColorToken::Outline, 1),
+    border_radius: 8,
+    font_size: 12,
+    normal_color: ThemedColor::Token(tokens::INPUT_BG),
+    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
+    text_color: ThemedColor::Token(tokens::TEXT_FAINT),
+    shrink: 0
+);
+
+/// Sidebar primary navigation item button.
+pub const SIDEBAR_NAV_BTN: StylePreset<Button> = style!(
+    width: Dimension::FULL,
+    height: 32,
+    padding: (10, 4),
+    border_radius: 7,
+    font_size: 13,
+    normal_color: ThemedColor::Token(tokens::SIDEBAR),
+    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
+    text_color: ColorToken::OnSurface,
+    shrink: 0
+);
+
+/// Quiet utility button in sidebar bottom bar.
+pub const SIDEBAR_FOOTER_BTN: StylePreset<Button> = style!(
+    height: 26,
+    padding: (7, 2),
+    border_radius: 6,
+    font_size: 12,
+    normal_color: ThemedColor::Token(tokens::SIDEBAR),
+    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
+    text_color: ColorToken::OnSurfaceVariant,
+    shrink: 0
+);
+
+pub const TWO_LINE_SNIPPET: ParagraphStyle = ParagraphStyle::new()
+    .with_wrap(TextWrap::Word)
+    .with_overflow(TextOverflow::Ellipsis)
+    .with_max_lines(2);
+
+pub const BODY_PARAGRAPH: ParagraphStyle = ParagraphStyle::new().with_wrap(TextWrap::Word);

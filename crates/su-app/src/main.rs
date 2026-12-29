@@ -1,0 +1,466 @@
+mod bridge;
+mod fonts;
+mod models;
+mod theme;
+mod views;
+
+use std::path::PathBuf;
+
+use directories::ProjectDirs;
+use mirui::app::plugins::{
+    ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
+    KeymapTriggered,
+};
+use mirui::input::event::contract::Event;
+use mirui::core::persistence::PersistencePlugin;
+use mirui::core::storage::FileStorage;
+use mirui::prelude::*;
+use mirui::surface::softbuffer::{SoftbufferError, SoftbufferHost};
+use mirui::ui::widgets::navigation::NavigationPath;
+use su_core::model::{CoreCmd, today_journal_day};
+use su_core::worker::SuWorkerHandle;
+
+use crate::bridge::{CoreBus, WorkerResource, bridge_tick, on_keymap};
+use crate::fonts::build_font_manager;
+use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::theme::theme_for_dark_mode;
+use crate::views::app_shell;
+use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
+
+fn resolve_data_dir() -> PathBuf {
+    if let Some(dirs) = ProjectDirs::from("com", "frostmiku", "Su") {
+        let dir = dirs.data_local_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let fallback = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".su-data");
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
+}
+
+fn build_keymap_plugin() -> KeymapPlugin {
+    KeymapPlugin::new()
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::meta(PhysicalKey::KeyK)),
+            "su.search",
+            "全局搜索",
+        ))
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::ctrl(PhysicalKey::KeyK)),
+            "su.search",
+            "全局搜索",
+        ))
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::meta(PhysicalKey::Backslash)),
+            "su.toggle_sidebar",
+            "切换侧栏",
+        ))
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::ctrl(PhysicalKey::Backslash)),
+            "su.toggle_sidebar",
+            "切换侧栏",
+        ))
+}
+
+fn main() -> Result<(), SoftbufferError> {
+    let data_dir = resolve_data_dir();
+    let db_path = data_dir.join("su.db");
+    let prefs_path = data_dir.join("ui_prefs.bin");
+    let export_dir = data_dir.join("exports");
+
+    let keep_awake = std::rc::Rc::new(std::cell::RefCell::new(None::<(
+        crate::models::ActiveEditorHandle,
+        crate::models::AppStateHandle,
+    )>));
+    let keep_awake_build = keep_awake.clone();
+
+    SoftbufferHost::new("溯 · Su", 1160, 760).run_with_hooks(
+        move |surface, waker| {
+            // 1. Spawn dedicated su-core SQLite worker thread with event-loop wakeup
+            let worker = SuWorkerHandle::spawn_with_wake(db_path, move || {
+                let _ = waker.wake();
+            });
+            let initial_tx = worker.cmd_tx.clone();
+            let _ = initial_tx.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+            let _ = initial_tx.send(CoreCmd::LoadSidebarData {
+                focus_day: today_journal_day(),
+            });
+
+            // 2. Configure CJK + Latin font fallback stack & offscreen pool
+            let font_manager = build_font_manager();
+            let mut app = App::builder(surface)
+                .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
+                .fonts(font_manager)
+                .build();
+            app.with_widget(rich_paragraph_render::view());
+            app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
+            app.add_plugin(build_keymap_plugin());
+
+            // 3. Install PersistencePlugin exclusively for lightweight UI preferences
+            if let Ok(storage) = FileStorage::open(&prefs_path) {
+                app.add_plugin(PersistencePlugin::new(storage).autosave(1000));
+            }
+
+            // 4. Register Models & ECS WorkerResource
+            app.add_resource(WorkerResource { handle: worker });
+
+            let bus = app.add_model(CoreBus::new(initial_tx)).finish();
+            let prefs = app.add_model(UiPrefs::default()).finish();
+            let _ = app.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+
+            let state = app.add_model(AppState::default()).finish();
+            let editor = app.add_model(ActiveEditor::default()).finish();
+            let suggest = app.add_model(LinkSuggest::default()).finish();
+            let nav = app
+                .add_model(NavigationPath::<Route>::with_capacity(16))
+                .finish();
+
+            // 5. Register #[system(order = Normal)] non-blocking bridge & rich-text height sync
+            app.add_system(bridge_tick::system(
+                bus.clone(),
+                state.clone(),
+                editor.clone(),
+                suggest.clone(),
+                prefs.clone(),
+                nav.clone(),
+            ));
+            app.add_system(sync_rich_paragraph_heights::system());
+            app.on_event(
+                KeymapTriggered::EVENT,
+                on_keymap::callback(
+                    bus.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                    prefs.clone(),
+                    nav.clone(),
+                ),
+            );
+
+            *keep_awake_build.borrow_mut() = Some((editor.clone(), state.clone()));
+
+            // 6. Compose root view tree
+            let root = app.spawn_root().id();
+            app.compose(
+                root,
+                app_shell(bus, state, editor, suggest, prefs, nav, export_dir),
+            );
+            app
+        },
+        move |_, _| {
+            keep_awake.borrow().as_ref().is_some_and(|(ed, st)| {
+                ed.pending_focus_block().is_some() || ed.is_dirty() || st.toast_visible()
+            })
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use models::{detect_trigger, format_completion};
+    use std::time::{Duration, Instant};
+    use su_core::model::SuggestMode;
+
+    #[test]
+    fn trigger_detection_handles_halfwidth_and_fullwidth_cjk() {
+        assert_eq!(
+            detect_trigger("今天和 [[老王", "今天和 [[老王".len()),
+            Some((SuggestMode::WikiLink, "今天和 ".len(), "老王".to_string()))
+        );
+        assert_eq!(
+            detect_trigger("今天和 【【老王", "今天和 【【老王".len()),
+            Some((SuggestMode::WikiLink, "今天和 ".len(), "老王".to_string()))
+        );
+        assert_eq!(
+            detect_trigger("加班到十点#情绪/平", "加班到十点#情绪/平".len()),
+            Some((
+                SuggestMode::Hashtag,
+                "加班到十点".len(),
+                "情绪/平".to_string()
+            ))
+        );
+        assert_eq!(
+            detect_trigger("加班到十点＃吐槽", "加班到十点＃吐槽".len()),
+            Some((SuggestMode::Hashtag, "加班到十点".len(), "吐槽".to_string()))
+        );
+        assert_eq!(detect_trigger("写了一点 C#", "写了一点 C#".len()), None);
+
+        assert_eq!(format_completion(SuggestMode::WikiLink, "老王"), "[[老王]]");
+        assert_eq!(
+            format_completion(SuggestMode::Hashtag, "情绪/平静"),
+            "#情绪/平静 "
+        );
+    }
+
+    #[test]
+    fn hidpi_font_raster_scales_bearings_once() {
+        use mirui::render::font::FontToken;
+
+        let fm = build_font_manager();
+        let latin = fm.resolve(FontToken::Default.cache_key());
+        let cjk = fm.resolve(FontToken::FALLBACK.cache_key());
+
+        for (font, sample_ch) in [(latin, 'A'), (cjk, '溯')] {
+            let gid = font.provider().map_char(sample_ch).expect("glyph exists");
+            let r1x = font
+                .provider()
+                .raster(gid, 15, 15)
+                .expect("1x rasterization succeeds");
+            let r2x = font
+                .provider()
+                .raster(gid, 15, 30)
+                .expect("2x rasterization succeeds");
+
+            assert_eq!(r1x.representation.design_ppem(), 15);
+            assert_eq!(r2x.representation.design_ppem(), 30);
+
+            let dx = (r1x.offset_x.to_f32() - r2x.offset_x.to_f32()).abs();
+            let dy = (r1x.offset_y.to_f32() - r2x.offset_y.to_f32()).abs();
+            assert!(
+                dx <= 1.2 && dy <= 1.2,
+                "HiDPI offsets diverged for '{sample_ch}': 1x=({:.2}, {:.2}), 2x=({:.2}, {:.2})",
+                r1x.offset_x.to_f32(),
+                r1x.offset_y.to_f32(),
+                r2x.offset_x.to_f32(),
+                r2x.offset_y.to_f32()
+            );
+        }
+    }
+
+    #[test]
+    fn headless_app_renders_unified_pages_journal_backlinks_and_routes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "su_headless_test_{}",
+            su_core::model::now_millis()
+        ));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let db_path = tmp_dir.join("su_test.db");
+        let export_dir = tmp_dir.join("exports");
+
+        let worker = SuWorkerHandle::spawn(db_path);
+        let initial_tx = worker.cmd_tx.clone();
+        let _ = initial_tx.send(CoreCmd::SeedDemoData);
+
+        const PHYS_W: usize = 2048;
+        const PHYS_H: usize = 1440;
+        let fb = std::rc::Rc::new(std::cell::RefCell::new(vec![0u8; PHYS_W * PHYS_H * 4]));
+        let fb_write = fb.clone();
+        let surface = mirui::surface::framebuf::FramebufSurface::builder(
+            PHYS_W as u16,
+            PHYS_H as u16,
+            move |bytes: &[u8], area: PhysicalRect| {
+                let mut dst = fb_write.borrow_mut();
+                let w = area.width() as usize;
+                let h = area.height() as usize;
+                let x0 = area.x() as usize;
+                let y0 = area.y() as usize;
+                for row in 0..h {
+                    let src_off = row * w * 4;
+                    let dst_off = ((y0 + row) * PHYS_W + x0) * 4;
+                    if src_off + w * 4 <= bytes.len() && dst_off + w * 4 <= dst.len() {
+                        dst[dst_off..dst_off + w * 4]
+                            .copy_from_slice(&bytes[src_off..src_off + w * 4]);
+                    }
+                }
+            },
+        )
+        .scale(Fixed::from_int(2))
+        .format(mirui::render::texture::ColorFormat::RGBA8888)
+        .build();
+
+        let mut app = App::builder(surface)
+            .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
+            .fonts(build_font_manager())
+            .build();
+        app.with_widget(rich_paragraph_render::view());
+
+        app.add_resource(WorkerResource { handle: worker });
+
+        let bus = app.add_model(CoreBus::new(initial_tx)).finish();
+        let prefs = app.add_model(UiPrefs::default()).finish();
+        let _ = app.set_theme(theme_for_dark_mode(false));
+        let state = app.add_model(AppState::default()).finish();
+        let editor = app.add_model(ActiveEditor::default()).finish();
+        let suggest = app.add_model(LinkSuggest::default()).finish();
+        let nav = app
+            .add_model(NavigationPath::<Route>::with_capacity(16))
+            .finish();
+
+        app.add_system(bridge_tick::system(
+            bus.clone(),
+            state.clone(),
+            editor.clone(),
+            suggest.clone(),
+            prefs.clone(),
+            nav.clone(),
+        ));
+        app.add_system(sync_rich_paragraph_heights::system());
+
+        let root = app.spawn_root().id();
+        app.compose(
+            root,
+            app_shell(
+                bus.clone(),
+                state.clone(),
+                editor.clone(),
+                suggest.clone(),
+                prefs.clone(),
+                nav.clone(),
+                export_dir,
+            ),
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.total_journal_blocks() == 0 && Instant::now() < deadline {
+            app.try_step().expect("app step renders cleanly");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.journal_days().len() >= 3, "journal stream should load multiple days");
+        assert!(
+            !state.journal_days()[0].backlinks.is_empty(),
+            "today's journal page should show incoming backlinks from yesterday"
+        );
+        assert!(state.tag_rows_len() > 0, "tag tree should populate");
+        assert!(state.on_this_day_len() > 0, "on_this_day should populate");
+
+        // Regression test: verify TextInput handles Backspace deletion (not swallowed by on Key)
+        let first_blk = state.journal_days()[0].blocks[0].clone();
+        editor.begin_edit_block(first_blk.id, &first_blk.page_name, "abc");
+        app.try_step().expect("mount inline editor");
+        app.try_step().expect("auto-focus inline editor");
+        assert!(app.focused().is_some(), "inline editor must be focused");
+        app.send_input(mirui::surface::InputEvent::Key {
+            code: mirui::input::event::input::KEY_BACKSPACE,
+            physical: Some(PhysicalKey::Backspace),
+            pressed: true,
+            modifiers: None,
+            repeat: Some(false),
+        });
+        app.try_step().expect("process backspace");
+        assert_eq!(
+            editor.edit_draft_text(),
+            "ab",
+            "Backspace must delete a character inside TextInput"
+        );
+
+        // Regression test: Cmd+Z followed by macOS winit's trailing TextCommitted("z")
+        // must undo cleanly to "abc" without inserting a ghost "z"
+        app.send_input(mirui::surface::InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyZ),
+            pressed: true,
+            modifiers: Some(mirui::input::event::input::KeyModifiers {
+                meta: true,
+                ..Default::default()
+            }),
+            repeat: Some(false),
+        });
+        app.send_input(mirui::input::event::input::TextCommitted::new("z").into());
+        app.try_step().expect("process Cmd+Z undo + ghost text");
+        assert_eq!(
+            editor.edit_draft_text(),
+            "abc",
+            "Cmd+Z must undo deletion without inserting a ghost 'z'"
+        );
+        assert_eq!(
+            editor.cursor_byte(),
+            3,
+            "Cmd+Z must restore caret position right after the restored character"
+        );
+
+        // Regression test: Cmd+Shift+Z must redo and return to "ab" with caret at 2
+        app.send_input(mirui::surface::InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyZ),
+            pressed: true,
+            modifiers: Some(mirui::input::event::input::KeyModifiers {
+                meta: true,
+                shift: true,
+                ..Default::default()
+            }),
+            repeat: Some(false),
+        });
+        app.try_step().expect("process Cmd+Shift+Z redo");
+        assert_eq!(
+            editor.edit_draft_text(),
+            "ab",
+            "Cmd+Shift+Z must redo inside TextInput"
+        );
+        assert_eq!(
+            editor.cursor_byte(),
+            2,
+            "Cmd+Shift+Z must move caret to 2"
+        );
+
+        // Regression test: pressing Enter at end of a block creates & auto-focuses the next block
+        let prev_block_id = first_blk.id;
+        app.send_input(mirui::surface::InputEvent::Key {
+            code: mirui::input::event::input::KEY_RETURN,
+            physical: Some(PhysicalKey::Enter),
+            pressed: true,
+            modifiers: None,
+            repeat: Some(false),
+        });
+        let enter_deadline = Instant::now() + Duration::from_secs(3);
+        while (editor.editing_block_id().is_none()
+            || editor.editing_block_id() == Some(prev_block_id)
+            || editor.pending_focus_block().is_some())
+            && Instant::now() < enter_deadline
+        {
+            app.try_step().expect("step enter next block");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            editor.editing_block_id().is_some_and(|id| id != prev_block_id),
+            "Enter must create and switch editing focus to a new block below"
+        );
+        assert!(
+            app.focused().is_some(),
+            "newly created block after Enter must automatically receive keyboard focus"
+        );
+
+        editor.exit_inline_edit();
+        app.try_step().expect("exit inline editor");
+
+        state.dismiss_toast();
+        app.try_step().expect("dismiss toast step renders cleanly");
+        app.render().expect("initial Journal render succeeds");
+        assert!(app.last_text_layout_failure().is_none());
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_JOURNAL") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
+
+        // Open unified Page view for standalone page "老王" (has both own blocks and backlinks)
+        bus.send(CoreCmd::LoadPage {
+            page_name: "老王".to_string(),
+        });
+        let _ = nav.push(Route::Page("老王".to_string()));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while state.active_page().is_none() && Instant::now() < deadline {
+            app.try_step().expect("page step renders cleanly");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let wang = state.active_page().expect("page loaded");
+        assert!(!wang.blocks.is_empty(), "standalone page should have own blocks");
+        assert!(!wang.backlinks.is_empty(), "standalone page should have backlinks");
+        app.render().expect("standalone page render succeeds");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_PAGE") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
+
+        // Exercise Search & AllPages routes + dark theme switch
+        let _ = nav.push(Route::Search);
+        let _ = state.search_query().set_text("架构");
+        app.try_step().expect("search step renders cleanly");
+        app.render().expect("search render succeeds");
+
+        let _ = nav.push(Route::AllPages);
+        prefs.toggle_theme();
+        app.try_step().expect("theme step renders cleanly");
+        app.render().expect("dark mode all pages render succeeds");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+}

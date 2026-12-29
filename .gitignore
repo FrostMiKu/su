@@ -1,0 +1,7 @@
+/target
+.DS_Store
+.su-data/
+*.db
+*.db-wal
+*.db-shm
+*.bin

@@ -1,0 +1,201 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Block, DaySummary, JournalPageBundle, Page, PageViewData, SearchHit, SuggestItem, SuggestMode,
+    TagTreeNode,
+};
+
+/// Strategy when globally deleting links to a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeleteMode {
+    /// Unwrap syntax and keep readable text:
+    /// `[[老王]]` -> `老王`, `[[老王|老同学]]` -> `老同学`, `#失眠` -> `失眠`.
+    UnwrapText,
+    /// For hashtags, remove the tag text and clean up surrounding horizontal whitespace;
+    /// WikiLinks still unwrap cleanly to preserve sentence prose.
+    RemoveHashtagAndSpaces,
+}
+
+/// Global refactor operation request targeting a `Page`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefactorAction {
+    Rename {
+        page_id: i64,
+        new_name: String,
+        cascade_children: bool,
+        keep_old_as_alias: bool,
+    },
+    Merge {
+        source_page_id: i64,
+        target_page_id: i64,
+        keep_old_as_alias: bool,
+    },
+    DeleteLinks {
+        page_id: i64,
+        mode: DeleteMode,
+    },
+}
+
+/// Preview stats shown before user confirms a global refactor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefactorPreview {
+    pub summary: String,
+    pub affected_blocks: usize,
+    pub affected_occurrences: usize,
+    pub is_collision: bool,
+    pub collision_target_id: Option<i64>,
+    pub collision_target_name: Option<String>,
+    pub affected_children: Vec<String>,
+}
+
+/// Result emitted after a global refactor commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefactorResult {
+    pub log_id: i64,
+    pub summary: String,
+    pub affected_blocks: usize,
+    pub affected_occurrences: usize,
+}
+
+/// Metadata for a stored undo snapshot in `refactor_log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefactorLogEntry {
+    pub id: i64,
+    pub created_at: i64,
+    pub summary: String,
+}
+
+/// Commands sent from UI thread to `su-core` background worker.
+#[derive(Debug, Clone)]
+pub enum CoreCmd {
+    LoadJournalStream {
+        limit_days: usize,
+    },
+    LoadMoreOlderDays {
+        before_day: i32,
+        limit_days: usize,
+    },
+    LoadPage {
+        page_name: String,
+    },
+    CreatePage {
+        page_name: String,
+    },
+    CreateBlock {
+        page_name: String,
+        after_block_id: Option<i64>,
+        content: String,
+        focus_after_create: bool,
+    },
+    UpdateBlock {
+        block_id: i64,
+        content: String,
+    },
+    DeleteBlock {
+        block_id: i64,
+    },
+    QuerySuggest {
+        request_id: u64,
+        mode: SuggestMode,
+        query: String,
+        limit: usize,
+    },
+    UpdatePageMeta {
+        page_id: i64,
+        pinned: bool,
+        aliases: Vec<String>,
+    },
+    ConvertUnlinkedMention {
+        block_id: i64,
+        byte_start: usize,
+        byte_end: usize,
+        target_page_name: String,
+    },
+    SearchBlocks {
+        request_id: u64,
+        query: String,
+        limit: usize,
+    },
+    LoadSidebarData {
+        focus_day: i32,
+    },
+    PreviewRefactor {
+        action: RefactorAction,
+    },
+    ExecuteRefactor {
+        action: RefactorAction,
+    },
+    UndoRefactor {
+        log_id: Option<i64>,
+    },
+    ExportMarkdown {
+        output_dir: PathBuf,
+    },
+    SeedDemoData,
+    Shutdown,
+}
+
+/// Events sent from `su-core` background worker back to UI thread.
+#[derive(Debug, Clone)]
+pub enum CoreEvent {
+    JournalStreamLoaded {
+        days: Vec<JournalPageBundle>,
+        has_more_older: bool,
+        replace: bool,
+    },
+    PageLoaded(PageViewData),
+    BlockSaved {
+        block: Block,
+        is_new: bool,
+        focus_after_create: bool,
+    },
+    BlockDeleted {
+        block_id: i64,
+        page_name: String,
+    },
+    SuggestResult {
+        request_id: u64,
+        mode: SuggestMode,
+        items: Vec<SuggestItem>,
+    },
+    PageMetaUpdated {
+        page: Page,
+    },
+    SearchResults {
+        request_id: u64,
+        query: String,
+        hits: Vec<SearchHit>,
+    },
+    SidebarDataLoaded {
+        focus_day: i32,
+        day_pages: Vec<Page>,
+        tag_tree: Vec<TagTreeNode>,
+        all_pages: Vec<Page>,
+        on_this_day: Vec<Block>,
+        active_days: Vec<DaySummary>,
+        recent_refactors: Vec<RefactorLogEntry>,
+    },
+    RefactorPreviewReady {
+        action: RefactorAction,
+        preview: RefactorPreview,
+    },
+    RefactorCompleted {
+        result: RefactorResult,
+    },
+    RefactorUndone {
+        summary: String,
+    },
+    ExportCompleted {
+        output_dir: PathBuf,
+        file_count: usize,
+        block_count: usize,
+    },
+    DemoDataSeeded {
+        block_count: usize,
+    },
+    Error {
+        message: String,
+    },
+}

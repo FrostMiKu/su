@@ -1,0 +1,359 @@
+mod export;
+mod journal_queries;
+mod links;
+mod page_queries;
+mod refactor;
+mod search_queries;
+
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+use crate::model::{Block, now_millis, parse_journal_day_name};
+use crate::parser::parse_markdown_blocks;
+use crate::refactor::RefactorError;
+use crate::storage::links::{
+    cleanup_implicit_orphans, fetch_linked_page_ids, resolve_or_create_page, sync_block_links,
+};
+
+pub struct SuStorage {
+    pub(crate) conn: Connection,
+}
+
+impl SuStorage {
+    /// Open (or create) the SQLite database at `path` and initialize the unified Page/Block schema.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, RefactorError> {
+        if let Some(parent) = path.as_ref().parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        let conn = Connection::open(path)?;
+        let storage = Self { conn };
+        storage.init_schema()?;
+        Ok(storage)
+    }
+
+    /// Open an in-memory SQLite database (for unit tests).
+    pub fn open_in_memory() -> Result<Self, RefactorError> {
+        let conn = Connection::open_in_memory()?;
+        let storage = Self { conn };
+        storage.init_schema()?;
+        Ok(storage)
+    }
+
+    fn init_schema(&self) -> Result<(), RefactorError> {
+        self.conn.execute_batch(
+            r#"
+            PRAGMA foreign_keys = ON;
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+
+            CREATE TABLE IF NOT EXISTS pages (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                name        TEXT    NOT NULL UNIQUE,
+                journal_day INTEGER,
+                is_explicit INTEGER NOT NULL DEFAULT 0,
+                pinned      INTEGER NOT NULL DEFAULT 0,
+                created_at  INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_pages_name ON pages(name);
+            CREATE INDEX IF NOT EXISTS idx_pages_journal_day ON pages(journal_day DESC);
+
+            CREATE TABLE IF NOT EXISTS blocks (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                page_id    INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+                sort_order REAL    NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                content    TEXT    NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_blocks_page ON blocks(page_id, sort_order ASC, created_at ASC);
+
+            CREATE TABLE IF NOT EXISTS page_aliases (
+                alias   TEXT    PRIMARY KEY,
+                page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS block_links (
+                block_id       INTEGER NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+                target_page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+                style          TEXT    NOT NULL CHECK (style IN ('wikilink', 'hashtag')),
+                display_text   TEXT,
+                byte_start     INTEGER NOT NULL,
+                byte_end       INTEGER NOT NULL,
+                PRIMARY KEY (block_id, byte_start)
+            );
+            CREATE INDEX IF NOT EXISTS idx_block_links_target ON block_links(target_page_id, block_id DESC);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS blocks_fts USING fts5(
+                content,
+                content='blocks',
+                content_rowid='id',
+                tokenize='trigram'
+            );
+
+            CREATE TABLE IF NOT EXISTS refactor_log (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at    INTEGER NOT NULL,
+                summary       TEXT    NOT NULL,
+                snapshot_json TEXT    NOT NULL
+            );
+            "#,
+        )?;
+        // Ensure `sort_order` exists on databases created before block ordering was added
+        let _ = self
+            .conn
+            .execute("ALTER TABLE blocks ADD COLUMN sort_order REAL NOT NULL DEFAULT 0", []);
+        Ok(())
+    }
+
+    /// Ensure a page exists explicitly (used for creating standalone pages or today's journal page).
+    pub fn ensure_page(&mut self, page_name: &str, explicit: bool) -> Result<i64, RefactorError> {
+        let trimmed = page_name.trim();
+        let now = now_millis();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let page_id = resolve_or_create_page(&tx, trimmed, now, explicit)?;
+        tx.commit()?;
+        Ok(page_id)
+    }
+
+    /// Create a new block inside any page, optionally inserted immediately after `after_block_id`.
+    pub fn create_block(&mut self, page_name: &str, content: &str) -> Result<Block, RefactorError> {
+        self.create_block_after_with_ts(page_name, None, content, now_millis())
+    }
+
+    pub fn create_block_after(
+        &mut self,
+        page_name: &str,
+        after_block_id: Option<i64>,
+        content: &str,
+    ) -> Result<Block, RefactorError> {
+        self.create_block_after_with_ts(page_name, after_block_id, content, now_millis())
+    }
+
+    pub fn create_block_with_ts(
+        &mut self,
+        page_name: &str,
+        content: &str,
+        ts_ms: i64,
+    ) -> Result<Block, RefactorError> {
+        self.create_block_after_with_ts(page_name, None, content, ts_ms)
+    }
+
+    pub fn create_block_after_with_ts(
+        &mut self,
+        page_name: &str,
+        after_block_id: Option<i64>,
+        content: &str,
+        ts_ms: i64,
+    ) -> Result<Block, RefactorError> {
+        let trimmed = page_name.trim();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let page_id = resolve_or_create_page(&tx, trimmed, ts_ms, true)?;
+        let (canonical_name, journal_day): (String, Option<i32>) = tx.query_row(
+            "SELECT name, journal_day FROM pages WHERE id = ?1",
+            params![page_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+
+        let sort_order = compute_insert_sort_order(&tx, page_id, after_block_id)?;
+
+        tx.execute(
+            "INSERT INTO blocks (page_id, sort_order, created_at, updated_at, content) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![page_id, sort_order, ts_ms, ts_ms, content],
+        )?;
+        let block_id = tx.last_insert_rowid();
+        fts_insert(&tx, block_id, content)?;
+        sync_block_links(&tx, block_id, content, ts_ms)?;
+        tx.commit()?;
+
+        Ok(Block {
+            id: block_id,
+            page_id,
+            page_name: canonical_name,
+            page_journal_day: journal_day,
+            created_at: ts_ms,
+            updated_at: ts_ms,
+            content: content.to_string(),
+            markdown: parse_markdown_blocks(content),
+        })
+    }
+
+    /// Update an existing block's content, re-indexing links, FTS5, and cleaning implicit orphans.
+    pub fn update_block(&mut self, block_id: i64, new_content: &str) -> Result<Block, RefactorError> {
+        let now = now_millis();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let (page_id, page_name, page_journal_day, created_at, old_content): (
+            i64,
+            String,
+            Option<i32>,
+            i64,
+            String,
+        ) = tx.query_row(
+            "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
+             FROM blocks b
+             INNER JOIN pages p ON p.id = b.page_id
+             WHERE b.id = ?1",
+            params![block_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )?;
+
+        tx.execute(
+            "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
+            params![new_content, now, block_id],
+        )?;
+
+        fts_delete(&tx, block_id, &old_content)?;
+        fts_insert(&tx, block_id, new_content)?;
+        sync_block_links(&tx, block_id, new_content, now)?;
+        tx.commit()?;
+
+        Ok(Block {
+            id: block_id,
+            page_id,
+            page_name,
+            page_journal_day,
+            created_at,
+            updated_at: now,
+            content: new_content.to_string(),
+            markdown: parse_markdown_blocks(new_content),
+        })
+    }
+
+    /// Delete a block, updating FTS5 and removing newly orphaned implicit pages.
+    pub fn delete_block(&mut self, block_id: i64) -> Result<Option<String>, RefactorError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let row: Option<(i64, String, String)> = tx
+            .query_row(
+                "SELECT b.page_id, p.name, b.content
+                 FROM blocks b
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE b.id = ?1",
+                params![block_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+
+        let Some((page_id, page_name, old_content)) = row else {
+            tx.commit()?;
+            return Ok(None);
+        };
+
+        let mut candidates = fetch_linked_page_ids(&tx, block_id)?;
+        candidates.push(page_id);
+
+        fts_delete(&tx, block_id, &old_content)?;
+        tx.execute("DELETE FROM blocks WHERE id = ?1", params![block_id])?;
+        cleanup_implicit_orphans(&tx, &candidates)?;
+
+        tx.commit()?;
+        Ok(Some(page_name))
+    }
+
+    pub fn get_block(&self, block_id: i64) -> Result<Option<Block>, RefactorError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT b.id, b.page_id, p.name, p.journal_day, b.created_at, b.updated_at, b.content
+                 FROM blocks b
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE b.id = ?1",
+                params![block_id],
+                row_to_block,
+            )
+            .optional()?;
+        Ok(row)
+    }
+}
+
+pub(crate) fn row_to_block(row: &rusqlite::Row<'_>) -> rusqlite::Result<Block> {
+    let content: String = row.get(6)?;
+    let markdown = parse_markdown_blocks(&content);
+    Ok(Block {
+        id: row.get(0)?,
+        page_id: row.get(1)?,
+        page_name: row.get(2)?,
+        page_journal_day: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+        content,
+        markdown,
+    })
+}
+
+pub(crate) fn fts_insert(tx: &Transaction<'_>, block_id: i64, content: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO blocks_fts(rowid, content) VALUES (?1, ?2)",
+        params![block_id, content],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn fts_delete(tx: &Transaction<'_>, block_id: i64, old_content: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO blocks_fts(blocks_fts, rowid, content) VALUES ('delete', ?1, ?2)",
+        params![block_id, old_content],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+pub(crate) fn infer_journal_day(name: &str) -> Option<i32> {
+    parse_journal_day_name(name)
+}
+
+fn compute_insert_sort_order(
+    tx: &Transaction<'_>,
+    page_id: i64,
+    after_block_id: Option<i64>,
+) -> rusqlite::Result<f64> {
+    if let Some(after_id) = after_block_id {
+        if let Some(prev_order) = tx
+            .query_row(
+                "SELECT sort_order FROM blocks WHERE id = ?1 AND page_id = ?2",
+                params![after_id, page_id],
+                |r| r.get::<_, f64>(0),
+            )
+            .optional()?
+        {
+            let next_order: Option<f64> = tx
+                .query_row(
+                    "SELECT sort_order FROM blocks
+                     WHERE page_id = ?1 AND sort_order > ?2
+                     ORDER BY sort_order ASC LIMIT 1",
+                    params![page_id, prev_order],
+                    |r| r.get::<_, f64>(0),
+                )
+                .optional()?;
+            return Ok(match next_order {
+                Some(next) => (prev_order + next) * 0.5,
+                None => prev_order + 1000.0,
+            });
+        }
+    }
+    let max_order: Option<f64> = tx
+        .query_row(
+            "SELECT MAX(sort_order) FROM blocks WHERE page_id = ?1",
+            params![page_id],
+            |r| r.get::<_, Option<f64>>(0),
+        )?;
+    Ok(max_order.unwrap_or(0.0) + 1000.0)
+}

@@ -1,0 +1,18 @@
+[package]
+name = "su-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "su"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph = "0.2"
+chrono = { version = "0.4", features = ["clock"] }
+crossbeam-channel = "0.5"
+su-core = { path = "../su-core" }
+directories = "5"
+mirui = { version = "0.65", features = ["softbuffer", "persistence"] }
+mirx = "0.65"
+serde = { version = "1", features = ["derive"] }

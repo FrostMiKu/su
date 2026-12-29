@@ -1,0 +1,335 @@
+use mirui::core::history::HistoryLimits;
+use mirui::prelude::*;
+use mirui::ui::widgets::TextDocument;
+use su_core::model::{SuggestItem, SuggestMode};
+
+pub const DEFAULT_DRAFT_CAPACITY: usize = 16 * 1024;
+pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
+
+/// Active unified block editor state across the entire document workspace.
+///
+/// Notion-style single-buffer editing: whichever block is currently active binds exclusively
+/// to `edit_draft`, enabling seamless keyboard flow (`Enter` / `Backspace` / `Up` / `Down`)
+/// across blocks without layout jumps.
+#[model]
+pub struct ActiveEditor {
+    pub edit_draft: model!(owned TextDocument),
+    #[observe]
+    pub editing_block_id: Option<i64>,
+    #[observe]
+    pub editing_page_name: Option<String>,
+    #[observe]
+    pub cursor_byte: usize,
+    #[observe]
+    pub is_dirty: bool,
+    pub focused_editor_entity: Option<Entity>,
+    pub pending_focus_block: Option<i64>,
+    pub pending_focus_byte: Option<usize>,
+    pub suppress_commit_char: Option<char>,
+    pub debounce_remaining_ms: u32,
+    pub autosave_due: bool,
+    pub last_edit_revision: u64,
+}
+
+impl Default for ActiveEditor {
+    fn default() -> Self {
+        let mut edit_draft = TextDocument::new();
+        let _ = edit_draft.set_capacity(DEFAULT_DRAFT_CAPACITY);
+        edit_draft.enable_history(HistoryLimits::EDITOR_DEFAULT);
+        Self {
+            edit_draft: edit_draft.into(),
+            editing_block_id: None,
+            editing_page_name: None,
+            cursor_byte: 0,
+            is_dirty: false,
+            focused_editor_entity: None,
+            pending_focus_block: None,
+            pending_focus_byte: None,
+            suppress_commit_char: None,
+            debounce_remaining_ms: 0,
+            autosave_due: false,
+            last_edit_revision: 0,
+        }
+    }
+}
+
+#[model]
+impl ActiveEditor {
+    /// Load a block into the active inline editor with caret at end.
+    pub fn begin_edit_block(&mut self, block_id: i64, page_name: &str, content: &str) {
+        self.begin_edit_block_at(block_id, page_name, content, content.len());
+    }
+
+    pub fn begin_edit_block_at_start(&mut self, block_id: i64, page_name: &str, content: &str) {
+        self.begin_edit_block_at(block_id, page_name, content, 0);
+    }
+
+    /// Load a block into the active inline editor and place the caret at `cursor_byte`.
+    pub fn begin_edit_block_at(
+        &mut self,
+        block_id: i64,
+        page_name: &str,
+        content: &str,
+        cursor_byte: usize,
+    ) {
+        let needed = (content.len() + 4096).max(DEFAULT_DRAFT_CAPACITY);
+        if self.edit_draft.capacity().is_some_and(|c| c < needed) {
+            let _ = self.edit_draft.set_capacity(needed);
+        }
+        self.edit_draft.disable_history();
+        let _ = self.edit_draft.set_text(content);
+        self.edit_draft.enable_history(HistoryLimits::EDITOR_DEFAULT);
+        let mut safe_pos = cursor_byte.min(content.len());
+        while safe_pos > 0 && !content.is_char_boundary(safe_pos) {
+            safe_pos -= 1;
+        }
+        self.editing_block_id = Some(block_id);
+        self.editing_page_name = Some(page_name.to_string());
+        self.pending_focus_block = Some(block_id);
+        self.pending_focus_byte = Some(safe_pos);
+        self.cursor_byte = safe_pos;
+        self.is_dirty = false;
+        self.debounce_remaining_ms = 0;
+        self.autosave_due = false;
+        self.last_edit_revision = self.edit_draft.revision();
+    }
+
+    /// Exit inline block editing cleanly.
+    pub fn exit_inline_edit(&mut self) {
+        let _ = self.edit_draft.set_text("");
+        self.editing_block_id = None;
+        self.editing_page_name = None;
+        self.pending_focus_block = None;
+        self.is_dirty = false;
+        self.debounce_remaining_ms = 0;
+        self.autosave_due = false;
+        self.last_edit_revision = self.edit_draft.revision();
+    }
+
+    pub fn set_focused_editor_entity(&mut self, entity: Option<Entity>) {
+        self.focused_editor_entity = entity;
+    }
+
+    pub fn focused_editor_entity(&self) -> Option<Entity> {
+        self.focused_editor_entity
+    }
+
+    pub fn pending_focus_block(&self) -> Option<i64> {
+        self.pending_focus_block
+    }
+
+    pub fn pending_focus_byte(&self) -> Option<usize> {
+        self.pending_focus_byte
+    }
+
+    pub fn clear_pending_focus(&mut self) {
+        self.pending_focus_block = None;
+        self.pending_focus_byte = None;
+    }
+
+    pub fn update_cursor(&mut self, cursor: usize) {
+        self.cursor_byte = cursor;
+    }
+
+    pub fn mark_edited(&mut self) {
+        self.is_dirty = true;
+        self.debounce_remaining_ms = AUTOSAVE_DEBOUNCE_MS;
+        self.autosave_due = false;
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.is_dirty = false;
+        self.debounce_remaining_ms = 0;
+        self.autosave_due = false;
+    }
+
+    pub fn last_edit_revision(&self) -> u64 {
+        self.last_edit_revision
+    }
+
+    pub fn set_last_edit_revision(&mut self, rev: u64) {
+        self.last_edit_revision = rev;
+    }
+
+    pub fn autosave_due(&self) -> bool {
+        self.autosave_due
+    }
+
+    /// Tick debounce timer; sets `autosave_due` when debounce expires.
+    pub fn tick_debounce(&mut self, dt_ms: u32) {
+        if !self.is_dirty || self.editing_block_id.is_none() || self.debounce_remaining_ms == 0 {
+            return;
+        }
+        self.debounce_remaining_ms = self.debounce_remaining_ms.saturating_sub(dt_ms);
+        if self.debounce_remaining_ms == 0 {
+            self.autosave_due = true;
+        }
+    }
+
+    pub fn edit_draft_text(&self) -> String {
+        self.edit_draft.read(|s| s.to_string())
+    }
+
+    pub fn edit_draft_len(&self) -> usize {
+        self.edit_draft.len()
+    }
+
+    pub fn undo_active_draft(&mut self) {
+        self.suppress_commit_char = Some('z');
+        let _ = self.edit_draft.undo();
+    }
+
+    pub fn redo_active_draft(&mut self) {
+        self.suppress_commit_char = Some('z');
+        let _ = self.edit_draft.redo();
+    }
+
+    pub fn redo_active_draft_with_key(&mut self, key_char: char) {
+        self.suppress_commit_char = Some(key_char.to_ascii_lowercase());
+        let _ = self.edit_draft.redo();
+    }
+
+    /// Check whether a committed character matches a pending shortcut ghost char (e.g. `"z"` after `Cmd+Z`).
+    pub fn should_suppress_commit(&self, committed: &str) -> bool {
+        let Some(expected) = self.suppress_commit_char else {
+            return false;
+        };
+        let mut chars = committed.chars();
+        matches!((chars.next(), chars.next()), (Some(ch), None) if ch.to_ascii_lowercase() == expected)
+    }
+
+    pub fn clear_suppressed_commit(&mut self) {
+        self.suppress_commit_char = None;
+    }
+
+    /// Apply an autocomplete insertion into the active block draft.
+    pub fn apply_completion(&mut self, start: usize, end: usize, replacement: &str) {
+        let current_len = self.edit_draft.len();
+        let needed = current_len + replacement.len() + 1024;
+        if self.edit_draft.capacity().is_some_and(|c| c < needed) {
+            let _ = self
+                .edit_draft
+                .set_capacity(needed.max(DEFAULT_DRAFT_CAPACITY));
+        }
+        let safe_end = end.min(current_len);
+        let safe_start = start.min(safe_end);
+        let _ = self.edit_draft.replace(safe_start..safe_end, replacement);
+        self.cursor_byte = safe_start + replacement.len();
+        self.is_dirty = true;
+        self.debounce_remaining_ms = AUTOSAVE_DEBOUNCE_MS;
+        self.last_edit_revision = self.edit_draft.revision();
+    }
+}
+
+/// Dual-mode inline autocomplete popover state (WikiLink `[[`/`【【` and Hashtag `#`/`＃`).
+#[model]
+pub struct LinkSuggest {
+    #[observe]
+    pub open: bool,
+    #[observe]
+    pub mode_is_hashtag: bool,
+    #[observe]
+    pub query: String,
+    #[observe]
+    pub selected_idx: usize,
+    #[observe]
+    pub items: Vec<SuggestItem>,
+    pub trigger_start_byte: usize,
+    pub trigger_end_byte: usize,
+    pub latest_request_id: u64,
+}
+
+impl Default for LinkSuggest {
+    fn default() -> Self {
+        Self {
+            open: false,
+            mode_is_hashtag: false,
+            query: String::new(),
+            selected_idx: 0,
+            items: Vec::new(),
+            trigger_start_byte: 0,
+            trigger_end_byte: 0,
+            latest_request_id: 0,
+        }
+    }
+}
+
+#[model]
+impl LinkSuggest {
+    pub fn begin_query(
+        &mut self,
+        mode: SuggestMode,
+        trigger_start: usize,
+        trigger_end: usize,
+        query: String,
+    ) {
+        self.latest_request_id = self.latest_request_id.wrapping_add(1);
+        self.open = true;
+        self.mode_is_hashtag = matches!(mode, SuggestMode::Hashtag);
+        self.trigger_start_byte = trigger_start;
+        self.trigger_end_byte = trigger_end;
+        self.query = query;
+        self.selected_idx = 0;
+    }
+
+    pub fn latest_request_id(&self) -> u64 {
+        self.latest_request_id
+    }
+
+    pub fn trigger_start_byte(&self) -> usize {
+        self.trigger_start_byte
+    }
+
+    pub fn trigger_end_byte(&self) -> usize {
+        self.trigger_end_byte
+    }
+
+    pub fn set_results(&mut self, request_id: u64, mode: SuggestMode, items: Vec<SuggestItem>) {
+        if request_id != self.latest_request_id || !self.open {
+            return;
+        }
+        self.mode_is_hashtag = matches!(mode, SuggestMode::Hashtag);
+        self.items = items;
+        if self.selected_idx >= self.items.len() {
+            self.selected_idx = 0;
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.items.clear();
+        self.selected_idx = 0;
+    }
+
+    pub fn move_up(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        if self.selected_idx == 0 {
+            self.selected_idx = self.items.len() - 1;
+        } else {
+            self.selected_idx -= 1;
+        }
+    }
+
+    pub fn move_down(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        self.selected_idx = (self.selected_idx + 1) % self.items.len();
+    }
+
+    pub fn mode(&self) -> SuggestMode {
+        if self.mode_is_hashtag {
+            SuggestMode::Hashtag
+        } else {
+            SuggestMode::WikiLink
+        }
+    }
+
+    pub fn selected_page_name(&self) -> Option<String> {
+        self.items
+            .get(self.selected_idx)
+            .map(|it| it.page_name.clone())
+    }
+}

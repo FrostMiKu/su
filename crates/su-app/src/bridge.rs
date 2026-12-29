@@ -1,0 +1,394 @@
+use crossbeam_channel::Sender;
+use mirui::app::plugins::KeymapTriggered;
+use mirui::ecs::DeltaTimeMs;
+use mirui::input::event::focus::FocusState;
+use mirui::prelude::*;
+use mirui::ui::widgets::navigation::NavigationPath;
+use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
+use su_core::model::{CoreCmd, CoreEvent};
+use su_core::worker::SuWorkerHandle;
+
+use crate::models::{
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    NavPathRef, Route, UiPrefs, detect_trigger, format_completion,
+};
+use crate::theme::theme_for_dark_mode;
+
+/// Marker component attached to the active inline block `TextInput` so `bridge_tick`
+/// can focus it automatically on the frame it appears.
+#[mirui::component]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineBlockEditor(pub i64);
+
+/// Registered `#[model]` command bus wrapping `Sender<CoreCmd>`.
+#[model]
+pub struct CoreBus {
+    tx: Sender<CoreCmd>,
+}
+
+impl CoreBus {
+    pub fn new(tx: Sender<CoreCmd>) -> Self {
+        Self { tx }
+    }
+}
+
+#[model]
+impl CoreBus {
+    pub fn send(&self, cmd: CoreCmd) {
+        let _ = self.tx.send(cmd);
+    }
+}
+
+/// ECS Resource owning the `su-core` background worker thread and event receiver.
+pub struct WorkerResource {
+    pub handle: SuWorkerHandle,
+}
+
+/// Non-blocking per-frame bridge system (`#[system(order = Normal)]`).
+#[system(order = Normal)]
+#[allow(clippy::too_many_arguments)]
+pub fn bridge_tick(
+    worker: res!(WorkerResource),
+    delta: res!(DeltaTimeMs),
+    theme: res!(Theme),
+    focus: res!(mut FocusState),
+    inline_editors: query!(Entity, InlineBlockEditor, mut TextEditing),
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+    commands: commands!(),
+) {
+    // 1. Drain all ready background worker events without blocking
+    while let Some(event) = worker.handle.try_recv() {
+        apply_core_event(event, &bus, &state, &editor, &suggest, &nav);
+    }
+
+    // 2. Track active focused entity (for caret-anchored Popover) and auto-focus newly mounted block editors
+    if editor.focused_editor_entity() != focus.focused {
+        editor.set_focused_editor_entity(focus.focused);
+    }
+    if let Some(target_id) = editor.pending_focus_block() {
+        if let Some((node, _, mut te)) = inline_editors
+            .into_iter()
+            .find(|(_, marker, _)| marker.0 == target_id)
+        {
+            focus.focused = Some(node);
+            let pos = editor
+                .pending_focus_byte()
+                .unwrap_or_else(|| te.len())
+                .min(te.len());
+            let _ = te.set_selection(TextSelection {
+                anchor: pos,
+                cursor: pos,
+            });
+            editor.update_cursor(pos);
+            editor.clear_pending_focus();
+        }
+    }
+
+    // 3. Sync theme with persisted preference
+    let want_id = if prefs.dark_mode() {
+        "su-dusk"
+    } else {
+        "su-paper"
+    };
+    if theme.id().as_str() != want_id {
+        commands.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+    }
+
+    // 4. Observe inline edit_draft revision (autocomplete + 400ms autosave debounce)
+    let edit_rev = editor.edit_draft().revision();
+    if edit_rev != editor.last_edit_revision() {
+        editor.set_last_edit_revision(edit_rev);
+        if editor.editing_block_id().is_some() {
+            editor.mark_edited();
+            let text = editor.edit_draft_text();
+            update_suggest_for_text(&bus, &editor, &suggest, &text);
+        }
+    }
+
+    // 5. Tick 400ms auto-save debounce for inline block edits
+    let dt_ms = u32::from(delta.0.min(100));
+    editor.tick_debounce(dt_ms);
+    if editor.autosave_due() {
+        if let Some(block_id) = editor.editing_block_id() {
+            let content = editor.edit_draft_text();
+            bus.send(CoreCmd::UpdateBlock { block_id, content });
+            editor.mark_saved();
+        }
+    }
+
+    // 6. Observe Search query document revision for live FTS5 search
+    let search_rev = state.search_query().revision();
+    if search_rev != state.last_search_revision() {
+        state.next_search_request(search_rev);
+        let req_id = state.search_request_seq();
+        let query = state.search_query().read(|s| s.to_string());
+        bus.send(CoreCmd::SearchBlocks {
+            request_id: req_id,
+            query,
+            limit: 60,
+        });
+    }
+
+    // 7. Tick Toast countdown
+    state.tick_toast(dt_ms);
+}
+
+fn update_suggest_for_text(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    text: &str,
+) {
+    let cursor = editor.cursor_byte().min(text.len());
+    if let Some((mode, trig_start, query)) = detect_trigger(text, cursor) {
+        suggest.begin_query(mode, trig_start, cursor, query.clone());
+        let req_id = suggest.latest_request_id();
+        bus.send(CoreCmd::QuerySuggest {
+            request_id: req_id,
+            mode,
+            query,
+            limit: 8,
+        });
+    } else if suggest.open() {
+        suggest.close();
+    }
+}
+
+fn apply_core_event(
+    event: CoreEvent,
+    bus: &CoreBusRef,
+    state: &AppStateRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    nav: &NavPathRef,
+) {
+    match event {
+        CoreEvent::JournalStreamLoaded {
+            days,
+            has_more_older,
+            replace,
+        } => {
+            state.apply_journal_stream(days, has_more_older, replace);
+        }
+        CoreEvent::PageLoaded(data) => {
+            state.apply_page_loaded(data);
+        }
+        CoreEvent::BlockSaved {
+            block,
+            is_new,
+            focus_after_create,
+        } => {
+            if is_new && focus_after_create {
+                editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
+            }
+            if let Some(current) = state.active_page() {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: current.page.name,
+                });
+            }
+        }
+        CoreEvent::BlockDeleted { .. } => {
+            if let Some(current) = state.active_page() {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: current.page.name,
+                });
+            }
+        }
+        CoreEvent::SuggestResult {
+            request_id,
+            mode,
+            items,
+        } => {
+            suggest.set_results(request_id, mode, items);
+        }
+        CoreEvent::PageMetaUpdated { page } => {
+            state.show_toast(format!("已保存页面「{}」的设置", page.name), None, 3000);
+        }
+        CoreEvent::SearchResults {
+            request_id, hits, ..
+        } => {
+            state.apply_search_results(request_id, hits);
+        }
+        CoreEvent::SidebarDataLoaded {
+            focus_day,
+            day_pages,
+            tag_tree,
+            all_pages,
+            on_this_day,
+            active_days,
+            recent_refactors,
+        } => {
+            state.apply_sidebar_data(
+                focus_day,
+                day_pages,
+                tag_tree,
+                all_pages,
+                on_this_day,
+                active_days,
+                recent_refactors,
+            );
+        }
+        CoreEvent::RefactorPreviewReady { action, preview } => {
+            state.set_pending_refactor(action, preview);
+        }
+        CoreEvent::RefactorCompleted { result } => {
+            state.clear_pending_refactor();
+            state.show_toast(result.summary, Some(result.log_id), 5000);
+            if let Some(current) = state.active_page() {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: current.page.name,
+                });
+            }
+        }
+        CoreEvent::RefactorUndone { summary } => {
+            state.show_toast(format!("已撤销：{summary}"), None, 3500);
+            if let Some(current) = state.active_page() {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: current.page.name,
+                });
+            }
+            let _ = nav.len();
+        }
+        CoreEvent::ExportCompleted {
+            output_dir,
+            file_count,
+            block_count,
+        } => {
+            state.show_toast(
+                format!(
+                    "已导出 {file_count} 个页面共 {block_count} 条笔记块至 {}",
+                    output_dir.display()
+                ),
+                None,
+                5000,
+            );
+        }
+        CoreEvent::DemoDataSeeded { block_count } => {
+            state.show_toast(format!("已载入 {block_count} 条示例笔记"), None, 3500);
+        }
+        CoreEvent::Error { message } => {
+            state.show_toast(message, None, 4500);
+        }
+    }
+}
+
+/// Flush the active inline block (deleting it automatically if left completely blank)
+/// and return to reading mode.
+pub fn flush_and_exit_editor(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+) {
+    suggest.close();
+    if let Some(block_id) = editor.editing_block_id() {
+        let content = editor.edit_draft_text();
+        if content.trim().is_empty() {
+            bus.send(CoreCmd::DeleteBlock { block_id });
+        } else if editor.is_dirty() {
+            bus.send(CoreCmd::UpdateBlock {
+                block_id,
+                content: content.trim_end().to_string(),
+            });
+        }
+        editor.exit_inline_edit();
+    }
+}
+
+/// Create a new block on `page_name` (after `after_block_id` if given) and focus it immediately.
+/// When `initial_content` is non-empty (e.g. splitting a block mid-line on Enter), `current_override`
+/// saves the left half into the current block and seeds the new block with the right half.
+pub fn insert_and_focus_block(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    page_name: String,
+    after_block_id: Option<i64>,
+) {
+    split_and_focus_block(bus, editor, suggest, page_name, after_block_id, None, String::new());
+}
+
+pub fn split_and_focus_block(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    page_name: String,
+    after_block_id: Option<i64>,
+    left_override: Option<String>,
+    new_block_content: String,
+) {
+    suggest.close();
+    if let Some(block_id) = editor.editing_block_id() {
+        let content = left_override.unwrap_or_else(|| editor.edit_draft_text());
+        bus.send(CoreCmd::UpdateBlock {
+            block_id,
+            content: content.trim_end().to_string(),
+        });
+        editor.exit_inline_edit();
+    }
+    bus.send(CoreCmd::CreateBlock {
+        page_name,
+        after_block_id,
+        content: new_block_content,
+        focus_after_create: true,
+    });
+}
+
+/// Insert a chosen autocomplete candidate into the active block draft.
+pub fn accept_suggest_candidate(
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    page_name: &str,
+) {
+    let mode = suggest.mode();
+    let start = suggest.trigger_start_byte();
+    let end = suggest.trigger_end_byte();
+    let replacement = format_completion(mode, page_name);
+    editor.apply_completion(start, end, &replacement);
+    suggest.close();
+}
+
+/// Global `KeymapPlugin` event handler (`Cmd/Ctrl + K` Search, `Cmd/Ctrl + \` or `B` Toggle Sidebar).
+#[event]
+pub fn on_keymap(
+    ev: event!(KeymapTriggered),
+    bus: model!(CoreBus),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+) {
+    match ev.action {
+        "su.search" => {
+            flush_and_exit_editor(&bus, &editor, &suggest);
+            let _ = nav.push(Route::Search);
+        }
+        "su.toggle_sidebar" => {
+            prefs.toggle_sidebar();
+        }
+        _ => {}
+    }
+}
+
+/// Unified navigation helper: opens any Page (journal date page or topic page).
+pub fn open_page(
+    bus: &CoreBusRef,
+    nav: &NavPathRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    page_name: String,
+) {
+    let trimmed = page_name.trim().to_string();
+    if trimmed.is_empty() {
+        return;
+    }
+    flush_and_exit_editor(bus, editor, suggest);
+    bus.send(CoreCmd::LoadPage {
+        page_name: trimmed.clone(),
+    });
+    let _ = nav.push(Route::Page(trimmed));
+}
