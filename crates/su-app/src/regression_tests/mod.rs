@@ -1,3 +1,7 @@
+mod autocomplete;
+mod block_boundaries;
+mod block_click;
+mod markdown_blocks;
 mod rework;
 mod split_and_save;
 
@@ -6,10 +10,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use mirui::app::plugins::KeyboardFocusPlugin;
 use mirui::input::event::contract::Event;
-use mirui::input::event::input::TextCommitted;
+use mirui::input::event::input::{PointerButton, PointerKind, TextCommitted};
 use mirui::input::event::lifecycle::Quit;
 use mirui::prelude::*;
+use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::widgets::Button;
 use mirui::ui::widgets::navigation::NavigationPath;
@@ -31,12 +37,36 @@ use crate::models::{
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{RichParagraph, rich_paragraph_render, sync_rich_paragraph_heights};
+use crate::widgets::block_editor::inline_block_selection_render;
 use crate::widgets::lucide::lucide_icon_render;
 
 const TEST_W: usize = 1600;
 const TEST_H: usize = 1120;
 
 type TestFlushFn = Box<dyn FnMut(&[u8], PhysicalRect)>;
+
+pub(super) fn mouse_click<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    x: Fixed,
+    y: Fixed,
+) {
+    app.send_input(InputEvent::PointerDown {
+        x,
+        y,
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    app.try_step().expect("pointer down");
+    app.send_input(InputEvent::PointerUp {
+        x,
+        y,
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    app.try_step().expect("pointer up");
+}
 
 pub(super) struct HeadlessHarness {
     pub(super) app: App<FramebufSurface<TestFlushFn>, mirui::render::factory::SwRendererFactory>,
@@ -136,6 +166,8 @@ impl HeadlessHarness {
             .build();
         app.with_widget(rich_paragraph_render::view());
         app.with_widget(lucide_icon_render::view());
+        app.with_widget(inline_block_selection_render::view());
+        app.add_plugin(KeyboardFocusPlugin::new());
         app.add_resource(WorkerResource { handle: worker });
 
         let bus = app.add_model(CoreBus::new(bus_tx)).finish();
@@ -192,6 +224,23 @@ impl HeadlessHarness {
             tmp_dir,
             db_path,
         }
+    }
+
+    fn create_block(&self, page: &str, content: &str) {
+        self.bus.send(CoreCmd::CreateBlock {
+            page_name: page.to_owned(),
+            after_block_id: None,
+            content: content.to_owned(),
+            focus_after_create: false,
+        });
+    }
+
+    fn open_detail(&mut self, name: &str) {
+        open_page(&self.bus, &self.nav, &self.editor, &self.suggest, name.to_owned());
+        assert!(self.wait_until(Duration::from_secs(3), |h| {
+            h.state.active_page().is_some_and(|p| p.page.name == name)
+        }));
+        self.app.advance_ms(1000); // Finish the navigation slide.
     }
 
     pub(super) fn wait_until(&mut self, timeout: Duration, mut pred: impl FnMut(&mut Self) -> bool) -> bool {

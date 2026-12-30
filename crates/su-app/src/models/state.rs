@@ -1,5 +1,5 @@
 use su_core::model::{
-    Block, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction, RefactorLogEntry,
+    Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction, RefactorLogEntry,
     RefactorPreview, SearchHit, TagTreeNode, today_journal_day,
 };
 use mirui::core::history::HistoryLimits;
@@ -206,29 +206,46 @@ impl AppState {
         None
     }
 
-    /// Find the previous (`delta = -1`) or next (`delta = 1`) sibling block in the same page
-    /// for seamless Notion-style Up/Down and empty-Backspace navigation.
-    pub fn neighbor_block(&self, page_name: &str, block_id: i64, delta: i32) -> Option<Block> {
-        let blocks: &[Block] = if let Some(ref view) = self.active_page {
-            if view.page.name == page_name {
-                &view.blocks
-            } else {
-                self.journal_days
-                    .iter()
-                    .find(|d| d.page.name == page_name)
-                    .map(|d| d.blocks.as_slice())?
-            }
+    /// A quick reverse arrow can revisit the block before the save reaches the UI.
+    pub fn set_block_draft(&mut self, block_id: i64, content: &str) {
+        let block = match &mut self.active_page {
+            Some(page) => page.blocks.iter_mut().find(|b| b.id == block_id),
+            None => self.journal_days.iter_mut().flat_map(|day| &mut day.blocks)
+                .find(|b| b.id == block_id),
+        };
+        if let Some(block) = block {
+            block.content = content.to_owned();
+            block.markdown = su_core::parser::parse_markdown_blocks(content);
+        }
+    }
+
+    /// Return the last block belonging to `page_name` in the currently visible view.
+    pub fn last_block_on_page(&self, page_name: &str) -> Option<Block> {
+        let blocks = if let Some(view) = &self.active_page {
+            (view.page.name == page_name).then_some(&view.blocks)?
         } else {
-            self.journal_days
-                .iter()
-                .find(|d| d.page.name == page_name)
-                .map(|d| d.blocks.as_slice())?
+            &self.journal_days.iter().find(|d| d.page.name == page_name)?.blocks
+        };
+        blocks.last().cloned()
+    }
+
+    /// Only the current document's own blocks share editable boundaries.
+    /// A backlink can reference a journal day retained behind the current page.
+    pub fn neighbor_block(
+        &self,
+        page_name: &str,
+        block_id: i64,
+        direction: BlockDirection,
+    ) -> Option<Block> {
+        let blocks = if let Some(view) = &self.active_page {
+            (view.page.name == page_name).then_some(&view.blocks)?
+        } else {
+            &self.journal_days.iter().find(|d| d.page.name == page_name)?.blocks
         };
         let pos = blocks.iter().position(|b| b.id == block_id)?;
-        let target = if delta < 0 {
-            pos.checked_sub(delta.unsigned_abs() as usize)?
-        } else {
-            pos.checked_add(delta as usize)?
+        let target = match direction {
+            BlockDirection::Previous => pos.checked_sub(1)?,
+            BlockDirection::Next => pos + 1,
         };
         blocks.get(target).cloned()
     }

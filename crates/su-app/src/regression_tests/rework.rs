@@ -63,13 +63,13 @@ fn enter_split_quit_before_ack_with_sqlite_lock_flushes_inflight_text() {
     // Enter sends SplitBlock (worker blocks on the real SQLite write lock)
     h.app.send_input(enter_key_event());
     h.app.try_step().expect("handle Enter split");
-    assert!(h.editor.has_pending_split_for(original.id));
+    assert!(h.editor.has_pending_edit_for(original.id));
 
     // Type "第一句" BEFORE BlockSplit ack arrives
     h.app.send_input(TextCommitted::new("第一句").into());
     h.app.try_step().expect("buffer in-flight text before ack");
     assert!(
-        h.editor.has_pending_split_for(original.id),
+        h.editor.has_pending_edit_for(original.id),
         "BlockSplit must still be in flight while SQLite lock is held"
     );
 
@@ -239,7 +239,7 @@ fn earlier_update_failure_does_not_cancel_inflight_split_and_preserves_typing() 
 
     h.app.send_input(TextCommitted::new("第一句").into());
     h.app.try_step().expect("buffer 第一句 while split is in flight");
-    assert!(h.editor.has_pending_split_for(original.id));
+    assert!(h.editor.has_pending_edit_for(original.id));
 
     // 3. Make the earlier UpdateBlock fail on the real SQLite worker via a trigger
     let raw_conn = rusqlite::Connection::open(&h.db_path).expect("open raw conn");
@@ -263,7 +263,7 @@ fn earlier_update_failure_does_not_cancel_inflight_split_and_preserves_typing() 
 
     // Crucial invariant: the pending split MUST remain active!
     assert!(
-        h.editor.has_pending_split_for(original.id),
+        h.editor.has_pending_edit_for(original.id),
         "earlier UpdateBlock failure must not cancel an in-flight SplitBlock"
     );
 
@@ -343,8 +343,8 @@ fn typing_in_another_block_during_inflight_split_stays_in_target_block() {
     assert!(
         flush_split_cmds
             .iter()
-            .any(|c| matches!(c, CoreCmd::FlushPendingSplit { .. })),
-        "leaving a pending split with queued input must emit FlushPendingSplit"
+            .any(|c| matches!(c, CoreCmd::FlushPendingEdit { .. })),
+        "leaving a pending split with queued input must emit FlushPendingEdit"
     );
 
     // Begin editing block B and type "写给B" while A's split is STILL in flight
@@ -352,7 +352,7 @@ fn typing_in_another_block_during_inflight_split_stays_in_target_block() {
         .begin_edit_block(block_b.id, &block_b.page_name, "块B原文");
     h.app.try_step().expect("mount editor B");
     h.app.try_step().expect("focus editor B");
-    assert!(!h.editor.is_buffering_pending_split());
+    assert!(!h.editor.is_buffering_pending_edit());
 
     h.app.send_input(TextCommitted::new("·写给B").into());
     h.app.try_step().expect("type directly into B");
@@ -367,10 +367,10 @@ fn typing_in_another_block_during_inflight_split_stays_in_target_block() {
         "typing into block B must land in block B, not into block A's split buffer"
     );
 
-    // Now let A's SplitBlock + FlushPendingSplit complete on the real worker
+    // Now let A's SplitBlock + FlushPendingEdit complete on the real worker
     worker_tx.send(split_cmd).expect("forward SplitBlock A");
     for cmd in flush_split_cmds {
-        worker_tx.send(cmd).expect("forward FlushPendingSplit A");
+        worker_tx.send(cmd).expect("forward FlushPendingEdit A");
     }
     // Wait until journal stream reflects the newly created split block
     let initial_len = blocks.len();
@@ -394,12 +394,12 @@ fn typing_in_another_block_during_inflight_split_stays_in_target_block() {
     );
 
     // Also verify moving directly to another block (without flush_and_exit_editor) clears
-    // pending_split immediately so typing never routes into the previous block's split.
-    h.editor.begin_pending_split(block_a.id, 0, true);
-    assert!(h.editor.has_pending_split_for(block_a.id));
+    // pending_edit immediately so typing never routes into the previous block's split.
+    h.editor.begin_pending_edit(block_a.id, 0);
+    assert!(h.editor.has_pending_edit_for(block_a.id));
     h.editor
         .begin_edit_block(block_b.id, &block_b.page_name, "块B原文·写给B");
-    assert!(!h.editor.has_pending_split());
+    assert!(!h.editor.has_pending_edit());
     h.app.try_step().expect("mount editor B after direct switch");
     h.app.try_step().expect("focus editor B after direct switch");
 

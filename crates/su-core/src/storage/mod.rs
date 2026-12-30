@@ -10,7 +10,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::model::{Block, now_millis, parse_journal_day_name};
+use crate::model::{Block, BlockDirection, now_millis, parse_journal_day_name};
 use crate::parser::parse_markdown_blocks;
 use crate::refactor::RefactorError;
 use crate::storage::links::{
@@ -193,44 +193,10 @@ impl SuStorage {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let (page_id, page_name, page_journal_day, created_at, old_content): (
-            i64,
-            String,
-            Option<i32>,
-            i64,
-            String,
-        ) = tx
-            .query_row(
-                "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
-                 FROM blocks b
-                 INNER JOIN pages p ON p.id = b.page_id
-                 WHERE b.id = ?1",
-                params![block_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-            )
-            .optional()?
-            .ok_or(RefactorError::BlockNotFound(block_id))?;
-
-        tx.execute(
-            "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
-            params![new_content, now, block_id],
-        )?;
-
-        fts_delete(&tx, block_id, &old_content)?;
-        fts_insert(&tx, block_id, new_content)?;
+        let block = write_block_content(&tx, block_id, new_content, now)?;
         sync_block_links(&tx, block_id, new_content, now)?;
         tx.commit()?;
-
-        Ok(Block {
-            id: block_id,
-            page_id,
-            page_name,
-            page_journal_day,
-            created_at,
-            updated_at: now,
-            content: new_content.to_string(),
-            markdown: parse_markdown_blocks(new_content),
-        })
+        Ok(block)
     }
 
     /// Atomically update `block_id` to `left_content` and insert a new block containing
@@ -246,31 +212,8 @@ impl SuStorage {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let (page_id, page_name, page_journal_day, created_at, old_content): (
-            i64,
-            String,
-            Option<i32>,
-            i64,
-            String,
-        ) = tx
-            .query_row(
-                "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
-                 FROM blocks b
-                 INNER JOIN pages p ON p.id = b.page_id
-                 WHERE b.id = ?1",
-                params![block_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-            )
-            .optional()?
-            .ok_or(RefactorError::BlockNotFound(block_id))?;
-
-        tx.execute(
-            "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
-            params![left_content, now, block_id],
-        )?;
-        fts_delete(&tx, block_id, &old_content)?;
-        fts_insert(&tx, block_id, left_content)?;
-
+        let original_block = write_block_content(&tx, block_id, left_content, now)?;
+        let page_id = original_block.page_id;
         let new_sort_order = compute_insert_sort_order(&tx, page_id, Some(block_id))?;
         tx.execute(
             "INSERT INTO blocks (page_id, sort_order, created_at, updated_at, content)
@@ -285,21 +228,11 @@ impl SuStorage {
         sync_block_links(&tx, block_id, left_content, now)?;
         tx.commit()?;
 
-        let original_block = Block {
-            id: block_id,
-            page_id,
-            page_name: page_name.clone(),
-            page_journal_day,
-            created_at,
-            updated_at: now,
-            content: left_content.to_string(),
-            markdown: parse_markdown_blocks(left_content),
-        };
         let new_block = Block {
             id: new_block_id,
             page_id,
-            page_name,
-            page_journal_day,
+            page_name: original_block.page_name.clone(),
+            page_journal_day: original_block.page_journal_day,
             created_at: now,
             updated_at: now,
             content: right_content.to_string(),
@@ -308,37 +241,59 @@ impl SuStorage {
         Ok((original_block, new_block))
     }
 
+    /// Remove one boundary, retaining the left block and the exact join offset.
+    /// Read the neighbor inside the transaction so queued saves are included.
+    pub fn merge_blocks(
+        &mut self,
+        block_id: i64,
+        neighbor_id: i64,
+        direction: BlockDirection,
+        draft: &str,
+    ) -> Result<(Block, usize), RefactorError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (left_id, right_id) = match direction {
+            BlockDirection::Previous => (neighbor_id, block_id),
+            BlockDirection::Next => (block_id, neighbor_id),
+        };
+        // Match the page's full display order, including ties after reordering.
+        let pair = tx.query_row(
+            "SELECT l.content, r.content FROM blocks l
+             JOIN blocks r ON r.id = (
+                 SELECT b.id FROM blocks b
+                 WHERE b.page_id = l.page_id AND (b.sort_order, b.created_at, b.id)
+                       > (l.sort_order, l.created_at, l.id)
+                 ORDER BY b.sort_order, b.created_at, b.id LIMIT 1
+             )
+             WHERE l.id = ?1 AND r.id = ?2",
+            params![left_id, right_id],
+            |row| match direction {
+                BlockDirection::Previous => Ok((row.get::<_, String>(0)?, draft.to_owned())),
+                BlockDirection::Next => Ok((draft.to_owned(), row.get::<_, String>(1)?)),
+            },
+        ).optional()?.ok_or(RefactorError::BlocksNotAdjacent)?;
+        let (mut content, right) = pair;
+        let caret = content.len();
+        content.push_str(&right);
+        let now = now_millis();
+        let merged = write_block_content(&tx, left_id, &content, now)?;
+        // Index the retained links before cleaning up the removed block's targets.
+        sync_block_links(&tx, left_id, &content, now)?;
+        delete_block_tx(&tx, right_id)?;
+        tx.commit()?;
+        Ok((merged, caret))
+    }
+
     /// Delete a block, updating FTS5 and removing newly orphaned implicit pages.
     pub fn delete_block(&mut self, block_id: i64) -> Result<Option<String>, RefactorError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let row: Option<(i64, String, String)> = tx
-            .query_row(
-                "SELECT b.page_id, p.name, b.content
-                 FROM blocks b
-                 INNER JOIN pages p ON p.id = b.page_id
-                 WHERE b.id = ?1",
-                params![block_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-
-        let Some((page_id, page_name, old_content)) = row else {
-            tx.commit()?;
-            return Ok(None);
-        };
-
-        let mut candidates = fetch_linked_page_ids(&tx, block_id)?;
-        candidates.push(page_id);
-
-        fts_delete(&tx, block_id, &old_content)?;
-        tx.execute("DELETE FROM blocks WHERE id = ?1", params![block_id])?;
-        cleanup_implicit_orphans(&tx, &candidates)?;
-
+        let page_name = delete_block_tx(&tx, block_id)?;
         tx.commit()?;
-        Ok(Some(page_name))
+        Ok(page_name)
     }
 
     /// Reorder or move `block_id` into `target_page_name` right after `after_block_id`
@@ -407,6 +362,74 @@ impl SuStorage {
             .optional()?;
         Ok(row)
     }
+}
+
+fn write_block_content(
+    tx: &Transaction<'_>,
+    block_id: i64,
+    content: &str,
+    now: i64,
+) -> Result<Block, RefactorError> {
+    let (page_id, page_name, page_journal_day, created_at, old_content): (
+        i64,
+        String,
+        Option<i32>,
+        i64,
+        String,
+    ) = tx
+        .query_row(
+            "SELECT b.page_id, p.name, p.journal_day, b.created_at, b.content
+             FROM blocks b
+             INNER JOIN pages p ON p.id = b.page_id
+             WHERE b.id = ?1",
+            params![block_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .optional()?
+        .ok_or(RefactorError::BlockNotFound(block_id))?;
+
+    tx.execute(
+        "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
+        params![content, now, block_id],
+    )?;
+    fts_delete(tx, block_id, &old_content)?;
+    fts_insert(tx, block_id, content)?;
+    Ok(Block {
+        id: block_id,
+        page_id,
+        page_name,
+        page_journal_day,
+        created_at,
+        updated_at: now,
+        content: content.to_owned(),
+        markdown: parse_markdown_blocks(content),
+    })
+}
+
+fn delete_block_tx(tx: &Transaction<'_>, block_id: i64) -> Result<Option<String>, RefactorError> {
+    let row: Option<(i64, String, String)> = tx
+        .query_row(
+            "SELECT b.page_id, p.name, b.content
+             FROM blocks b
+             INNER JOIN pages p ON p.id = b.page_id
+             WHERE b.id = ?1",
+            params![block_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+
+    let Some((page_id, page_name, old_content)) = row else {
+        return Ok(None);
+    };
+
+    let mut candidates = fetch_linked_page_ids(tx, block_id)?;
+    candidates.push(page_id);
+
+    fts_delete(tx, block_id, &old_content)?;
+    tx.execute("DELETE FROM blocks WHERE id = ?1", params![block_id])?;
+    cleanup_implicit_orphans(tx, &candidates)?;
+
+    Ok(Some(page_name))
 }
 
 pub(crate) fn row_to_block(row: &rusqlite::Row<'_>) -> rusqlite::Result<Block> {

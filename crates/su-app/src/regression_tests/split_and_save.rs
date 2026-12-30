@@ -74,7 +74,7 @@ fn enter_split_at_end_preserves_inflight_and_post_focus_typing_in_db() {
 
     // Editor stays consistent on the original block while SplitBlock is in flight
     assert_eq!(h.editor.editing_block_id(), Some(original.id));
-    assert!(h.editor.has_pending_split());
+    assert!(h.editor.has_pending_edit());
     assert_eq!(h.editor.edit_draft_text(), left_expected);
 
     // t = 80ms: user types "第一句" before BlockSplit arrives
@@ -333,7 +333,7 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
         CoreCmd::SplitBlock { split_id, .. } => split_id,
         other => panic!("expected SplitBlock, got {other:?}"),
     };
-    assert!(h.editor.has_pending_split());
+    assert!(h.editor.has_pending_edit());
 
     // 1. Direct CoreEvent::BlockSaveFailed delivery
     let err_msg = "拆分保存失败：数据库不可写".to_string();
@@ -360,7 +360,7 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     );
     assert!(h.editor.is_dirty(), "failed split must keep draft dirty");
     assert!(
-        !h.editor.has_pending_split(),
+        !h.editor.has_pending_edit(),
         "failed split must clear pending split state so user can continue editing"
     );
     assert!(h.state.toast_visible(), "failed split must show a toast");
@@ -372,8 +372,8 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     let missing_id = 999_999_i64;
     h.editor
         .begin_edit_block_at(missing_id, &original.page_name, original_text, split_pos);
-    h.editor.begin_pending_split(missing_id, split_pos, true);
-    let split_id_2 = h.editor.pending_split_id().expect("split_id_2 recorded");
+    h.editor.begin_pending_edit(missing_id, split_pos);
+    let split_id_2 = h.editor.pending_edit_id().expect("split_id_2 recorded");
     worker_tx
         .send(CoreCmd::SplitBlock {
             split_id: split_id_2,
@@ -391,7 +391,7 @@ fn failed_split_leaves_original_text_intact_and_shows_toast() {
     assert_eq!(h.editor.editing_block_id(), Some(missing_id));
     assert_eq!(h.editor.edit_draft_text(), original_text);
     assert!(h.editor.is_dirty());
-    assert!(!h.editor.has_pending_split());
+    assert!(!h.editor.has_pending_edit());
     assert_eq!(h.state.toast_tone(), ToastTone::Error);
     assert!(!h.state.toast_message().is_empty());
 

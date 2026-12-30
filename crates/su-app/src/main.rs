@@ -33,6 +33,7 @@ use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Rout
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
+use crate::widgets::block_editor::inline_block_selection_render;
 use crate::widgets::lucide::lucide_icon_render;
 
 fn resolve_data_dir() -> PathBuf {
@@ -104,6 +105,7 @@ fn main() -> Result<(), SoftbufferError> {
                 .build();
             app.with_widget(rich_paragraph_render::view());
             app.with_widget(lucide_icon_render::view());
+            app.with_widget(inline_block_selection_render::view());
             app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
             app.add_plugin(build_keymap_plugin());
 
@@ -178,6 +180,7 @@ fn main() -> Result<(), SoftbufferError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::regression_tests::mouse_click;
     use models::{detect_trigger, format_completion};
     use std::time::{Duration, Instant};
     use su_core::model::SuggestMode;
@@ -295,6 +298,7 @@ mod tests {
             .build();
         app.with_widget(rich_paragraph_render::view());
         app.with_widget(lucide_icon_render::view());
+        app.with_widget(inline_block_selection_render::view());
 
         app.add_resource(WorkerResource { handle: worker });
 
@@ -373,22 +377,7 @@ mod tests {
             .expect("at least one visible RichParagraph rendered");
         let click_x = first_origin.x + Fixed::from_int(60);
         let click_y = first_origin.y + Fixed::from_int(10);
-        app.send_input(mirui::surface::InputEvent::PointerDown {
-            x: click_x,
-            y: click_y,
-            button: mirui::input::event::input::PointerButton::Primary,
-            kind: mirui::input::event::input::PointerKind::Mouse,
-            id: 0,
-        });
-        app.try_step().expect("handle pointer down");
-        app.send_input(mirui::surface::InputEvent::PointerUp {
-            x: click_x,
-            y: click_y,
-            button: mirui::input::event::input::PointerButton::Primary,
-            kind: mirui::input::event::input::PointerKind::Mouse,
-            id: 0,
-        });
-        app.try_step().expect("handle pointer tap");
+        mouse_click(&mut app, click_x, click_y);
         app.try_step().expect("mount & focus inline editor at clicked caret");
         assert_eq!(
             editor.editing_block_id(),
@@ -417,21 +406,7 @@ mod tests {
             .expect("today's last block rendered");
         let ghost_x = last_today_origin.x + Fixed::from_int(40);
         let ghost_y = last_today_origin.y + Fixed::from_int(32);
-        app.send_input(mirui::surface::InputEvent::PointerDown {
-            x: ghost_x,
-            y: ghost_y,
-            button: mirui::input::event::input::PointerButton::Primary,
-            kind: mirui::input::event::input::PointerKind::Mouse,
-            id: 0,
-        });
-        app.try_step().expect("ghost line pointer down");
-        app.send_input(mirui::surface::InputEvent::PointerUp {
-            x: ghost_x,
-            y: ghost_y,
-            button: mirui::input::event::input::PointerButton::Primary,
-            kind: mirui::input::event::input::PointerKind::Mouse,
-            id: 0,
-        });
+        mouse_click(&mut app, ghost_x, ghost_y);
         let ghost_deadline = Instant::now() + Duration::from_secs(3);
         while (state.journal_days()[0].blocks.len() <= before_count
             || editor.editing_block_id().is_none()
@@ -464,22 +439,7 @@ mod tests {
         if let Ok(path) = std::env::var("SU_SNAPSHOT_POPOVER") {
             let grip_x = Fixed::from_int(268);
             let grip_y = Fixed::from_int(130);
-            app.send_input(mirui::surface::InputEvent::PointerDown {
-                x: grip_x,
-                y: grip_y,
-                button: mirui::input::event::input::PointerButton::Primary,
-                kind: mirui::input::event::input::PointerKind::Mouse,
-                id: 0,
-            });
-            app.try_step().expect("grip pointer down");
-            app.send_input(mirui::surface::InputEvent::PointerUp {
-                x: grip_x,
-                y: grip_y,
-                button: mirui::input::event::input::PointerButton::Primary,
-                kind: mirui::input::event::input::PointerKind::Mouse,
-                id: 0,
-            });
-            app.try_step().expect("open block grip popover");
+            mouse_click(&mut app, grip_x, grip_y);
             app.try_step().expect("layout block grip popover");
             state.dismiss_toast();
             app.render().expect("render block grip popover");

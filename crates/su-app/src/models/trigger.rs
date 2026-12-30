@@ -74,3 +74,19 @@ pub fn format_completion(mode: SuggestMode, canonical_name: &str) -> String {
         SuggestMode::Hashtag => format!("#{canonical_name} "),
     }
 }
+
+/// Extend `trigger_end` past auto-paired closing WikiLink brackets (`]]` / `】】`)
+/// immediately following the caret so accepting a suggestion keeps a single closing pair.
+pub fn completion_replace_end(mode: SuggestMode, text: &str, trigger_end: usize) -> usize {
+    let end = text.floor_char_boundary(trigger_end.min(text.len()));
+    if matches!(mode, SuggestMode::WikiLink) {
+        let rest = &text[end..];
+        if rest.starts_with("]]") {
+            return end + "]]".len();
+        }
+        if rest.starts_with("】】") {
+            return end + "】】".len();
+        }
+    }
+    end
+}

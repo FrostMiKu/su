@@ -1,7 +1,7 @@
 use crossbeam_channel::Sender;
 use mirui::app::plugins::KeymapTriggered;
-use mirui::ecs::DeltaTimeMs;
-use mirui::input::event::focus::FocusState;
+use mirui::ecs::{CommandCommitError, DeferredOperation, DeltaTimeMs, World};
+use mirui::input::event::focus::{FocusState, focus_entity};
 use mirui::input::event::input::TextCommitted;
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
@@ -12,15 +12,46 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::models::{
     ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
-    NavPathRef, Route, UiPrefs, detect_trigger, format_completion,
+    NavPathRef, Route, UiPrefs, completion_replace_end, detect_trigger, format_completion,
 };
 use crate::theme::theme_for_dark_mode;
 
-/// Marker component attached to the active inline block `TextInput` so `bridge_tick`
-/// can focus it automatically on the frame it appears.
+/// Identifies the block represented by each inline `TextInput`.
 #[mirui::component]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InlineBlockEditor(pub i64);
+
+/// NavigationStack retains other views of the same block. Let MirUI check which
+/// editor can accept focus, and keep the request pending while it mounts.
+struct FocusBlockEditor {
+    block_id: i64,
+    editor: ActiveEditorRef,
+}
+
+impl DeferredOperation for FocusBlockEditor {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        let candidates: Vec<_> = world
+            .query::<InlineBlockEditor>()
+            .iter()
+            .filter_map(|(node, marker)| (marker.0 == self.block_id).then_some(node))
+            .collect();
+        if let Some(node) = candidates.into_iter().find(|&node| focus_entity(world, node))
+            && let Some(input) = world.get_mut::<TextEditing>(node)
+        {
+            let requested = self.editor.pending_focus_byte();
+            let pos = input.read(|text| text.floor_char_boundary(requested.unwrap_or(text.len())));
+            let caret = TextSelection {
+                anchor: pos,
+                cursor: pos,
+            };
+            if input.set_selection(caret).is_ok() {
+                self.editor.update_cursor(pos);
+                self.editor.clear_pending_focus();
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Registered `#[model]` command bus wrapping `Sender<CoreCmd>`.
 #[model]
@@ -53,8 +84,7 @@ pub fn bridge_tick(
     worker: res!(WorkerResource),
     delta: res!(DeltaTimeMs),
     theme: res!(Theme),
-    focus: res!(mut FocusState),
-    inline_editors: query!(Entity, InlineBlockEditor, mut TextEditing),
+    focus: res!(FocusState),
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
@@ -74,23 +104,11 @@ pub fn bridge_tick(
     if editor.focused_editor_entity() != focus.focused {
         editor.set_focused_editor_entity(focus.focused);
     }
-    if let Some(target_id) = editor.pending_focus_block() {
-        if let Some((node, _, mut te)) = inline_editors
-            .into_iter()
-            .find(|(_, marker, _)| marker.0 == target_id)
-        {
-            focus.focused = Some(node);
-            let pos = editor
-                .pending_focus_byte()
-                .unwrap_or_else(|| te.len())
-                .min(te.len());
-            let _ = te.set_selection(TextSelection {
-                anchor: pos,
-                cursor: pos,
-            });
-            editor.update_cursor(pos);
-            editor.clear_pending_focus();
-        }
+    if let Some(block_id) = editor.pending_focus_block() {
+        commands.enqueue(FocusBlockEditor {
+            block_id,
+            editor: editor.clone(),
+        });
     }
 
     // 3. Sync theme with persisted preference
@@ -107,7 +125,7 @@ pub fn bridge_tick(
     let edit_rev = editor.edit_draft().revision();
     if edit_rev != editor.last_edit_revision() {
         editor.set_last_edit_revision(edit_rev);
-        if editor.editing_block_id().is_some() && !editor.is_buffering_pending_split() {
+        if editor.editing_block_id().is_some() && !editor.is_buffering_pending_edit() {
             editor.mark_edited();
             let text = editor.edit_draft_text();
             update_suggest_for_text(&bus, &editor, &suggest, &text);
@@ -118,18 +136,10 @@ pub fn bridge_tick(
     let dt_ms = u32::from(delta.0.min(100));
     editor.tick_debounce(dt_ms);
     if editor.autosave_due()
-        && !editor.is_buffering_pending_split()
+        && !editor.is_buffering_pending_edit()
         && let Some(block_id) = editor.editing_block_id()
     {
-        editor.prepare_save_dispatch(block_id, false);
-        if let Some(save_seq) = editor.dispatched_save_seq() {
-            let content = editor.edit_draft_text();
-            bus.send(CoreCmd::UpdateBlock {
-                block_id,
-                content,
-                save_seq: Some(save_seq),
-            });
-        }
+        save_block(bus, editor, block_id, editor.edit_draft_text(), false);
     }
 
     // 6. Observe Search query document revision for live FTS5 search
@@ -211,14 +221,21 @@ pub(crate) fn apply_core_event(
             new_block,
             focus_after_create,
         } => {
-            editor.complete_pending_split(
+            editor.complete_pending_edit(
                 split_id,
                 original_block.id,
-                new_block.id,
-                &new_block.page_name,
-                &new_block.content,
+                new_block,
+                0,
                 focus_after_create,
             );
+        }
+        CoreEvent::BlocksMerged {
+            edit_id,
+            source_block_id,
+            block,
+            caret,
+        } => {
+            editor.complete_pending_edit(edit_id, source_block_id, block, caret, true);
         }
         CoreEvent::BlockSaveFailed {
             block_id,
@@ -323,8 +340,26 @@ pub(crate) fn apply_core_event(
             );
         }
         CoreEvent::Error { message } => {
+            editor.clear_pending_trailing_create();
             state.show_toast(ToastTone::Error, message, None, 4500);
         }
+    }
+}
+
+pub fn save_block(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    block_id: i64,
+    content: String,
+    exit_after_save: bool,
+) {
+    editor.prepare_save_dispatch(block_id, exit_after_save);
+    if let Some(save_seq) = editor.dispatched_save_seq() {
+        bus.send(CoreCmd::UpdateBlock {
+            block_id,
+            content,
+            save_seq: Some(save_seq),
+        });
     }
 }
 
@@ -337,15 +372,11 @@ pub fn flush_and_exit_editor(
     suggest: &LinkSuggestRef,
 ) {
     suggest.close();
-    if editor.has_pending_split() {
-        editor.detach_pending_split_for_flush();
-        if let Some((split_id, prefix_text)) = editor.pending_split_flush() {
-            editor.clear_pending_split_flush();
-            bus.send(CoreCmd::FlushPendingSplit {
-                split_id,
-                prefix_text,
-            });
+    if editor.has_pending_edit() {
+        if let Some((edit_id, text)) = editor.pending_edit_flush() {
+            bus.send(CoreCmd::FlushPendingEdit { edit_id, text });
         }
+        editor.exit_inline_edit();
         return;
     }
     if let Some(block_id) = editor.editing_block_id() {
@@ -354,14 +385,7 @@ pub fn flush_and_exit_editor(
             bus.send(CoreCmd::DeleteBlock { block_id });
             editor.exit_inline_edit();
         } else if editor.has_unsaved_changes() {
-            editor.prepare_save_dispatch(block_id, true);
-            if let Some(save_seq) = editor.dispatched_save_seq() {
-                bus.send(CoreCmd::UpdateBlock {
-                    block_id,
-                    content: content.trim_end().to_string(),
-                    save_seq: Some(save_seq),
-                });
-            }
+            save_block(bus, editor, block_id, content.trim_end().to_owned(), true);
         } else {
             editor.exit_inline_edit();
         }
@@ -369,7 +393,7 @@ pub fn flush_and_exit_editor(
 }
 
 /// Application-level fallback for `TextCommitted` arriving when no `TextInput` currently holds
-/// focus during an in-flight block split or right before the newly mounted block gains focus.
+/// focus during a split or merge, or right before the newly mounted block gains focus.
 #[event]
 pub fn on_app_text_committed(
     ev: event!(TextCommitted),
@@ -379,12 +403,16 @@ pub fn on_app_text_committed(
     if focus.focused.is_some() {
         return false;
     }
-    if editor.is_buffering_pending_split() {
-        editor.queue_pending_split_text(ev.text());
+    buffer_editor_text(editor, ev.text())
+}
+
+pub fn buffer_editor_text(editor: &ActiveEditorRef, text: &str) -> bool {
+    if editor.is_buffering_pending_edit() {
+        editor.queue_pending_edit_text(text);
         return true;
     }
     if editor.pending_focus_block().is_some() {
-        editor.insert_text_before_focus(ev.text());
+        editor.insert_text_before_focus(text);
         return true;
     }
     false
@@ -400,6 +428,65 @@ pub fn on_app_quit(
     suggest: model!(LinkSuggest),
 ) {
     flush_and_exit_editor(&bus, &editor, &suggest);
+}
+
+pub fn begin_block_edit(editor: &ActiveEditorRef, block_id: i64, caret: usize) -> u64 {
+    editor.begin_pending_edit(block_id, caret);
+    editor.pending_edit_id().expect("block edit just started")
+}
+
+/// Activate the virtual `TrailingNode` at the bottom of `page_name`.
+///
+/// Guarantees a single trailing writable block:
+/// - Ignores duplicate clicks while a trailing create or split is already in flight.
+/// - Keeps focus in place when the last block is already an empty active editor.
+/// - Focuses an existing blank last block instead of appending a second empty block.
+/// - Otherwise flushes any active edit and appends a single new empty block below.
+pub fn activate_trailing_node(
+    bus: &CoreBusRef,
+    state: &AppStateRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    page_name: String,
+    after_block_id: Option<i64>,
+) {
+    if editor.is_buffering_pending_edit() || editor.is_creating_trailing_for(&page_name) {
+        return;
+    }
+
+    if let Some(editing_id) = editor.editing_block_id() {
+        if after_block_id == Some(editing_id) {
+            if editor.edit_draft_text().trim().is_empty() {
+                return;
+            }
+            split_and_focus_block(
+                bus,
+                editor,
+                suggest,
+                page_name,
+                after_block_id,
+                None,
+                String::new(),
+            );
+            return;
+        }
+        flush_and_exit_editor(bus, editor, suggest);
+    }
+
+    if let Some(last) = state.last_block_on_page(&page_name)
+        && last.content.trim().is_empty()
+    {
+        editor.begin_edit_block_at_start(last.id, &page_name, "");
+        return;
+    }
+
+    editor.begin_pending_trailing_create(&page_name);
+    bus.send(CoreCmd::CreateBlock {
+        page_name,
+        after_block_id,
+        content: String::new(),
+        focus_after_create: true,
+    });
 }
 
 /// Create a new block on `page_name` (after `after_block_id` if given) and focus it immediately.
@@ -427,14 +514,13 @@ pub fn split_and_focus_block(
     suggest.close();
     if let Some(block_id) = editor.editing_block_id() {
         if after_block_id == Some(block_id) {
-            if editor.is_buffering_pending_split() {
+            if editor.is_buffering_pending_edit() {
                 return;
             }
             let raw_left = left_override.unwrap_or_else(|| editor.edit_draft_text());
             let left_content = raw_left.trim_end().to_string();
             let split_caret = raw_left.len().min(editor.edit_draft_len());
-            editor.begin_pending_split(block_id, split_caret, true);
-            let split_id = editor.pending_split_id().unwrap_or(1);
+            let split_id = begin_block_edit(editor, block_id, split_caret);
             bus.send(CoreCmd::SplitBlock {
                 split_id,
                 block_id,
@@ -463,7 +549,8 @@ pub fn accept_suggest_candidate(
 ) -> usize {
     let mode = suggest.mode();
     let start = suggest.trigger_start_byte();
-    let end = suggest.trigger_end_byte();
+    let text = editor.edit_draft_text();
+    let end = completion_replace_end(mode, &text, suggest.trigger_end_byte());
     let replacement = format_completion(mode, page_name);
     editor.apply_completion(start, end, &replacement);
     let new_cursor = editor.cursor_byte();

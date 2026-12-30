@@ -12,7 +12,7 @@ pub use prefs::UiPrefs;
 #[cfg(test)]
 pub use prefs::UiPrefsHandle;
 pub use state::{AppState, AppStateHandle};
-pub use trigger::{detect_trigger, format_completion};
+pub use trigger::{completion_replace_end, detect_trigger, format_completion};
 
 use mirui::core::model::BindType;
 use mirui::ui::widgets::navigation::NavigationPath;

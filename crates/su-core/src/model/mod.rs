@@ -4,7 +4,7 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 
 pub use commands::{
-    BlockWriteOp, CoreCmd, CoreEvent, DeleteMode, RefactorAction, RefactorLogEntry,
+    BlockDirection, BlockWriteOp, CoreCmd, CoreEvent, DeleteMode, RefactorAction, RefactorLogEntry,
     RefactorPreview, RefactorResult,
 };
 

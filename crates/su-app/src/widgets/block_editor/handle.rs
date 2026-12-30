@@ -1,7 +1,7 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
 use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
-use su_core::model::CoreCmd;
+use su_core::model::{BlockDirection, CoreCmd};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor, insert_and_focus_block};
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
@@ -11,8 +11,10 @@ use crate::widgets::lucide::{Lucide, LucideIcon};
 /// Drag-and-drop group ID shared by all block grip handles and block drop targets.
 pub const BLOCK_DRAG_GROUP: u32 = 0x5355_0001;
 
-/// Fixed left gutter width reserved for the block grip handle so prose never shifts.
-pub const BLOCK_GUTTER_WIDTH: i32 = 24;
+/// Left overhang width reserved outside the block column for the floating grip handle.
+/// Covers the full strip up to the block's left edge (`x = 0`) so moving the pointer
+/// from text into the handle stays inside the block's hover subtree with zero gap.
+pub const BLOCK_GUTTER_WIDTH: i32 = 28;
 
 #[event]
 fn on_grip_tap(
@@ -26,7 +28,7 @@ fn on_grip_tap(
     }
 }
 
-/// Hover-revealed Lucide `GripVertical` block handle:
+/// Hover-revealed Lucide `GripVertical` block handle hanging to the left of the block column:
 /// - Drag to reorder blocks across the page via MirUI's native `Draggable` protocol.
 /// - Tap to open the anchored block action menu (`Popover`).
 #[compose]
@@ -37,12 +39,20 @@ pub fn block_grip_handle(
 ) -> Entity {
     ui! {
         View (
+            position: Position::Absolute,
+            left: -BLOCK_GUTTER_WIDTH,
+            top: 2,
             width: BLOCK_GUTTER_WIDTH,
-            padding: Padding::all(0),
-            justify: JustifyContent::Center,
-            align: AlignItems::FlexStart,
-            shrink: 0
-        ) [PointerFocus::Preserve] {
+            height: 22,
+            padding: Padding {
+                top: Dimension::px(0),
+                right: Dimension::px(6),
+                bottom: Dimension::px(0),
+                left: Dimension::px(2),
+            },
+            justify: JustifyContent::FlexStart,
+            align: AlignItems::Center
+        ) [PointerFocus::Preserve, HitTarget] {
             Button (
                 frame: (20, 20),
                 border_radius: 5,
@@ -150,8 +160,8 @@ pub fn block_action_menu_popover(
                 ) [PointerFocus::Preserve] on Tap {
                     if let Some((block_id, page_name)) = editor.block_menu_target() {
                         editor.close_block_menu();
-                        if let Some(prev) = state.neighbor_block(&page_name, block_id, -1) {
-                            let before_prev = state.neighbor_block(&page_name, prev.id, -1);
+                        if let Some(prev) = state.neighbor_block(&page_name, block_id, BlockDirection::Previous) {
+                            let before_prev = state.neighbor_block(&page_name, prev.id, BlockDirection::Previous);
                             bus.send(CoreCmd::MoveBlock {
                                 block_id,
                                 target_page_name: page_name,
@@ -186,7 +196,7 @@ pub fn block_action_menu_popover(
                 ) [PointerFocus::Preserve] on Tap {
                     if let Some((block_id, page_name)) = editor.block_menu_target() {
                         editor.close_block_menu();
-                        if let Some(next) = state.neighbor_block(&page_name, block_id, 1) {
+                        if let Some(next) = state.neighbor_block(&page_name, block_id, BlockDirection::Next) {
                             bus.send(CoreCmd::MoveBlock {
                                 block_id,
                                 target_page_name: page_name,

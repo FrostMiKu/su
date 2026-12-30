@@ -14,8 +14,12 @@ use crate::widgets::lucide::{Lucide, LucideIcon};
 /// Annotated with `[PointerFocus::Preserve]` so clicking a candidate never steals focus
 /// from the active `TextInput` or interrupts an active CJK IME session.
 #[compose]
-pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSuggest)) -> Entity {
-    let anchor = match editor.focused_editor_entity() {
+pub fn suggest_popover_card(
+    anchor_entity: Option<Entity>,
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+) -> Entity {
+    let anchor = match anchor_entity {
         Some(target) => AnchorTarget::Caret(target),
         None => AnchorTarget::Point(Point {
             x: Fixed::from_int(284),
@@ -24,6 +28,7 @@ pub fn suggest_popover_card(editor: model!(ActiveEditor), suggest: model!(LinkSu
     };
     let popover = Popover::new(anchor)
         .with_placement(Placement::BottomStart)
+        .with_offset(Fixed::from_int(4))
         .with_dismiss(DismissPolicy::PassThrough);
 
     ui! {

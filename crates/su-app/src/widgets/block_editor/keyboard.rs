@@ -1,21 +1,24 @@
-use mirui::input::event::input::{KEY_BACKSPACE, KEY_ESCAPE, KEY_RETURN, TextCommitted};
+use mirui::input::event::input::{
+    KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE, KEY_LEFT, KEY_RETURN, KEY_RIGHT, KEY_TAB, KEY_UNKNOWN,
+    TextCommitted,
+};
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
-use su_core::model::CoreCmd;
+use su_core::model::{BlockDirection, CoreCmd};
 
 use crate::bridge::{
-    CoreBus, accept_suggest_candidate, flush_and_exit_editor, insert_and_focus_block,
-    split_and_focus_block,
+    CoreBus, accept_suggest_candidate, begin_block_edit, buffer_editor_text, flush_and_exit_editor,
+    save_block, split_and_focus_block,
 };
 use crate::models::{ActiveEditor, AppState, LinkSuggest};
+use crate::widgets::block_editor::markdown_edit::{EnterAction, resolve_enter, resolve_tab};
 
 /// Unified block-editor keyboard handler returning `bool`:
 /// - `Cmd/Ctrl + Z/Shift+Z/Y/A/C/X/V`: native undo/redo/select-all/clipboard
 /// - `Enter` (no Shift): commit current block and immediately insert & focus a new block below
 /// - `Shift + Enter`: passes through (`false`) for soft line break inside the current block
-/// - `Backspace` on empty block: deletes the empty block and jumps back to the previous block
-/// - `ArrowUp` at start / `ArrowDown` at end: smoothly moves focus to adjacent sibling block
+/// - Plain arrows cross block boundaries and Backspace/Delete join adjacent blocks.
 /// - `Esc`: saves and exits editing mode
 #[event]
 #[allow(clippy::too_many_arguments)]
@@ -32,14 +35,16 @@ pub fn on_editor_key(
     if !ev.pressed {
         return false;
     }
-    if editor.is_buffering_pending_split() {
-        let is_backspace = ev.code == KEY_BACKSPACE || ev.physical == Some(PhysicalKey::Backspace);
-        if is_backspace {
-            editor.pop_pending_split_char();
+    if editor.is_buffering_pending_edit() {
+        if matches!(
+            BoundaryAction::from_key(ev),
+            Some(BoundaryAction::Merge(BlockDirection::Previous))
+        ) {
+            editor.pop_pending_edit_char();
             return true;
         }
         if ev.code == KEY_ESCAPE || ev.physical == Some(PhysicalKey::Escape) {
-            flush_and_exit_editor(&bus, &editor, &suggest);
+            flush_and_exit_editor(bus, editor, suggest);
             return true;
         }
         return true;
@@ -102,7 +107,9 @@ pub fn on_editor_key(
         }
     }
 
-    // 2. Autocomplete popover navigation
+    // 2. Autocomplete popover navigation & acceptance (`Up` / `Down` / `Enter` / `Tab` / `Esc`)
+    let is_enter = ev.code == KEY_RETURN || ev.physical == Some(PhysicalKey::Enter);
+    let is_tab = ev.code == KEY_TAB || ev.physical == Some(PhysicalKey::Tab);
     if suggest.open() {
         match ev.physical {
             Some(PhysicalKey::ArrowUp) => {
@@ -117,25 +124,26 @@ pub fn on_editor_key(
                 suggest.close();
                 return true;
             }
-            Some(PhysicalKey::Tab) => {
-                if let Some(name) = suggest.selected_page_name() {
-                    let pos = accept_suggest_candidate(&editor, &suggest, &name);
-                    if let Some(mut te) = editors.get(node) {
-                        let clamped = pos.min(te.len());
-                        let _ = te.set_selection(TextSelection {
-                            anchor: clamped,
-                            cursor: clamped,
-                        });
-                        editor.update_cursor(clamped);
-                        editor.clear_pending_focus();
-                    }
-                    return true;
-                }
-            }
             _ => {}
         }
         if ev.code == KEY_ESCAPE {
             suggest.close();
+            return true;
+        }
+        if mods == Default::default()
+            && (is_enter || is_tab)
+            && let Some(name) = suggest.active_completion_target()
+        {
+            let pos = accept_suggest_candidate(editor, suggest, &name);
+            if let Some(mut te) = editors.get(node) {
+                let clamped = pos.min(te.len());
+                let _ = te.set_selection(TextSelection {
+                    anchor: clamped,
+                    cursor: clamped,
+                });
+                editor.update_cursor(clamped);
+                editor.clear_pending_focus();
+            }
             return true;
         }
     }
@@ -145,99 +153,170 @@ pub fn on_editor_key(
     };
     let page_name = editor.editing_page_name();
 
-    // 3. Plain Enter -> split at caret (or append empty block when at end) and focus next block
-    let is_enter = ev.code == KEY_RETURN || ev.physical == Some(PhysicalKey::Enter);
-    if is_enter && !mods.shift {
-        if let Some(pname) = page_name {
-            let full = editor.edit_draft_text();
-            let caret = editors
-                .get(node)
-                .map(|te| te.cursor())
-                .unwrap_or_else(|| editor.cursor_byte())
-                .min(full.len());
-            if caret < full.len() && full.is_char_boundary(caret) {
-                let left = full[..caret].to_string();
-                let right = full[caret..].to_string();
+    // 3. Plain Enter -> continue Markdown containers (code block / list / blockquote)
+    // in place, or split/create the next block for paragraphs, headings, and exited containers.
+    if is_enter
+        && mods == Default::default()
+        && let Some(pname) = page_name
+    {
+        let full = editor.edit_draft_text();
+        let (sel_start, sel_end) = editors
+            .get(node)
+            .map(|te| {
+                let range = te.selection().range();
+                (range.start, range.end)
+            })
+            .unwrap_or_else(|| {
+                let pos = editor.cursor_byte().min(full.len());
+                (pos, pos)
+            });
+        match resolve_enter(&full, sel_start, sel_end) {
+            EnterAction::EditInPlace {
+                replace_range,
+                insert,
+                new_cursor,
+            } => {
+                let _ = editor.edit_draft().replace(replace_range, &insert);
+                if let Some(mut te) = editors.get(node) {
+                    let clamped = new_cursor.min(te.len());
+                    let _ = te.set_selection(TextSelection {
+                        anchor: clamped,
+                        cursor: clamped,
+                    });
+                    editor.update_cursor(clamped);
+                    editor.clear_pending_focus();
+                }
+            }
+            EnterAction::SplitBlock { left, right } => {
                 split_and_focus_block(
-                    &bus,
-                    &editor,
-                    &suggest,
+                    bus,
+                    editor,
+                    suggest,
                     pname,
                     Some(block_id),
                     Some(left),
                     right,
                 );
-            } else {
-                insert_and_focus_block(&bus, &editor, &suggest, pname, Some(block_id));
+            }
+        }
+        return true;
+    }
+
+    // 3b. Tab / Shift+Tab -> indent or outdent list items and fenced code block lines.
+    if is_tab && !mods.control && !mods.meta && !mods.alt {
+        let full = editor.edit_draft_text();
+        let (sel_start, sel_end) = editors
+            .get(node)
+            .map(|te| {
+                let range = te.selection().range();
+                (range.start, range.end)
+            })
+            .unwrap_or_else(|| {
+                let pos = editor.cursor_byte().min(full.len());
+                (pos, pos)
+            });
+        if let Some(edit) = resolve_tab(&full, sel_start, sel_end, mods.shift) {
+            if !edit.replace_range.is_empty() || !edit.insert.is_empty() {
+                let _ = editor.edit_draft().replace(edit.replace_range, &edit.insert);
+            }
+            if let Some(mut te) = editors.get(node) {
+                let clamped = edit.new_cursor.min(te.len());
+                let _ = te.set_selection(TextSelection {
+                    anchor: clamped,
+                    cursor: clamped,
+                });
+                editor.update_cursor(clamped);
+                editor.clear_pending_focus();
             }
             return true;
         }
     }
 
-    // 4. Backspace on an empty block -> delete it and return focus to previous block
-    let is_backspace = ev.code == KEY_BACKSPACE || ev.physical == Some(PhysicalKey::Backspace);
-    if is_backspace && editor.edit_draft_len() == 0 {
-        let prev = page_name
-            .as_deref()
-            .and_then(|p| state.neighbor_block(p, block_id, -1));
+    // 4. Only an unmodified key at a collapsed caret can cross a block boundary.
+    if mods == Default::default()
+        && let Some(action) = BoundaryAction::from_key(ev)
+        && let Some(input) = editors.get(node)
+        && action.at_boundary(input.selection(), input.len())
+        && let Some(page) = page_name
+        && let Some(neighbor) = state.neighbor_block(&page, block_id, action.direction())
+    {
         suggest.close();
-        editor.exit_inline_edit();
-        bus.send(CoreCmd::DeleteBlock { block_id });
-        if let Some(prev_blk) = prev {
-            editor.begin_edit_block(prev_blk.id, &prev_blk.page_name, &prev_blk.content);
+        match action {
+            BoundaryAction::Move(direction) => {
+                if editor.has_unsaved_changes() {
+                    let content = editor.edit_draft_text();
+                    state.set_block_draft(block_id, &content);
+                    save_block(bus, editor, block_id, content, false);
+                }
+                let caret = match direction {
+                    BlockDirection::Previous => neighbor.content.len(),
+                    BlockDirection::Next => 0,
+                };
+                editor.begin_edit_block_at(neighbor.id, &page, &neighbor.content, caret);
+            }
+            BoundaryAction::Merge(direction) => {
+                let edit_id = begin_block_edit(editor, block_id, input.cursor());
+                bus.send(CoreCmd::MergeBlocks {
+                    edit_id,
+                    block_id,
+                    neighbor_id: neighbor.id,
+                    direction,
+                    content: editor.edit_draft_text(),
+                });
+            }
         }
         return true;
     }
 
-    // 5. Seamless ArrowUp / ArrowDown across adjacent blocks at block boundaries
-    if !mods.shift && !primary_mod {
-        if ev.physical == Some(PhysicalKey::ArrowUp) && editor.cursor_byte() == 0 {
-            if let Some(prev_blk) = page_name
-                .as_deref()
-                .and_then(|p| state.neighbor_block(p, block_id, -1))
-            {
-                flush_and_exit_editor(&bus, &editor, &suggest);
-                editor.begin_edit_block(prev_blk.id, &prev_blk.page_name, &prev_blk.content);
-                return true;
-            }
-        }
-        if ev.physical == Some(PhysicalKey::ArrowDown)
-            && editor.cursor_byte() >= editor.edit_draft_len()
-        {
-            if let Some(next_blk) = page_name
-                .as_deref()
-                .and_then(|p| state.neighbor_block(p, block_id, 1))
-            {
-                flush_and_exit_editor(&bus, &editor, &suggest);
-                editor.begin_edit_block(next_blk.id, &next_blk.page_name, &next_blk.content);
-                return true;
-            }
-        }
-    }
-
-    // 6. Escape -> save and return to clean reading view
+    // 5. Escape -> save and return to clean reading view
     if ev.code == KEY_ESCAPE || ev.physical == Some(PhysicalKey::Escape) {
-        flush_and_exit_editor(&bus, &editor, &suggest);
+        flush_and_exit_editor(bus, editor, suggest);
         return true;
     }
 
     false
 }
 
-/// Captures characters typed while a block split is in flight or waiting for focus,
+#[derive(Clone, Copy)]
+enum BoundaryAction {
+    Move(BlockDirection),
+    Merge(BlockDirection),
+}
+
+impl BoundaryAction {
+    fn from_key(key: &Key) -> Option<Self> {
+        use BlockDirection::{Next, Previous};
+        use PhysicalKey::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, Delete};
+        match (key.code, key.physical) {
+            (KEY_BACKSPACE, _) | (KEY_UNKNOWN, Some(Backspace)) => Some(Self::Merge(Previous)),
+            (KEY_DELETE, _) | (KEY_UNKNOWN, Some(Delete)) => Some(Self::Merge(Next)),
+            (KEY_LEFT, _) | (KEY_UNKNOWN, Some(ArrowLeft | ArrowUp)) => Some(Self::Move(Previous)),
+            (KEY_RIGHT, _) | (KEY_UNKNOWN, Some(ArrowRight | ArrowDown)) => Some(Self::Move(Next)),
+            _ => None,
+        }
+    }
+
+    fn direction(self) -> BlockDirection {
+        match self {
+            Self::Move(direction) | Self::Merge(direction) => direction,
+        }
+    }
+
+    fn at_boundary(self, selection: TextSelection, len: usize) -> bool {
+        let boundary = match self.direction() {
+            BlockDirection::Previous => 0,
+            BlockDirection::Next => len,
+        };
+        selection.anchor == boundary && selection.cursor == boundary
+    }
+}
+
+/// Buffers typing until a split, merge, or focus change completes,
 /// and swallows the trailing ghost character (`"z"` / `"y"`) emitted by macOS winit
 /// right after `Cmd+Z` / `Cmd+Y`, while passing all normal text commits through (`false`).
 #[event]
-pub fn on_editor_text_committed(
-    ev: event!(TextCommitted),
-    editor: model!(ActiveEditor),
-) -> bool {
-    if editor.is_buffering_pending_split() {
-        editor.queue_pending_split_text(ev.text());
-        return true;
-    }
-    if editor.pending_focus_block().is_some() {
-        editor.insert_text_before_focus(ev.text());
+pub fn on_editor_text_committed(ev: event!(TextCommitted), editor: model!(ActiveEditor)) -> bool {
+    if buffer_editor_text(editor, ev.text()) {
         return true;
     }
     let suppress = editor.should_suppress_commit(ev.text());
@@ -335,5 +414,9 @@ fn cursor_after_diff(before: &str, after: &str) -> usize {
         }
     }
 
-    after.len().saturating_sub(suffix).max(prefix).min(after.len())
+    after
+        .len()
+        .saturating_sub(suffix)
+        .max(prefix)
+        .min(after.len())
 }

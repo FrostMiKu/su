@@ -14,7 +14,7 @@ use crate::views::page::panels::{
 use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, HASHTAG_PILL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
-use crate::widgets::block_editor::{block_ghost_line, block_row};
+use crate::widgets::block_editor::{block_row, trailing_node, trailing_node_slot};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
@@ -62,7 +62,7 @@ pub fn page_detail_view(
             grow: 1.0,
             width: Dimension::FULL,
             align: AlignItems::Center,
-            padding: (32, 16),
+            padding: (36, 16),
             bg_color: tokens::CANVAS
         ) [Scrollbar::vertical()] {
             Column (width: Dimension::FULL, max_width: 720, gap: 20, shrink: 0) {
@@ -217,24 +217,22 @@ pub fn page_detail_view(
                         }
 
                         walk ${
-                            let (pname, last_id, is_empty) = active_page_for(&state, &ghost_req)
-                                .map(|d| {
-                                    (
-                                        d.page.name,
-                                        d.blocks.last().map(|b| b.id),
-                                        d.blocks.is_empty(),
-                                    )
-                                })
-                                .unwrap_or_else(|| (ghost_req.clone(), None, true));
-                            vec![(pname, last_id, is_empty)]
-                        } with tail by (tail.1, tail.2) {
-                            block_ghost_line(
+                            let (pname, blocks) = active_page_for(&state, &ghost_req)
+                                .map(|d| (d.page.name, d.blocks))
+                                .unwrap_or_else(|| (ghost_req.clone(), Vec::new()));
+                            trailing_node_slot(&blocks, &editor)
+                                .map(|slot| (pname, slot))
+                                .into_iter()
+                                .collect::<Vec<_>>()
+                        } with item by item.clone() {
+                            trailing_node(
                                 bus.clone(),
+                                state.clone(),
                                 editor.clone(),
                                 suggest.clone(),
-                                tail.0,
-                                tail.1,
-                                tail.2,
+                                item.0,
+                                item.1,
+                                120,
                                 "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签",
                             )
                         }

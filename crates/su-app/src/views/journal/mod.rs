@@ -7,7 +7,7 @@ use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
-use crate::widgets::block_editor::{block_ghost_line, block_row};
+use crate::widgets::block_editor::{block_row, trailing_node, trailing_node_slot};
 
 /// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
 /// keyed stably by `page_id` so clicking or editing one block never rebuilds sibling blocks.
@@ -27,12 +27,12 @@ pub fn journal_page(
             grow: 1,
             width: Dimension::FULL,
             align: AlignItems::Center,
-            padding: (32, 16),
+            padding: (36, 16),
             bg_color: tokens::CANVAS
         ) [Scrollbar::vertical()] {
             Column (
                 width: Dimension::FULL,
-                max_width: 744,
+                max_width: 720,
                 gap: 32,
                 padding: (0, 8),
                 shrink: 0
@@ -117,15 +117,9 @@ fn journal_day_section(
 
     ui! {
         Column (width: Dimension::FULL, gap: 10, shrink: 0) {
-            // Daily Page Header (aligned to prose column past the 28px block grip gutter)
+            // Daily Page Header aligned flush with the block prose column
             Column (
                 width: Dimension::FULL,
-                padding: Padding {
-                    top: Dimension::px(0),
-                    right: Dimension::px(0),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(28),
-                },
                 gap: 6,
                 shrink: 0
             ) {
@@ -184,21 +178,25 @@ fn journal_day_section(
                 }
 
                 walk ${
-                    let (last_id, is_empty) = state
+                    let blocks = state
                         .journal_days()
                         .into_iter()
                         .find(|d| d.page.id == page_id)
-                        .map(|d| (d.blocks.last().map(|b| b.id), d.blocks.is_empty()))
-                        .unwrap_or((None, true));
-                    vec![(last_id, is_empty)]
-                } with tail by tail {
-                    block_ghost_line(
+                        .map(|d| d.blocks)
+                        .unwrap_or_default();
+                    trailing_node_slot(&blocks, &editor)
+                        .map(|slot| (ghost_page_name.clone(), slot))
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                } with item by item.clone() {
+                    trailing_node(
                         bus.clone(),
+                        state.clone(),
                         editor.clone(),
                         suggest.clone(),
-                        ghost_page_name.clone(),
-                        tail.0,
-                        tail.1,
+                        item.0,
+                        item.1,
+                        36,
                         if is_today {
                             "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签"
                         } else {

@@ -19,6 +19,8 @@ pub enum RefactorError {
     PageNotFound(i64),
     #[error("笔记块不存在: id={0}")]
     BlockNotFound(i64),
+    #[error("块的顺序已变化，请确认相邻内容后重试。")]
+    BlocksNotAdjacent,
     #[error("请输入新名称")]
     EmptyName,
     #[error("请选择不同的目标页面")]

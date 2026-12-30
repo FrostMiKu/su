@@ -66,6 +66,7 @@ pub struct RefactorResult {
 pub enum BlockWriteOp {
     Update { save_seq: Option<u64> },
     Split { split_id: u64 },
+    Merge { edit_id: u64 },
 }
 
 /// Metadata for a stored undo snapshot in `refactor_log`.
@@ -74,6 +75,13 @@ pub struct RefactorLogEntry {
     pub id: i64,
     pub created_at: i64,
     pub summary: String,
+}
+
+/// Direction in the document order of a single page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockDirection {
+    Previous,
+    Next,
 }
 
 /// Commands sent from UI thread to `su-core` background worker.
@@ -112,10 +120,18 @@ pub enum CoreCmd {
         right_content: String,
         focus_after_create: bool,
     },
-    /// Flush text typed while `split_id` was in flight onto the split's newly created block.
-    FlushPendingSplit {
-        split_id: u64,
-        prefix_text: String,
+    /// Join the live draft with its expected neighbor in document order.
+    MergeBlocks {
+        edit_id: u64,
+        block_id: i64,
+        neighbor_id: i64,
+        direction: BlockDirection,
+        content: String,
+    },
+    /// Persist typing at the resulting caret when leaving during a split or merge.
+    FlushPendingEdit {
+        edit_id: u64,
+        text: String,
     },
     DeleteBlock {
         block_id: i64,
@@ -190,7 +206,13 @@ pub enum CoreEvent {
         new_block: Block,
         focus_after_create: bool,
     },
-    /// Emitted when saving or splitting a specific block fails.
+    BlocksMerged {
+        edit_id: u64,
+        source_block_id: i64,
+        block: Block,
+        caret: usize,
+    },
+    /// Emitted when a block write fails.
     BlockSaveFailed {
         block_id: i64,
         op: BlockWriteOp,

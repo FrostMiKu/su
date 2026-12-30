@@ -112,8 +112,14 @@ pub fn app_shell(
                 prefs.set_sidebar_ratio(ev.new);
             })
 
-            if ${ suggest.open() } {
-                suggest_popover_card(editor.clone(), suggest.clone())
+            walk ${
+                suggest
+                    .open()
+                    .then(|| editor.focused_editor_entity())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            } with target by target.map(|e| (e.id, e.generation)) {
+                suggest_popover_card(target, editor.clone(), suggest.clone())
             }
             walk ${ editor.block_menu_target().into_iter().collect::<Vec<_>>() } with target by target.0 {
                 block_action_menu_popover(

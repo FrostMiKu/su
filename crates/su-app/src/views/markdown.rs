@@ -32,6 +32,18 @@ pub fn markdown_blocks_view(
     let page_name = block.page_name;
     let raw_content = block.content;
     let located_nodes = locate_markdown_blocks(block.markdown, &raw_content);
+    if located_nodes.is_empty() {
+        return ui! {
+            View (
+                width: Dimension::FULL,
+                height: 22,
+                shrink: 0
+            ) [HitTarget] on Tap {
+                flush_and_exit_editor(&bus, &editor, &suggest);
+                editor.begin_edit_block_at_start(block_id, &page_name, &raw_content);
+            }
+        };
+    }
     ui! {
         Column (width: Dimension::FULL, gap: 4, shrink: 0) {
             walk located_nodes with node {
