@@ -666,10 +666,11 @@ fn rename_without_alias_and_reloading_old_name_avoids_id_zero_page() {
 }
 
 #[test]
-fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() {
+fn unlinked_mentions_section_hides_when_empty_defaults_collapsed_with_count_and_converts_sequentially() {
     let mut h = HeadlessHarness::new(false);
     let (b1_id, b2_id) = {
         let mut storage = SuStorage::open(&h.db_path).expect("open db");
+        storage.ensure_page("安静页面", true).expect("create quiet page");
         let todo_id = storage.ensure_page("TODO", true).expect("create TODO");
         storage
             .update_page_meta(todo_id, true, &["待办".to_string()])
@@ -683,20 +684,6 @@ fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() 
         (b1.id, b2.id)
     };
 
-    h.open_detail("TODO");
-    h.app.try_step().expect("layout collapsed mentions header");
-    h.app.render().expect("render collapsed mentions header");
-
-    // Collapsed by default and lazily unloaded until expanded.
-    assert!(
-        !h.state.unlinked_mentions_open(),
-        "unlinked mentions panel must default to collapsed when opening a page"
-    );
-    assert!(
-        h.state.unlinked_mentions().is_empty() && h.state.unlinked_mentions_page().is_none(),
-        "unlinked mentions must stay unloaded before the user expands the panel"
-    );
-
     let find_text_rect = |h: &HeadlessHarness, label: &str| {
         h.app
             .world
@@ -707,22 +694,57 @@ fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() 
             .next()
     };
 
-    // Expand the panel -> triggers lazy LoadUnlinkedMentions and renders both alias mentions.
-    let header_rect = find_text_rect(&h, "未链接提及").expect("unlinked mentions header visible");
+    // 1. Page with zero unlinked mentions must never render an empty "未链接提及" section.
+    h.open_detail("安静页面");
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.unlinked_mentions_page().as_deref() == Some("安静页面")
+        }),
+        "background unlinked-mention scan must complete for 安静页面"
+    );
+    h.app.try_step().expect("layout quiet page");
+    h.app.render().expect("render quiet page");
+    assert!(h.state.unlinked_mentions().is_empty());
+    assert!(
+        h.app
+            .world
+            .query::<mirui::ui::widgets::Text>()
+            .iter()
+            .filter(|(_, t)| t.resolve(None).starts_with("未链接提及"))
+            .filter_map(|(ent, _)| h.app.rect_of(ent))
+            .next()
+            .is_none(),
+        "empty unlinked-mentions section must stay completely hidden"
+    );
+
+    // 2. Page with alias mentions discovers count in background while staying collapsed by default.
+    h.open_detail("TODO");
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.unlinked_mentions_page().as_deref() == Some("TODO")
+                && h.state.unlinked_mentions().len() == 2
+        }),
+        "background scan must discover both alias mentions for TODO"
+    );
+    assert!(
+        !h.state.unlinked_mentions_open(),
+        "unlinked mentions section must default to collapsed even after background discovery"
+    );
+    h.app.try_step().expect("layout collapsed mentions header");
+    h.app.render().expect("render collapsed mentions header");
+    assert!(
+        find_text_rect(&h, "转为双链").is_none(),
+        "convert buttons must stay hidden while unlinked mentions section is collapsed"
+    );
+
+    // Expand the collapsed "未链接提及 · 2" header -> shows both mentions immediately.
+    let header_rect = find_text_rect(&h, "未链接提及 · 2").expect("collapsed count header visible");
     super::mouse_click(
         &mut h.app,
         header_rect.x + header_rect.w / 2,
         header_rect.y + header_rect.h / 2,
     );
-    assert!(
-        h.wait_until(Duration::from_secs(5), |h| {
-            h.state.unlinked_mentions_open()
-                && !h.state.unlinked_mentions_loading()
-                && h.state.unlinked_mentions_page().as_deref() == Some("TODO")
-                && h.state.unlinked_mentions().len() == 2
-        }),
-        "expanding the panel must lazily load both alias mentions"
-    );
+    assert!(h.state.unlinked_mentions_open());
     h.app.try_step().expect("layout expanded mentions");
     h.app.render().expect("render expanded mentions");
 
@@ -739,7 +761,7 @@ fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() 
         rects.into_iter().next()
     };
 
-    // Click the first "转为双链" button -> must convert the first mention and refresh lazily.
+    // Click the first "转为双链" button -> converts block 1 and refreshes count to 1.
     let first_btn = find_first_convert_btn(&h).expect("first convert button visible");
     super::mouse_click(
         &mut h.app,
@@ -758,7 +780,7 @@ fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() 
     h.app.try_step().expect("layout remaining mention");
     h.app.render().expect("render remaining mention");
 
-    // Click the remaining "转为双链" button -> must convert the second block, not re-click stale row 0.
+    // Click the remaining "转为双链" button -> converts block 2 and hides the section completely.
     let second_btn = find_first_convert_btn(&h).expect("second convert button visible");
     super::mouse_click(
         &mut h.app,
@@ -768,27 +790,29 @@ fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() 
     assert!(
         h.wait_until(Duration::from_secs(5), |h| {
             h.state.unlinked_mentions().is_empty()
+                && !h.state.unlinked_mentions_open()
                 && h.state
                     .active_page()
                     .is_some_and(|p| p.backlinks.len() == 2)
         }),
-        "converting remaining alias mention must clear unlinked mentions and show both backlinks"
+        "converting final mention must hide unlinked mentions section and show both backlinks"
     );
     assert!(
         !h.state.toast_visible(),
         "sequential conversions must succeed without stale-mention error toast"
     );
 
-    // Collapsing header closes the panel cleanly.
-    h.app.try_step().expect("layout empty expanded panel");
-    h.app.render().expect("render empty expanded panel");
-    let collapse_rect = find_text_rect(&h, "收起").expect("collapse label visible");
+    // 3. Linked references (反向链接) are expanded by default and collapsible via header click.
+    h.app.try_step().expect("layout backlinks section");
+    h.app.render().expect("render backlinks section");
+    assert!(h.state.backlinks_open());
+    let bl_header = find_text_rect(&h, "反向链接 · 2").expect("backlinks header visible");
     super::mouse_click(
         &mut h.app,
-        collapse_rect.x + collapse_rect.w / 2,
-        collapse_rect.y + collapse_rect.h / 2,
+        bl_header.x + bl_header.w / 2,
+        bl_header.y + bl_header.h / 2,
     );
-    assert!(!h.state.unlinked_mentions_open());
+    assert!(!h.state.backlinks_open());
 
     let storage = SuStorage::open(&h.db_path).expect("reopen db");
     assert_eq!(

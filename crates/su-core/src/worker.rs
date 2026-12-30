@@ -142,10 +142,36 @@ fn run_worker_loop(
     };
 
     let mut state = WorkerState::new();
+    let mut pending: VecDeque<CoreCmd> = VecDeque::new();
 
-    while let Ok(cmd) = cmd_rx.recv() {
+    loop {
+        let cmd = match pending.pop_front() {
+            Some(cmd) => cmd,
+            None => match cmd_rx.recv() {
+                Ok(cmd) => cmd,
+                Err(_) => break,
+            },
+        };
         if matches!(cmd, CoreCmd::Shutdown) {
             break;
+        }
+        // Coalesce stale background unlinked-mention scans when newer navigation or mention
+        // requests are already queued.
+        if matches!(cmd, CoreCmd::LoadUnlinkedMentions { .. }) {
+            while let Ok(next) = cmd_rx.try_recv() {
+                pending.push_back(next);
+            }
+            let superseded = pending.iter().any(|queued| {
+                matches!(
+                    queued,
+                    CoreCmd::Shutdown
+                        | CoreCmd::LoadPage { .. }
+                        | CoreCmd::LoadUnlinkedMentions { .. }
+                )
+            });
+            if superseded {
+                continue;
+            }
         }
         handle_cmd(&mut storage, &mut state, cmd, &event_tx);
         on_event();

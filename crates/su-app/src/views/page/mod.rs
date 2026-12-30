@@ -12,8 +12,8 @@ use crate::models::{
 };
 use crate::theme::tokens;
 use crate::views::page::panels::{
-    page_aliases_panel, page_refactor_panel, parse_aliases_csv, subpage_creator_panel,
-    unlinked_mentions_panel,
+    active_page_unlinked_mentions, page_aliases_panel, page_refactor_panel, parse_aliases_csv,
+    subpage_creator_panel, unlinked_mentions_panel,
 };
 use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
@@ -61,6 +61,7 @@ pub fn page_detail_view(
     let children_vis_req = requested_name.clone();
     let children_count_req = requested_name.clone();
     let children_req = requested_name.clone();
+    let ref_div_req = requested_name.clone();
     let bl_vis_req = requested_name.clone();
     let bl_count_req = requested_name.clone();
     let bl_list_req = requested_name.clone();
@@ -407,56 +408,105 @@ pub fn page_detail_view(
                         }
                     }
 
-                    // Backlinks (Linked References) — shown only when at least one backlink exists
+                    // Subtle hairline separator above Logseq-style borderless references
+                    if ${
+                        active_page_for(&state, &ref_div_req)
+                            .is_some_and(|d| !d.backlinks.is_empty())
+                            || active_page_unlinked_mentions(&state, &ref_div_req).is_some()
+                    } {
+                        Divider (color: tokens::HAIRLINE)
+                    }
+
+                    // Backlinks (Linked References) — borderless Logseq-style collapsible section
                     if ${ active_page_for(&state, &bl_vis_req).is_some_and(|d| !d.backlinks.is_empty()) } {
                         Column (width: Dimension::FULL, gap: 10, shrink: 0) {
-                            Text (
-                                text: ${
-                                    let count = active_page_for(&state, &bl_count_req)
-                                        .map(|d| d.backlinks.len())
-                                        .unwrap_or(0);
-                                    format!("反向链接 · {count}")
-                                },
-                                style: SECTION_LABEL
-                            )
-                            Column (
-                                width: Dimension::FULL,
-                                padding: (14, 12),
-                                gap: 12,
-                                bg_color: tokens::CARD_BG,
-                                border: (tokens::HAIRLINE, 1),
-                                border_radius: 10,
-                                shrink: 0
-                            ) {
-                                walk ${
-                                    active_page_for(&state, &bl_list_req)
-                                        .map(|d| d.backlinks)
-                                        .unwrap_or_default()
-                                } with bl by (
-                                    bl.id,
-                                    if editor.editing_block_id() == Some(bl.id) {
-                                        (0, String::new())
-                                    } else {
-                                        (bl.updated_at, bl.content.clone())
+                            Row (width: Dimension::FULL, align: AlignItems::Center) {
+                                Button (
+                                    padding: (4, 3),
+                                    border_radius: 6,
+                                    size: ButtonSize::Custom,
+                                    normal_color: tokens::CANVAS,
+                                    pressed_color: tokens::NAV_ACTIVE
+                                ) [PointerFocus::Preserve] on Tap {
+                                    state.toggle_backlinks();
+                                } {
+                                    Row (gap: 6, align: AlignItems::Center) {
+                                        if ${ state.backlinks_open() } {
+                                            View (frame: 13, shrink: 0) [
+                                                LucideIcon::new(Lucide::ChevronDown, tokens::TEXT_FAINT)
+                                            ]
+                                        } else {
+                                            View (frame: 13, shrink: 0) [
+                                                LucideIcon::new(Lucide::ChevronRight, tokens::TEXT_FAINT)
+                                            ]
+                                        }
+                                        Text (
+                                            text: ${
+                                                let count = active_page_for(&state, &bl_count_req)
+                                                    .map(|d| d.backlinks.len())
+                                                    .unwrap_or(0);
+                                                format!("反向链接 · {count}")
+                                            },
+                                            font_size: 13,
+                                            text_color: tokens::TEXT_FAINT,
+                                            paragraph: ParagraphStyle::label_start()
+                                        )
                                     }
+                                }
+                            }
+
+                            if ${ state.backlinks_open() } {
+                                View (
+                                    width: Dimension::FULL,
+                                    padding: Padding {
+                                        top: Dimension::px(2),
+                                        right: Dimension::px(0),
+                                        bottom: Dimension::px(2),
+                                        left: Dimension::px(16),
+                                    },
+                                    shrink: 0
                                 ) {
-                                    block_row(
-                                        bus.clone(),
-                                        state.clone(),
-                                        bl,
-                                        editor.clone(),
-                                        suggest.clone(),
-                                        prefs.clone(),
-                                        nav.clone(),
-                                        true,
+                                    View (
+                                        position: Position::Absolute,
+                                        left: 5,
+                                        top: 2,
+                                        width: 2,
+                                        height: Dimension::FULL,
+                                        border_radius: 1,
+                                        bg_color: tokens::HAIRLINE
                                     )
+                                    Column (width: Dimension::FULL, gap: 14, shrink: 0) {
+                                        walk ${
+                                            active_page_for(&state, &bl_list_req)
+                                                .map(|d| d.backlinks)
+                                                .unwrap_or_default()
+                                        } with bl by (
+                                            bl.id,
+                                            if editor.editing_block_id() == Some(bl.id) {
+                                                (0, String::new())
+                                            } else {
+                                                (bl.updated_at, bl.content.clone())
+                                            }
+                                        ) {
+                                            block_row(
+                                                bus.clone(),
+                                                state.clone(),
+                                                bl,
+                                                editor.clone(),
+                                                suggest.clone(),
+                                                prefs.clone(),
+                                                nav.clone(),
+                                                true,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Unlinked Mentions (collapsed by default; lazily loaded on expand)
-                    if ${ active_page_for(&state, &mention_req).is_some() } {
+                    // Unlinked Mentions — hidden when empty, collapsed by default when present
+                    if ${ active_page_unlinked_mentions(&state, &mention_req).is_some() } {
                         unlinked_mentions_panel(
                             bus.clone(),
                             state.clone(),

@@ -219,9 +219,8 @@ pub(crate) fn apply_core_event(
             let expected = expected_page_name(nav);
             let prev_page_name = state.active_page().map(|v| v.page.name);
             state.apply_page_loaded(data, expected.as_deref());
-            if state.unlinked_mentions_open()
-                && let Some(cur_name) = state.active_page().map(|v| v.page.name)
-                && prev_page_name.as_deref() == Some(cur_name.as_str())
+            if let Some(cur_name) = state.active_page().map(|v| v.page.name)
+                && prev_page_name.as_deref() != Some(cur_name.as_str())
             {
                 bus.send(CoreCmd::LoadUnlinkedMentions {
                     page_name: cur_name,
@@ -255,6 +254,14 @@ pub(crate) fn apply_core_event(
             }
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
+                // Unlinked mentions only come from other pages; editing own blocks leaves them unchanged.
+                if let Some(active_name) = state.active_page().map(|v| v.page.name)
+                    && block.page_name != active_name
+                {
+                    bus.send(CoreCmd::LoadUnlinkedMentions {
+                        page_name: active_name,
+                    });
+                }
             }
         }
         CoreEvent::BlockSplit {
@@ -288,9 +295,16 @@ pub(crate) fn apply_core_event(
             editor.handle_block_save_failed(block_id, op);
             state.show_toast(ToastTone::Error, message, None, 4500);
         }
-        CoreEvent::BlockDeleted { .. } => {
+        CoreEvent::BlockDeleted { page_name: deleted_from, .. } => {
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
+                if let Some(active_name) = state.active_page().map(|v| v.page.name)
+                    && deleted_from != active_name
+                {
+                    bus.send(CoreCmd::LoadUnlinkedMentions {
+                        page_name: active_name,
+                    });
+                }
             }
         }
         CoreEvent::SuggestResult {
@@ -307,6 +321,14 @@ pub(crate) fn apply_core_event(
                 None,
                 3000,
             );
+            if state
+                .active_page()
+                .is_some_and(|view| view.page.name == page.name)
+            {
+                bus.send(CoreCmd::LoadUnlinkedMentions {
+                    page_name: page.name,
+                });
+            }
         }
         CoreEvent::SearchResults {
             request_id, hits, ..
@@ -347,14 +369,20 @@ pub(crate) fn apply_core_event(
                         page_name: target_name,
                     });
                 } else {
-                    bus.send(CoreCmd::LoadPage { page_name });
+                    bus.send(CoreCmd::LoadPage {
+                        page_name: page_name.clone(),
+                    });
+                    bus.send(CoreCmd::LoadUnlinkedMentions { page_name });
                 }
             }
         }
         CoreEvent::RefactorUndone { summary } => {
             state.show_toast(ToastTone::Info, format!("已撤销：{summary}"), None, 3500);
             if let Some(page_name) = expected_page_name(nav) {
-                bus.send(CoreCmd::LoadPage { page_name });
+                bus.send(CoreCmd::LoadPage {
+                    page_name: page_name.clone(),
+                });
+                bus.send(CoreCmd::LoadUnlinkedMentions { page_name });
             }
         }
         CoreEvent::ExportCompleted {
@@ -401,6 +429,9 @@ pub(crate) fn apply_core_event(
                 }
             } else if let Some(current_page) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage {
+                    page_name: current_page.clone(),
+                });
+                bus.send(CoreCmd::LoadUnlinkedMentions {
                     page_name: current_page,
                 });
             }

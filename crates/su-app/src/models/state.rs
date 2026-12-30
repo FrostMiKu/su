@@ -34,9 +34,9 @@ pub struct AppState {
     pub subpage_creator_open: bool,
     pub subpage_input_doc: model!(owned TextDocument),
     #[observe]
-    pub unlinked_mentions_open: bool,
+    pub backlinks_open: bool,
     #[observe]
-    pub unlinked_mentions_loading: bool,
+    pub unlinked_mentions_open: bool,
     #[observe]
     pub unlinked_mentions_page: Option<String>,
     #[observe]
@@ -129,8 +129,8 @@ impl Default for AppState {
             page_settings_open: false,
             subpage_creator_open: false,
             subpage_input_doc: subpage_input_doc.into(),
+            backlinks_open: true,
             unlinked_mentions_open: false,
-            unlinked_mentions_loading: false,
             unlinked_mentions_page: None,
             unlinked_mentions: Vec::new(),
             search_hits: ModelList::new().into(),
@@ -406,24 +406,15 @@ impl AppState {
         self.reset_unlinked_mentions();
     }
 
-    pub fn open_unlinked_mentions(&mut self, page_name: String) {
-        self.unlinked_mentions_open = true;
-        self.unlinked_mentions_loading = true;
-        if self.unlinked_mentions_page.as_deref() != Some(page_name.as_str()) {
-            self.unlinked_mentions.clear();
-            self.unlinked_mentions_page = Some(page_name);
-        }
+    pub fn toggle_backlinks(&mut self) {
+        self.backlinks_open = !self.backlinks_open;
     }
 
-    pub fn close_unlinked_mentions(&mut self) {
-        self.unlinked_mentions_open = false;
-        self.unlinked_mentions_loading = false;
+    pub fn toggle_unlinked_mentions(&mut self) {
+        self.unlinked_mentions_open = !self.unlinked_mentions_open;
     }
 
     pub fn apply_unlinked_mentions(&mut self, page_name: String, mentions: Vec<UnlinkedMention>) {
-        if !self.unlinked_mentions_open {
-            return;
-        }
         if !self
             .active_page
             .as_ref()
@@ -431,14 +422,16 @@ impl AppState {
         {
             return;
         }
+        if mentions.is_empty() {
+            self.unlinked_mentions_open = false;
+        }
         self.unlinked_mentions_page = Some(page_name);
         self.unlinked_mentions = mentions;
-        self.unlinked_mentions_loading = false;
     }
 
     fn reset_unlinked_mentions(&mut self) {
+        self.backlinks_open = true;
         self.unlinked_mentions_open = false;
-        self.unlinked_mentions_loading = false;
         self.unlinked_mentions_page = None;
         self.unlinked_mentions.clear();
     }
