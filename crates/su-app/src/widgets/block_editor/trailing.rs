@@ -98,35 +98,3 @@ pub fn trailing_node(
         }
     }
 }
-
-/// Persistent transparent blank canvas region beneath the trailing empty line.
-///
-/// Stays mounted whether the trailing line is virtual or already an active empty block,
-/// keeping below-block sections stationary while letting clicks anywhere in the open space
-/// focus the trailing writing line.
-#[compose]
-pub fn trailing_hit_area(
-    bus: model!(CoreBus),
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-    page_name: String,
-    height_px: i32,
-) -> Entity {
-    ui! {
-        View (
-            width: Dimension::FULL,
-            height: height_px,
-            shrink: 0
-        ) [HitTarget, PointerFocus::Preserve] on Tap {
-            activate_trailing_node(
-                &bus,
-                &state,
-                &editor,
-                &suggest,
-                page_name.clone(),
-                None,
-            );
-        }
-    }
-}

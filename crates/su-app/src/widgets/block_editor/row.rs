@@ -3,12 +3,11 @@ use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::text_editing::SelectionChanged as TextSelectionChanged;
-use mirui::ui::widgets::{ButtonSize, Placeholder, TextEditing};
+use mirui::ui::widgets::{Placeholder, TextEditing};
 use su_core::model::{Block, CoreCmd};
 
-use crate::bridge::{CoreBus, InlineBlockEditor, flush_and_exit_editor, open_page};
+use crate::bridge::{CoreBus, InlineBlockEditor, flush_and_exit_editor};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
-use crate::theme::tokens;
 use crate::views::markdown::markdown_blocks_view;
 use crate::widgets::block_editor::handle::{BLOCK_DRAG_GROUP, block_grip_handle};
 use crate::widgets::block_editor::keyboard::{on_editor_key, on_editor_text_committed};
@@ -26,11 +25,10 @@ pub fn block_row(
     suggest: model!(LinkSuggest),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
-    show_source_page: bool,
+    is_backlink: bool,
 ) -> Entity {
     let block_id = block.id;
     let page_name_for_drop = block.page_name.clone();
-    let source_page = block.page_name.clone();
 
     ui! {
         View (
@@ -38,7 +36,7 @@ pub fn block_row(
             padding: (0, 2),
             shrink: 0
         ) [DropTarget::new(BLOCK_DRAG_GROUP)] {
-            if !show_source_page {
+            if !is_backlink {
                 block_grip_handle(block_id, state.clone(), editor.clone())
             }
 
@@ -46,25 +44,6 @@ pub fn block_row(
                 width: Dimension::FULL,
                 gap: 4
             ) {
-                if show_source_page {
-                    Row (width: Dimension::FULL, align: AlignItems::Center) {
-                        Button (
-                            text: source_page.clone(),
-                            height: 22,
-                            padding: (7, 1),
-                            border_radius: 5,
-                            font_size: 11,
-                            size: ButtonSize::Compact,
-                            normal_color: tokens::LINK_BG,
-                            pressed_color: ColorToken::Primary,
-                            text_color: tokens::LINK_FG,
-                            pressed_text_color: ColorToken::OnPrimary
-                        ) on Tap {
-                            open_page(&bus, &nav, &editor, &suggest, source_page.clone());
-                        }
-                    }
-                }
-
                 if ${ editor.editing_block_id() == Some(block_id) } {
                     TextInput (
                         lines: 1,
@@ -110,7 +89,7 @@ pub fn block_row(
                 }
             }
 
-            if ${ !show_source_page && editor.drag_over_block_id() == Some(block_id) } {
+            if ${ !is_backlink && editor.drag_over_block_id() == Some(block_id) } {
                 View (
                     position: Position::Absolute,
                     left: 0,
@@ -122,11 +101,11 @@ pub fn block_row(
                 )
             }
         } on HoverChanged(|ev: event!(HoverChanged)| {
-            if !show_source_page {
+            if !is_backlink {
                 editor.set_hovered_block(block_id, ev.hovered);
             }
         }) on DragEnter(|ev: event!(DragEnter)| {
-            if !show_source_page && ev.payload as i64 != block_id {
+            if !is_backlink && ev.payload as i64 != block_id {
                 editor.set_drag_over_block(Some(block_id));
             }
         }) on DragLeave(|_ev: event!(DragLeave)| {
@@ -136,7 +115,7 @@ pub fn block_row(
         }) on Dropped(|ev: event!(Dropped)| {
             editor.set_drag_over_block(None);
             let dragged_id = ev.payload as i64;
-            if !show_source_page && dragged_id != block_id {
+            if !is_backlink && dragged_id != block_id {
                 bus.send(CoreCmd::MoveBlock {
                     block_id: dragged_id,
                     target_page_name: page_name_for_drop.clone(),

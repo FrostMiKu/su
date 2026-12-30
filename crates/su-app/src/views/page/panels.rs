@@ -339,6 +339,7 @@ pub fn unlinked_mentions_panel(
     state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
+    nav: model!(NavigationPath<Route>),
     requested_name: String,
 ) -> Entity {
     let title_req = requested_name.clone();
@@ -381,74 +382,92 @@ pub fn unlinked_mentions_panel(
             }
 
             if ${ state.unlinked_mentions_open() } {
-                View (
+                Column (
                     width: Dimension::FULL,
                     padding: Padding {
                         top: Dimension::px(2),
                         right: Dimension::px(0),
                         bottom: Dimension::px(2),
-                        left: Dimension::px(16),
+                        left: Dimension::px(4),
                     },
+                    gap: 14,
                     shrink: 0
                 ) {
-                    View (
-                        position: Position::Absolute,
-                        left: 5,
-                        top: 2,
-                        width: 2,
-                        height: Dimension::FULL,
-                        border_radius: 1,
-                        bg_color: tokens::HAIRLINE
-                    )
-                    Column (width: Dimension::FULL, gap: 12, shrink: 0) {
-                        walk ${
-                            active_page_unlinked_mentions(&state, &list_req)
-                                .map(|(name, mentions)| {
-                                    mentions
-                                        .into_iter()
-                                        .map(move |m| (name.clone(), m))
-                                        .collect::<Vec<_>>()
-                                })
-                                .unwrap_or_default()
-                        } with pair by (
-                            pair.0.clone(),
-                            pair.1.block_id,
-                            pair.1.byte_start,
-                            pair.1.byte_end,
-                            pair.1.matched_text.clone(),
-                            pair.1.snippet.clone(),
-                        ) {
-                            Row (
+                    walk ${
+                        active_page_unlinked_mentions(&state, &list_req)
+                            .map(|(name, mentions)| {
+                                mentions
+                                    .into_iter()
+                                    .map(move |m| (name.clone(), m))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default()
+                    } with pair by (
+                        pair.0.clone(),
+                        pair.1.block_id,
+                        pair.1.byte_start,
+                        pair.1.byte_end,
+                        pair.1.matched_text.clone(),
+                        pair.1.snippet.clone(),
+                    ) {
+                        Column (width: Dimension::FULL, gap: 4, shrink: 0) {
+                            Row (width: Dimension::FULL, align: AlignItems::Center) {
+                                Button (
+                                    text: pair.1.page_name.clone(),
+                                    padding: (2, 2),
+                                    border_radius: 5,
+                                    font_size: 14,
+                                    size: ButtonSize::Custom,
+                                    normal_color: tokens::CANVAS,
+                                    pressed_color: tokens::NAV_ACTIVE,
+                                    text_color: tokens::LINK_FG,
+                                    pressed_text_color: ColorToken::Primary
+                                ) [PointerFocus::Preserve] on Tap {
+                                    open_page(&bus, &nav, &editor, &suggest, pair.1.page_name.clone());
+                                }
+                            }
+                            View (
                                 width: Dimension::FULL,
-                                justify: JustifyContent::SpaceBetween,
-                                align: AlignItems::Center,
-                                gap: 12,
-                                padding: (0, 2)
+                                padding: Padding {
+                                    top: Dimension::px(0),
+                                    right: Dimension::px(0),
+                                    bottom: Dimension::px(2),
+                                    left: Dimension::px(20),
+                                },
+                                shrink: 0
                             ) {
-                                Column (grow: 1.0, gap: 3, shrink: 1) {
-                                    Text (
-                                        pair.1.page_name.clone(),
-                                        font_size: 11,
-                                        font: FontToken::Mono,
-                                        text_color: tokens::TEXT_FAINT,
-                                        paragraph: ParagraphStyle::label_start()
-                                    )
+                                View (
+                                    position: Position::Absolute,
+                                    left: 6,
+                                    top: 2,
+                                    width: 2,
+                                    height: Dimension::FULL,
+                                    border_radius: 1,
+                                    bg_color: tokens::HAIRLINE
+                                )
+                                Row (
+                                    width: Dimension::FULL,
+                                    justify: JustifyContent::SpaceBetween,
+                                    align: AlignItems::Center,
+                                    gap: 12
+                                ) {
                                     Text (
                                         pair.1.snippet.clone(),
+                                        grow: 1.0,
                                         font_size: 13,
                                         text_color: ColorToken::OnSurface,
                                         paragraph: TWO_LINE_SNIPPET
                                     )
-                                }
-                                Button (text: "转为双链", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
-                                    flush_and_exit_editor(&bus, &editor, &suggest);
-                                    bus.send(CoreCmd::ConvertUnlinkedMention {
-                                        block_id: pair.1.block_id,
-                                        byte_start: pair.1.byte_start,
-                                        byte_end: pair.1.byte_end,
-                                        matched_text: pair.1.matched_text.clone(),
-                                        target_page_name: pair.0.clone(),
-                                    });
+                                    Button (text: "转为双链", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
+                                        flush_and_exit_editor(&bus, &editor, &suggest);
+                                        bus.send(CoreCmd::ConvertUnlinkedMention {
+                                            block_id: pair.1.block_id,
+                                            byte_start: pair.1.byte_start,
+                                            byte_end: pair.1.byte_end,
+                                            matched_text: pair.1.matched_text.clone(),
+                                            target_page_name: pair.0.clone(),
+                                        });
+                                    }
                                 }
                             }
                         }

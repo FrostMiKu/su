@@ -698,9 +698,13 @@ fn trailing_node_keeps_below_sections_stationary_and_transparent_on_hover() {
         .expect("own block paragraph rendered above trailing node");
     let trailing_line_x = para_rect.x + Fixed::from_int(40);
     let trailing_line_y = para_rect.y + para_rect.h + Fixed::from_int(14);
-    let hit_area_y = para_rect.y + para_rect.h + Fixed::from_int(56);
 
-    // 1. Non-empty page renders a muted continuation placeholder on the trailing line.
+    // 1. Non-empty page renders a compact single-line virtual trailing row (no oversized blank region).
+    let trailing_gap = backlinks_y_before - (para_rect.y + para_rect.h);
+    assert!(
+        trailing_gap < Fixed::from_int(96),
+        "trailing node must stay a single virtual line instead of adding a large blank area (gap={trailing_gap:?})"
+    );
     let has_continue_hint = h
         .app
         .world
@@ -712,34 +716,31 @@ fn trailing_node_keeps_below_sections_stationary_and_transparent_on_hover() {
         "non-empty page must show muted continuation hint on the trailing line"
     );
 
-    // 2. Hovering the trailing line and blank hit-area view stays visually transparent.
+    // 2. Hovering the trailing line stays visually transparent.
     let fb_before_hover = h.fb.borrow().clone();
-    for y in [trailing_line_y, hit_area_y] {
-        h.app.send_input(InputEvent::PointerMove {
-            kind: PointerKind::Mouse,
-            id: 0,
-            x: trailing_line_x,
-            y,
-        });
-        h.app.try_step().expect("hover trailing region");
-        h.app.render().expect("render hovered trailing region");
-        assert_eq!(
-            *h.fb.borrow(),
-            fb_before_hover,
-            "hovering trailing region must remain visually transparent"
-        );
-    }
+    h.app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: trailing_line_x,
+        y: trailing_line_y,
+    });
+    h.app.try_step().expect("hover trailing line");
+    h.app.render().expect("render hovered trailing line");
+    assert_eq!(
+        *h.fb.borrow(),
+        fb_before_hover,
+        "hovering trailing line must remain visually transparent"
+    );
 
-    // 3. Clicking the blank hit-area view below the trailing line focuses the trailing block
-    //    without jumping Backlinks.
-    super::mouse_click(&mut h.app, trailing_line_x, hit_area_y);
+    // 3. Clicking the virtual trailing line focuses the trailing block without jumping Backlinks.
+    super::mouse_click(&mut h.app, trailing_line_x, trailing_line_y);
     assert!(
         h.wait_until(Duration::from_secs(5), |h| {
             h.state.active_page().is_some_and(|p| p.blocks.len() == 2)
                 && h.editor.editing_block_id().is_some()
                 && h.editor.pending_focus_block().is_none()
         }),
-        "clicking trailing hit-area view must create and focus the trailing block"
+        "clicking trailing line must create and focus the trailing block"
     );
     h.app.try_step().expect("layout active trailing block");
     let focused_input = h.app.focused().expect("active trailing editor focused");

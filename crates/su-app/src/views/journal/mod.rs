@@ -8,7 +8,7 @@ use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::block_editor::{
-    block_row, trailing_hit_area, trailing_node, trailing_node_slot,
+    block_row, trailing_node, trailing_node_slot,
 };
 
 /// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
@@ -116,7 +116,6 @@ fn journal_day_section(
     let is_today = journal_day == Some(today);
     let heading = format_page_heading(&page_name, journal_day);
     let ghost_page_name = page_name.clone();
-    let hit_area_page_name = page_name.clone();
 
     ui! {
         Column (width: Dimension::FULL, gap: 10, shrink: 0) {
@@ -198,17 +197,6 @@ fn journal_day_section(
                         prefs.clone(),
                         item.0,
                         item.1,
-                    )
-                }
-
-                if is_today {
-                    trailing_hit_area(
-                        bus.clone(),
-                        state.clone(),
-                        editor.clone(),
-                        suggest.clone(),
-                        hit_area_page_name.clone(),
-                        20,
                     )
                 }
             }

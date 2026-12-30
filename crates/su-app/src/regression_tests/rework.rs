@@ -802,11 +802,31 @@ fn unlinked_mentions_section_hides_when_empty_defaults_collapsed_with_count_and_
         "sequential conversions must succeed without stale-mention error toast"
     );
 
-    // 3. Linked references (反向链接) are expanded by default and collapsible via header click.
+    // 3. Linked references (反向链接) are expanded by default, indent blocks under source page titles,
+    //    and collapse via header click.
     h.app.try_step().expect("layout backlinks section");
     h.app.render().expect("render backlinks section");
     assert!(h.state.backlinks_open());
     let bl_header = find_text_rect(&h, "反向链接 · 2").expect("backlinks header visible");
+    let source_page_rect = find_text_rect(&h, "2026-12-30").expect("backlink source page heading visible");
+    let bl_block_rect = h
+        .app
+        .world
+        .query::<crate::views::rich_text::RichParagraph>()
+        .iter()
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.y > source_page_rect.y && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        })
+        .min_by_key(|r| r.y)
+        .expect("backlink block rendered below source page heading");
+    assert!(
+        bl_block_rect.x >= source_page_rect.x + Fixed::from_int(14),
+        "backlink block ({:?}) must be indented relative to its source page heading ({:?})",
+        bl_block_rect.x,
+        source_page_rect.x
+    );
     super::mouse_click(
         &mut h.app,
         bl_header.x + bl_header.w / 2,

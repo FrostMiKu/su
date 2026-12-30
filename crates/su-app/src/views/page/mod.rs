@@ -19,7 +19,7 @@ use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
 use crate::widgets::block_editor::{
-    block_row, trailing_hit_area, trailing_node, trailing_node_slot,
+    block_row, trailing_node, trailing_node_slot,
 };
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
@@ -57,7 +57,6 @@ pub fn page_detail_view(
     let settings_req = requested_name.clone();
     let blocks_req = requested_name.clone();
     let ghost_req = requested_name.clone();
-    let hit_area_req = requested_name.clone();
     let children_vis_req = requested_name.clone();
     let children_count_req = requested_name.clone();
     let children_req = requested_name.clone();
@@ -327,22 +326,6 @@ pub fn page_detail_view(
                                 item.1,
                             )
                         }
-
-                        walk ${
-                            active_page_for(&state, &hit_area_req)
-                                .map(|d| d.page.name)
-                                .into_iter()
-                                .collect::<Vec<_>>()
-                        } with pname by pname.clone() {
-                            trailing_hit_area(
-                                bus.clone(),
-                                state.clone(),
-                                editor.clone(),
-                                suggest.clone(),
-                                pname,
-                                72,
-                            )
-                        }
                     }
 
                     // Sub-path pages (e.g. 项目/产品发布 under 项目)
@@ -456,49 +439,45 @@ pub fn page_detail_view(
                             }
 
                             if ${ state.backlinks_open() } {
-                                View (
+                                Column (
                                     width: Dimension::FULL,
                                     padding: Padding {
                                         top: Dimension::px(2),
                                         right: Dimension::px(0),
                                         bottom: Dimension::px(2),
-                                        left: Dimension::px(16),
+                                        left: Dimension::px(4),
                                     },
+                                    gap: 16,
                                     shrink: 0
                                 ) {
-                                    View (
-                                        position: Position::Absolute,
-                                        left: 5,
-                                        top: 2,
-                                        width: 2,
-                                        height: Dimension::FULL,
-                                        border_radius: 1,
-                                        bg_color: tokens::HAIRLINE
-                                    )
-                                    Column (width: Dimension::FULL, gap: 14, shrink: 0) {
-                                        walk ${
-                                            active_page_for(&state, &bl_list_req)
-                                                .map(|d| d.backlinks)
-                                                .unwrap_or_default()
-                                        } with bl by (
-                                            bl.id,
-                                            if editor.editing_block_id() == Some(bl.id) {
-                                                (0, String::new())
-                                            } else {
-                                                (bl.updated_at, bl.content.clone())
-                                            }
-                                        ) {
-                                            block_row(
-                                                bus.clone(),
-                                                state.clone(),
-                                                bl,
-                                                editor.clone(),
-                                                suggest.clone(),
-                                                prefs.clone(),
-                                                nav.clone(),
-                                                true,
-                                            )
-                                        }
+                                    walk ${
+                                        active_page_for(&state, &bl_list_req)
+                                            .map(|d| group_backlinks_by_page(d.backlinks))
+                                            .unwrap_or_default()
+                                    } with group by (
+                                        group.0.clone(),
+                                        group
+                                            .1
+                                            .iter()
+                                            .map(|b| {
+                                                if editor.editing_block_id() == Some(b.id) {
+                                                    (b.id, 0, String::new())
+                                                } else {
+                                                    (b.id, b.updated_at, b.content.clone())
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()
+                                    ) {
+                                        backlink_page_group(
+                                            group.0,
+                                            group.1,
+                                            bus.clone(),
+                                            state.clone(),
+                                            editor.clone(),
+                                            suggest.clone(),
+                                            prefs.clone(),
+                                            nav.clone(),
+                                        )
                                     }
                                 }
                             }
@@ -512,6 +491,7 @@ pub fn page_detail_view(
                             state.clone(),
                             editor.clone(),
                             suggest.clone(),
+                            nav.clone(),
                             mention_panel_req.clone(),
                         )
                     }
@@ -519,6 +499,93 @@ pub fn page_detail_view(
                 }
 
                 View (width: Dimension::FULL, height: 64, shrink: 0)
+            }
+        }
+    }
+}
+
+fn group_backlinks_by_page(
+    backlinks: Vec<su_core::model::Block>,
+) -> Vec<(String, Vec<su_core::model::Block>)> {
+    let mut groups: Vec<(String, Vec<su_core::model::Block>)> = Vec::new();
+    for blk in backlinks {
+        if let Some((_, list)) = groups.iter_mut().find(|(name, _)| *name == blk.page_name) {
+            list.push(blk);
+        } else {
+            let name = blk.page_name.clone();
+            groups.push((name, vec![blk]));
+        }
+    }
+    groups
+}
+
+#[compose]
+#[allow(clippy::too_many_arguments)]
+fn backlink_page_group(
+    source_page: String,
+    blocks: Vec<su_core::model::Block>,
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+) -> Entity {
+    let source_page_tap = source_page.clone();
+    ui! {
+        Column (width: Dimension::FULL, gap: 6, shrink: 0) {
+            Row (width: Dimension::FULL, align: AlignItems::Center) {
+                Button (
+                    padding: (2, 2),
+                    border_radius: 5,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::NAV_ACTIVE
+                ) [PointerFocus::Preserve] on Tap {
+                    open_page(&bus, &nav, &editor, &suggest, source_page_tap.clone());
+                } {
+                    Text (
+                        source_page,
+                        font_size: ${ prefs.body_font_size().saturating_add(2) },
+                        text_color: tokens::LINK_FG,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
+            }
+
+            View (
+                width: Dimension::FULL,
+                padding: Padding {
+                    top: Dimension::px(0),
+                    right: Dimension::px(0),
+                    bottom: Dimension::px(2),
+                    left: Dimension::px(20),
+                },
+                shrink: 0
+            ) {
+                View (
+                    position: Position::Absolute,
+                    left: 6,
+                    top: 2,
+                    width: 2,
+                    height: Dimension::FULL,
+                    border_radius: 1,
+                    bg_color: tokens::HAIRLINE
+                )
+                Column (width: Dimension::FULL, gap: 8, shrink: 0) {
+                    walk blocks with bl {
+                        block_row(
+                            bus.clone(),
+                            state.clone(),
+                            bl,
+                            editor.clone(),
+                            suggest.clone(),
+                            prefs.clone(),
+                            nav.clone(),
+                            true,
+                        )
+                    }
+                }
             }
         }
     }
