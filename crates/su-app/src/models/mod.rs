@@ -7,10 +7,10 @@ mod trigger;
 #[cfg(test)]
 pub use editor::AUTOSAVE_DEBOUNCE_MS;
 pub use editor::{ActiveEditor, ActiveEditorHandle, LinkSuggest, LinkSuggestHandle};
-pub use items::{NAV_PATH_CAPACITY, Route};
-pub use prefs::UiPrefs;
-#[cfg(test)]
-pub use prefs::UiPrefsHandle;
+pub use items::{NAV_PATH_CAPACITY, Route, SidebarPageEntry, TagTreeDisplayRow};
+pub use prefs::{
+    JOURNAL_DAYS_PRESETS, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs, UiPrefsHandle,
+};
 pub use state::{AppState, AppStateHandle};
 pub use trigger::{completion_replace_end, detect_trigger, format_completion};
 
@@ -23,4 +23,5 @@ pub type CoreBusRef = CoreBusHandle;
 pub type AppStateRef = AppStateHandle;
 pub type ActiveEditorRef = ActiveEditorHandle;
 pub type LinkSuggestRef = LinkSuggestHandle;
+pub type UiPrefsRef = UiPrefsHandle;
 pub type NavPathRef = <NavigationPath<Route> as BindType>::Shared;

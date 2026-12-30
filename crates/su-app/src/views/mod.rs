@@ -4,28 +4,55 @@ pub mod overlays;
 pub mod page;
 pub mod rich_text;
 pub mod search;
+pub mod settings;
 pub mod sidebar;
 pub mod styles;
 
-use std::path::PathBuf;
-
-use mirui::anim::SMOOTH;
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition};
-use mirui::ui::widgets::{
-    ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged,
+use mirui::ui::widgets::split_pane::resolve_split;
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged};
+
+use crate::bridge::{
+    CoreBus, navigate_back, navigate_home, open_workspace_route,
 };
-use crate::bridge::{CoreBus, flush_and_exit_editor, navigate_back, navigate_home};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::journal::journal_page;
 use crate::views::overlays::{refactor_modal_card, suggest_popover_card, toast_banner};
 use crate::views::page::page_detail_view;
 use crate::views::search::{all_pages_page, search_page};
+use crate::views::settings::settings_page;
 use crate::views::sidebar::sidebar_panel;
 use crate::views::styles::{CANVAS_HEADER, GHOST_BTN, KBD_BADGE, search_shortcut_label};
 use crate::widgets::block_editor::block_action_menu_popover;
 use crate::widgets::lucide::{Lucide, LucideIcon};
+
+const SIDEBAR_DEFAULT_RATIO: f32 = 0.21;
+const SIDEBAR_MIN_FIRST: i32 = 210;
+const SIDEBAR_MIN_SECOND: i32 = 420;
+const SIDEBAR_HANDLE_SIZE: i32 = 1;
+
+/// Compute the exact first-pane width produced by MirUI's `SplitPane` solver so
+/// standard flexbox matches `SplitPane` geometry on pass 0 without triggering
+/// `SplitPane`'s fallback full-subtree re-layout and visual invalidation.
+fn resolved_sidebar_pane_width(split_width: Fixed, ratio: Fixed) -> Dimension {
+    if split_width <= Fixed::ZERO {
+        return Dimension::px(SIDEBAR_MIN_FIRST);
+    }
+    let geom = resolve_split(
+        Rect::new(Fixed::ZERO, Fixed::ZERO, split_width, Fixed::from_int(1)),
+        SplitDirection::Horizontal,
+        ratio,
+        Fixed::from_int(SIDEBAR_MIN_FIRST),
+        Fixed::from_int(SIDEBAR_MIN_SECOND),
+        Fixed::from_int(SIDEBAR_HANDLE_SIZE),
+        true,
+        true,
+        false,
+    );
+    Dimension::Px(geom.first.w)
+}
 
 /// Root workspace shell:
 /// Persistent resizable `SplitPane` (left navigation & index rail + centered editorial canvas)
@@ -38,8 +65,9 @@ pub fn app_shell(
     suggest: model!(LinkSuggest),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
-    export_dir: PathBuf,
 ) {
+    let split_width = Signal::new(Fixed::from_int(1160));
+    let split_width_for_pane = split_width.clone();
     ui! {
         Stack (
             style: StylePreset::FILL,
@@ -51,15 +79,16 @@ pub fn app_shell(
                 style: StylePreset::FILL,
                 orientation: SplitDirection::Horizontal,
                 ratio: ${ prefs.sidebar_ratio() },
-                default_ratio: Fixed::from_f32(0.22),
-                min_first: 210,
-                min_second: 420,
-                handle_size: 1,
+                default_ratio: Fixed::from_f32(SIDEBAR_DEFAULT_RATIO),
+                min_first: SIDEBAR_MIN_FIRST,
+                min_second: SIDEBAR_MIN_SECOND,
+                handle_size: SIDEBAR_HANDLE_SIZE,
                 handle_color: tokens::HAIRLINE,
                 active_handle_color: ColorToken::Primary
             ) {
                 View (
-                    grow: 1,
+                    width: ${ resolved_sidebar_pane_width(split_width_for_pane.get(), prefs.sidebar_ratio()) },
+                    shrink: 0,
                     height: Dimension::FULL,
                     visible: ${ prefs.sidebar_open() },
                     clip_children: true
@@ -71,11 +100,15 @@ pub fn app_shell(
                         suggest.clone(),
                         prefs.clone(),
                         nav.clone(),
-                        export_dir.clone(),
                     )
                 }
 
-                Column (grow: 1, height: Dimension::FULL, bg_color: tokens::CANVAS) {
+                Column (
+                    grow: 1,
+                    height: Dimension::FULL,
+                    bg_color: tokens::CANVAS,
+                    clip_children: true
+                ) {
                     canvas_top_strip(
                         bus.clone(),
                         state.clone(),
@@ -89,7 +122,7 @@ pub fn app_shell(
                         path: nav.clone(),
                         grow: 1,
                         width: Dimension::FULL,
-                        transition: PageTransition::slide(SMOOTH)
+                        transition: PageTransition::None
                     ) {
                         journal_page(
                             bus.clone(),
@@ -108,7 +141,9 @@ pub fn app_shell(
                         nav.clone(),
                     ))
                 }
-            } on SplitPane::RatioChanged(|ev: event!(SplitRatioChanged)| {
+            } on SizeChanged(|ev: event!(SizeChanged)| {
+                split_width.set(ev.new.width);
+            }) on SplitPane::RatioChanged(|ev: event!(SplitRatioChanged)| {
                 prefs.set_sidebar_ratio(ev.new);
             })
 
@@ -154,15 +189,18 @@ fn create_route_page(
             ui! { page_detail_view(bus, state, editor, suggest, prefs, nav, name) }
         }
         Route::Search => {
-            ui! { search_page(bus, state, editor, suggest, nav) }
+            ui! { search_page(bus, state, editor, suggest, prefs, nav) }
         }
         Route::AllPages => {
-            ui! { all_pages_page(bus, state, editor, suggest, nav) }
+            ui! { all_pages_page(bus, state, editor, suggest, prefs, nav) }
+        }
+        Route::Settings => {
+            ui! { settings_page(bus, state, prefs) }
         }
     }
 }
 
-/// Quiet contextual workspace header with native `Icon` navigation and route breadcrumb.
+/// Quiet contextual workspace header with route breadcrumb and collapsed-sidebar quick actions.
 #[compose]
 fn canvas_top_strip(
     bus: model!(CoreBus),
@@ -179,19 +217,19 @@ fn canvas_top_strip(
             align: AlignItems::Center
         ) {
             Row (gap: 8, align: AlignItems::Center) [PointerFocus::Preserve] {
-                Button (
-                    style: GHOST_BTN,
-                    size: ButtonSize::Compact
-                ) on Tap {
-                    prefs.toggle_sidebar();
-                } {
-                    Row (gap: 6, align: AlignItems::Center) {
-                        View (frame: 15, shrink: 0) [
-                            LucideIcon::new(Lucide::PanelLeft, ColorToken::OnSurfaceVariant)
-                        ]
-                        if ${ !prefs.sidebar_open() } {
+                if ${ !prefs.sidebar_open() } {
+                    Button (
+                        style: GHOST_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        prefs.toggle_sidebar();
+                    } {
+                        Row (gap: 6, align: AlignItems::Center) {
+                            View (frame: 15, shrink: 0) [
+                                LucideIcon::new(Lucide::PanelLeft, ColorToken::OnSurfaceVariant)
+                            ]
                             Text (
-                                "侧栏",
+                                "展开侧栏",
                                 font_size: 12,
                                 text_color: ColorToken::OnSurfaceVariant,
                                 paragraph: ParagraphStyle::label_start()
@@ -205,7 +243,7 @@ fn canvas_top_strip(
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
-                        navigate_back(&bus, &state, &nav, &editor, &suggest);
+                        navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
                             View (frame: 14, shrink: 0) [
@@ -225,8 +263,9 @@ fn canvas_top_strip(
                     text: ${
                         match nav.top() {
                             None => "今日日记".to_string(),
-                            Some(Route::Search) => "全文搜索".to_string(),
+                            Some(Route::Search) => "搜索".to_string(),
                             Some(Route::AllPages) => "全部页面".to_string(),
+                            Some(Route::Settings) => "设置".to_string(),
                             Some(Route::Page(name)) => format!("页面 / {name}"),
                         }
                     },
@@ -236,16 +275,18 @@ fn canvas_top_strip(
                 )
             }
 
-            Row (gap: 8, align: AlignItems::Center) [PointerFocus::Preserve] {
+            Row (gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
                 if ${ !prefs.sidebar_open() } {
                     Button (
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
-                        flush_and_exit_editor(&bus, &editor, &suggest);
-                        let _ = nav.push(Route::Search);
+                        open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
                     } {
                         Row (gap: 6, align: AlignItems::Center) {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::Search, ColorToken::OnSurfaceVariant)
+                            ]
                             Text (
                                 "搜索",
                                 font_size: 12,
@@ -265,12 +306,25 @@ fn canvas_top_strip(
                     }
                 }
 
+                if ${ !prefs.sidebar_open() && !matches!(nav.top(), Some(Route::Settings)) } {
+                    Button (
+                        style: GHOST_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        open_workspace_route(&bus, &nav, &editor, &suggest, Route::Settings);
+                    } {
+                        View (frame: 14, shrink: 0) [
+                            LucideIcon::new(Lucide::Settings, ColorToken::OnSurfaceVariant)
+                        ]
+                    }
+                }
+
                 if ${ !nav.is_empty() } {
                     Button (
                         style: GHOST_BTN,
                         size: ButtonSize::Compact
                     ) on Tap {
-                        navigate_home(&bus, &state, &nav, &editor, &suggest);
+                        navigate_home(&bus, &state, &nav, &editor, &suggest, &prefs);
                     } {
                         Row (gap: 5, align: AlignItems::Center) {
                             View (frame: 14, shrink: 0) [

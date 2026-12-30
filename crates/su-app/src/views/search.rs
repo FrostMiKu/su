@@ -5,23 +5,25 @@ use mirui::ui::widgets::list_selection::Activated as ListActivated;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{
     ButtonSize, ListItem, ListSelection, ParagraphStyle, Placeholder, Scrollbar, TextEditing,
+    TextOverflow,
 };
 use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, open_page};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route};
+use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{PANEL_CARD, PRIMARY_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
-/// Global full-text FTS5 search view across all pages and blocks.
+/// Global full-text search view across all pages and blocks.
 #[compose]
 pub fn search_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
@@ -32,10 +34,15 @@ pub fn search_page(
             padding: (32, 16),
             bg_color: tokens::CANVAS
         ) {
-            Column (width: Dimension::FULL, max_width: 720, grow: 1.0, gap: 16) {
+            Column (
+                width: Dimension::FULL,
+                max_width: ${ Dimension::px(prefs.content_max_width()) },
+                grow: 1.0,
+                gap: 16
+            ) {
                 Column (width: Dimension::FULL, gap: 6, shrink: 0) {
                     Text (
-                        "全文搜索",
+                        "搜索",
                         font_size: 24,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
@@ -54,7 +61,7 @@ pub fn search_page(
                 ) [
                     TextEditing::new(state.search_query()),
                     TextInputCaret::new(),
-                    Placeholder::new("输入关键词（支持中文分词与任意子串）…"),
+                    Placeholder::new("输入关键词搜索页面与笔记块…"),
                 ] on Key(on_single_line_key::callback(state.search_query()))
 
                 if ${ state.search_hits_len() == 0 } {
@@ -71,6 +78,7 @@ pub fn search_page(
                         items: state.search_hits(),
                         width: Dimension::FULL,
                         grow: 1.0,
+                        bg_color: tokens::CANVAS,
                         item_extent: Fixed::from_int(86)
                     ) [
                         ListSelection::single(),
@@ -127,10 +135,11 @@ fn search_hit_card(
                             .map(|h| h.meta_label())
                             .unwrap_or_default()
                     },
+                    width: Dimension::FULL,
                     font_size: 11,
                     font: FontToken::Mono,
                     text_color: ColorToken::Primary,
-                    paragraph: ParagraphStyle::label_start()
+                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
                 )
                 Text (
                     text: ${
@@ -156,6 +165,7 @@ pub fn all_pages_page(
     state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
@@ -166,7 +176,12 @@ pub fn all_pages_page(
             padding: (32, 16),
             bg_color: tokens::CANVAS
         ) {
-            Column (width: Dimension::FULL, max_width: 720, grow: 1.0, gap: 14) {
+            Column (
+                width: Dimension::FULL,
+                max_width: ${ Dimension::px(prefs.content_max_width()) },
+                grow: 1.0,
+                gap: 14
+            ) {
                 Column (width: Dimension::FULL, gap: 6, shrink: 0) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
                         Text (
@@ -216,6 +231,7 @@ pub fn all_pages_page(
                     items: state.all_pages(),
                     width: Dimension::FULL,
                     grow: 1.0,
+                    bg_color: tokens::CANVAS,
                     item_extent: Fixed::from_int(44)
                 ) [
                     ListSelection::single(),
@@ -255,7 +271,7 @@ fn page_directory_row(
             width: Dimension::FULL,
             height: 38,
             padding: (12, 4),
-            justify: JustifyContent::SpaceBetween,
+            gap: 10,
             align: AlignItems::Center,
             bg_color: tokens::CARD_BG,
             border: (tokens::HAIRLINE, 1),
@@ -265,20 +281,33 @@ fn page_directory_row(
                 open_page(&bus, &nav, &editor, &suggest, p.page_name());
             }
         } {
-            Row (gap: 8, align: AlignItems::Center) {
-                if ${
-                    cell.id()
-                        .and_then(|id| state.all_pages().get_by_id(id))
-                        .is_some_and(|p| p.pinned())
-                } {
-                    View (frame: 13, shrink: 0) [
-                        LucideIcon::new(Lucide::Star, ColorToken::Tertiary)
-                    ]
-                } else {
-                    View (frame: 13, shrink: 0) [
-                        LucideIcon::new(Lucide::FileText, tokens::TEXT_FAINT)
-                    ]
-                }
+            Row (width: Dimension::Auto, grow: 1, gap: 8, align: AlignItems::Center) {
+                LucideIcon (
+                    frame: 13,
+                    shrink: 0,
+                    icon: ${
+                        if cell
+                            .id()
+                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .is_some_and(|p| p.pinned())
+                        {
+                            Lucide::Star
+                        } else {
+                            Lucide::FileText
+                        }
+                    },
+                    color: ${
+                        if cell
+                            .id()
+                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .is_some_and(|p| p.pinned())
+                        {
+                            ThemedColor::from(ColorToken::Tertiary)
+                        } else {
+                            ThemedColor::from(tokens::TEXT_FAINT)
+                        }
+                    }
+                )
                 Text (
                     text: ${
                         cell.id()
@@ -292,9 +321,11 @@ fn page_directory_row(
                             })
                             .unwrap_or_default()
                     },
+                    width: Dimension::Auto,
+                    grow: 1,
                     font_size: 14,
                     text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label_start()
+                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
                 )
             }
             Text (
@@ -304,10 +335,12 @@ fn page_directory_row(
                         .map(|p| format!("{} 块 · {} 反链", p.block_count(), p.backlink_count()))
                         .unwrap_or_default()
                 },
+                width: 112,
+                shrink: 0,
                 font: FontToken::Mono,
                 font_size: 11,
                 text_color: tokens::TEXT_FAINT,
-                paragraph: ParagraphStyle::label_end()
+                paragraph: ParagraphStyle::label_end().with_overflow(TextOverflow::Ellipsis)
             )
         }
     }

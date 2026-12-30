@@ -173,9 +173,10 @@ impl FontProvider for SystemFontProvider {
         // Optically center CJK ideographs and Latin cap-height inside `line_height`
         // (visual ink center sits ~0.43 * p above baseline) while keeping full 0.25 * p
         // descender clearance so Text labels align dead-center with MirUI Icons & controls.
-        let target_lh = p * 1.36;
-        let ascender = p * 1.11;
-        let descender = -p * 0.25;
+        // Round metrics to whole logical pixels so vertical layout stays pixel-aligned.
+        let target_lh = (p * 1.36).round().max(p);
+        let ascender = (p * 1.11).round();
+        let descender = ascender - target_lh;
         FontMetrics {
             ascender: Fixed::from_f32(ascender),
             descender: Fixed::from_f32(descender),

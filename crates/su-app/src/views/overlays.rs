@@ -1,6 +1,6 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
-use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, accept_suggest_candidate};
@@ -32,25 +32,17 @@ pub fn suggest_popover_card(
         .with_dismiss(DismissPolicy::PassThrough);
 
     ui! {
-        Stack (width: 332) [PointerFocus::Preserve, popover] on Popover::Dismissed {
+        View (
+            id: "su_suggest_card",
+            width: 332,
+            padding: (12, 10),
+            bg_color: tokens::CANVAS,
+            border: (ColorToken::Outline, 1),
+            border_radius: 10
+        ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
             suggest.close();
         } {
-            View [
-                DropShadow::new(id("su_suggest_card"))
-                    .with_blur_radius(14)
-                    .with_offset(0, 6)
-                    .with_opacity(72)
-            ]
-
-            View (
-                id: "su_suggest_card",
-                width: Dimension::FULL,
-                padding: (12, 10),
-                bg_color: tokens::CANVAS,
-                border: (tokens::HAIRLINE, 1),
-                border_radius: 10
-            ) [PointerFocus::Preserve] {
-                Column (width: Dimension::FULL, gap: 6) [PointerFocus::Preserve] {
+            Column (width: Dimension::FULL, gap: 6) [PointerFocus::Preserve] {
                     Row (
                         width: Dimension::FULL,
                         justify: JustifyContent::SpaceBetween,
@@ -125,7 +117,6 @@ pub fn suggest_popover_card(
             }
         }
     }
-}
 
 #[compose]
 fn suggest_candidate_row(
@@ -192,7 +183,7 @@ fn suggest_candidate_row(
     }
 }
 
-/// Global Refactor Preview Confirmation Dialog overlay with `DropShadow` elevation.
+/// Global Refactor Preview Confirmation Dialog overlay.
 #[compose]
 pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
@@ -200,23 +191,15 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
             style: [StylePreset::OVERLAY, StylePreset::CENTER],
             bg_color: Color::rgba(15, 20, 28, 128)
         ) {
-            Stack (width: 452) {
-                View [
-                    DropShadow::new(id("su_refactor_dialog"))
-                        .with_blur_radius(20)
-                        .with_offset(0, 8)
-                        .with_opacity(95)
-                ]
-
-                Column (
-                    id: "su_refactor_dialog",
-                    width: Dimension::FULL,
-                    padding: (22, 20),
-                    gap: 14,
-                    bg_color: tokens::CANVAS,
-                    border: (tokens::HAIRLINE, 1),
-                    border_radius: 12
-                ) {
+            Column (
+                id: "su_refactor_dialog",
+                width: 452,
+                padding: (22, 20),
+                gap: 14,
+                bg_color: tokens::CANVAS,
+                border: (ColorToken::Outline, 1),
+                border_radius: 12
+            ) {
                     Text (
                         "确认批量修改引用",
                         font_size: 18,
@@ -297,37 +280,26 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
             }
         }
     }
-}
 
-/// Elevated bottom Toast bar styled with MirUI's native `ToastTone` and `DropShadow`.
+/// Elevated bottom Toast bar styled with MirUI's native `ToastTone`.
 #[compose]
 pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
-        Stack (
+        Row (
+            id: "su_toast_surface",
             position: Position::Absolute,
             left: @width { ((width - Fixed::from_int(380)) / 2).max(Fixed::from_int(16)) },
             top: @height { (height - Fixed::from_int(76)).max(Fixed::from_int(60)) },
             width: 380,
-            height: 42
+            height: 42,
+            padding: (14, 6),
+            gap: 10,
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Center,
+            bg_color: ColorToken::OnSurface,
+            border: (ColorToken::Outline, 1),
+            border_radius: 10
         ) [PointerFocus::Preserve] {
-            View [
-                DropShadow::new(id("su_toast_surface"))
-                    .with_blur_radius(14)
-                    .with_offset(0, 5)
-                    .with_opacity(84)
-            ]
-
-            Row (
-                id: "su_toast_surface",
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: (14, 6),
-                gap: 10,
-                justify: JustifyContent::SpaceBetween,
-                align: AlignItems::Center,
-                bg_color: ColorToken::OnSurface,
-                border_radius: 10
-            ) [PointerFocus::Preserve] {
                 Row (grow: 1, gap: 8, align: AlignItems::Center) {
                     View (
                         frame: (8, 8),
@@ -372,7 +344,6 @@ pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
                         ]
                     }
                 }
-            }
         }
     }
 }

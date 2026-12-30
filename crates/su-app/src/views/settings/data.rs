@@ -1,0 +1,191 @@
+use mirui::prelude::*;
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle, TextOverflow};
+use su_core::model::CoreCmd;
+
+use crate::bridge::CoreBus;
+use crate::models::AppState;
+use crate::theme::tokens;
+use crate::views::settings::{setting_label_pair, settings_card_header};
+use crate::views::styles::{PRIMARY_BTN, SETTINGS_CARD, SUBTLE_BTN};
+use crate::widgets::lucide::{Lucide, LucideIcon};
+
+/// Data & Export tab:
+/// Workspace statistics summary, Markdown export trigger with destination path,
+/// local storage directory overview, and sample notes seeding.
+#[compose]
+pub fn data_settings_tab(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+) -> Entity {
+    let export_dir_for_cmd = bus.export_dir();
+    let export_dir_display = export_dir_for_cmd.display().to_string();
+    let data_dir_display = bus.data_dir().display().to_string();
+
+    ui! {
+        Column (width: Dimension::FULL, gap: 16, padding: (0, 6), shrink: 0) {
+            // Card 1: Workspace Overview Metrics
+            Column (style: SETTINGS_CARD, gap: 12) {
+                settings_card_header("笔记概览", "当前本地工作区中的页面与索引统计")
+
+                Row (width: Dimension::FULL, gap: 10) {
+                    metric_tile(
+                        "全部页面",
+                        state.clone(),
+                        MetricKind::Pages,
+                    )
+                    metric_tile(
+                        "标签目录",
+                        state.clone(),
+                        MetricKind::Tags,
+                    )
+                    metric_tile(
+                        "日期页面",
+                        state.clone(),
+                        MetricKind::Days,
+                    )
+                }
+            }
+
+            // Card 2: Markdown Export
+            Column (style: SETTINGS_CARD, gap: 12) {
+                Row (
+                    width: Dimension::FULL,
+                    gap: 14,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) [PointerFocus::Preserve] {
+                    setting_label_pair(
+                        "导出 Markdown",
+                        "将全部页面与笔记块按顺序导出为独立 Markdown 文件，便于归档与迁移"
+                    )
+                    Button (
+                        style: PRIMARY_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        bus.send(CoreCmd::ExportMarkdown {
+                            output_dir: export_dir_for_cmd.clone(),
+                        });
+                    } {
+                        Row (gap: 6, align: AlignItems::Center) {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::Download, ColorToken::OnPrimary)
+                            ]
+                            Text (
+                                "立即导出",
+                                font_size: 12,
+                                text_color: ColorToken::OnPrimary,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                        }
+                    }
+                }
+
+                path_display_row("导出目录", export_dir_display)
+            }
+
+            // Card 3: Local Storage & Sample Notes
+            Column (style: SETTINGS_CARD, gap: 14) {
+                settings_card_header("本地存储与示例", "你的全部笔记始终保存在当前设备中")
+
+                path_display_row("数据目录", data_dir_display)
+
+                Divider (color: tokens::HAIRLINE)
+
+                Row (
+                    width: Dimension::FULL,
+                    gap: 14,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) [PointerFocus::Preserve] {
+                    setting_label_pair(
+                        "载入示例笔记",
+                        "添加一组包含双链、多级标签与往年今日的示例笔记用于体验"
+                    )
+                    Button (
+                        text: "载入示例",
+                        style: SUBTLE_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        bus.send(CoreCmd::SeedDemoData);
+                    }
+                }
+            }
+
+            View (width: Dimension::FULL, height: 24, shrink: 0)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MetricKind {
+    Pages,
+    Tags,
+    Days,
+}
+
+#[compose]
+fn metric_tile(label: &'static str, state: model!(AppState), kind: MetricKind) -> Entity {
+    ui! {
+        Column (
+            grow: 1.0,
+            padding: (14, 12),
+            gap: 4,
+            bg_color: tokens::CANVAS,
+            border: (tokens::HAIRLINE, 1),
+            border_radius: 9
+        ) {
+            Text (
+                text: ${
+                    match kind {
+                        MetricKind::Pages => format!("{}", state.all_pages_len()),
+                        MetricKind::Tags => format!("{}", state.tag_rows_len()),
+                        MetricKind::Days => format!("{}", state.active_days_len()),
+                    }
+                },
+                font: FontToken::Mono,
+                font_size: 20,
+                text_color: ColorToken::Primary,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                label,
+                font_size: 11,
+                text_color: tokens::TEXT_FAINT,
+                paragraph: ParagraphStyle::label_start()
+            )
+        }
+    }
+}
+
+#[compose]
+fn path_display_row(label: &'static str, path_text: String) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            padding: (10, 8),
+            gap: 8,
+            align: AlignItems::Center,
+            bg_color: tokens::CANVAS,
+            border: (tokens::HAIRLINE, 1),
+            border_radius: 8
+        ) {
+            View (frame: 13, shrink: 0) [
+                LucideIcon::new(Lucide::Folder, tokens::TEXT_FAINT)
+            ]
+            Text (
+                label,
+                font_size: 11,
+                text_color: tokens::TEXT_FAINT,
+                paragraph: ParagraphStyle::label_start()
+            )
+            Text (
+                path_text,
+                grow: 1.0,
+                font: FontToken::Mono,
+                font_size: 11,
+                text_color: ColorToken::OnSurfaceVariant,
+                paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
+            )
+        }
+    }
+}

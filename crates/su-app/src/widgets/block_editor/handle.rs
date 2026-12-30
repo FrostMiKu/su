@@ -1,6 +1,6 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
-use mirui::ui::widgets::{ButtonSize, DropShadow, ParagraphStyle};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::{BlockDirection, CoreCmd};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor, insert_and_focus_block};
@@ -99,25 +99,17 @@ pub fn block_action_menu_popover(
         .with_dismiss(DismissPolicy::ConsumeOutsideClick);
 
     ui! {
-        Stack (width: 176) [PointerFocus::Preserve, popover] on Popover::Dismissed {
+        Column (
+            id: "su_block_menu_card",
+            width: 176,
+            padding: (6, 6),
+            gap: 2,
+            bg_color: tokens::CANVAS,
+            border: (ColorToken::Outline, 1),
+            border_radius: 9
+        ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
             editor.close_block_menu();
         } {
-            View [
-                DropShadow::new(id("su_block_menu_card"))
-                    .with_blur_radius(14)
-                    .with_offset(0, 5)
-                    .with_opacity(72)
-            ]
-
-            Column (
-                id: "su_block_menu_card",
-                width: Dimension::FULL,
-                padding: (6, 6),
-                gap: 2,
-                bg_color: tokens::CANVAS,
-                border: (tokens::HAIRLINE, 1),
-                border_radius: 9
-            ) [PointerFocus::Preserve] {
                 Button (
                     width: Dimension::FULL,
                     height: 28,
@@ -253,7 +245,6 @@ pub fn block_action_menu_popover(
                         )
                     }
                 }
-            }
         }
     }
 }

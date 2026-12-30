@@ -12,13 +12,23 @@ pub const CANVAS_HEADER: StylePreset = style!(
     shrink: 0
 );
 
-/// Clean, low-elevation panel for backlinks, inspector drawers, and empty states.
+/// Clean, low-elevation panel for backlinks, settings groups, and empty states.
 pub const PANEL_CARD: StylePreset = style!(
     width: Dimension::FULL,
     padding: (16, 14),
     bg_color: ThemedColor::Token(tokens::CARD_BG),
     border: (ColorToken::Outline, 1),
     border_radius: 10,
+    shrink: 0
+);
+
+/// Structured settings group container with hairline border and crisp corners.
+pub const SETTINGS_CARD: StylePreset = style!(
+    width: Dimension::FULL,
+    padding: (18, 16),
+    bg_color: ThemedColor::Token(tokens::CARD_BG),
+    border: (ColorToken::Outline, 1),
+    border_radius: 12,
     shrink: 0
 );
 
@@ -82,34 +92,18 @@ pub const HASHTAG_PILL: StylePreset<Button> = style!(
     shrink: 0
 );
 
-/// Quiet section heading inside sidebar & page views.
+/// Quiet section heading inside page and settings views.
 pub const SECTION_LABEL: StylePreset<Text> = style!(
     font_size: 11,
     text_color: ThemedColor::Token(tokens::TEXT_FAINT),
     paragraph: ParagraphStyle::label_start()
 );
 
-/// Sidebar search trigger button (`Cmd/Ctrl + K`), left-aligned with right shortcut badge.
-pub const SIDEBAR_SEARCH_BTN: StylePreset<Button> = style!(
-    width: Dimension::FULL,
-    height: 34,
-    padding: (10, 6),
-    justify: JustifyContent::SpaceBetween,
-    align: AlignItems::Center,
-    border: (ColorToken::Outline, 1),
-    border_radius: 8,
-    font_size: 12,
-    normal_color: ThemedColor::Token(tokens::INPUT_BG),
-    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
-    text_color: ThemedColor::Token(tokens::TEXT_FAINT),
-    shrink: 0
-);
-
 /// Left-aligned sidebar primary navigation button.
 pub const SIDEBAR_NAV_BTN: StylePreset<Button> = style!(
     width: Dimension::FULL,
-    height: 32,
-    padding: (10, 4),
+    height: 30,
+    padding: (9, 4),
     justify: JustifyContent::FlexStart,
     align: AlignItems::Center,
     border_radius: 7,
@@ -120,15 +114,29 @@ pub const SIDEBAR_NAV_BTN: StylePreset<Button> = style!(
     shrink: 0
 );
 
-/// Quiet utility button in sidebar bottom bar.
-pub const SIDEBAR_FOOTER_BTN: StylePreset<Button> = style!(
-    height: 26,
+/// Compact sidebar index row button (tags, linked pages, date pages, pinned items).
+pub const SIDEBAR_ROW_BTN: StylePreset<Button> = style!(
+    width: Dimension::FULL,
+    height: 28,
     padding: (8, 2),
+    justify: JustifyContent::SpaceBetween,
+    align: AlignItems::Center,
     border_radius: 6,
-    font_size: 12,
+    font_size: 13,
     normal_color: ThemedColor::Token(tokens::SIDEBAR),
     pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
-    text_color: ColorToken::OnSurfaceVariant,
+    text_color: ColorToken::OnSurface,
+    shrink: 0
+);
+
+/// Compact icon-only ghost button on the sidebar rail.
+pub const SIDEBAR_ICON_BTN: StylePreset<Button> = style!(
+    frame: (28, 28),
+    justify: JustifyContent::Center,
+    align: AlignItems::Center,
+    border_radius: 7,
+    normal_color: ThemedColor::Token(tokens::SIDEBAR),
+    pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE),
     shrink: 0
 );
 
@@ -148,11 +156,29 @@ pub const TWO_LINE_SNIPPET: ParagraphStyle = ParagraphStyle::new()
 
 pub const BODY_PARAGRAPH: ParagraphStyle = ParagraphStyle::new().with_wrap(TextWrap::Word);
 
-/// Platform-aware shortcut label for global search without missing Unicode glyphs.
+/// Platform-aware shortcut label for search.
 pub const fn search_shortcut_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "Cmd+K"
     } else {
         "Ctrl+K"
+    }
+}
+
+/// Platform-aware shortcut label for toggling the left sidebar.
+pub const fn sidebar_shortcut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd+\\"
+    } else {
+        "Ctrl+\\"
+    }
+}
+
+/// Platform-aware shortcut label for opening settings.
+pub const fn settings_shortcut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd+,"
+    } else {
+        "Ctrl+,"
     }
 }

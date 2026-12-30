@@ -12,6 +12,7 @@ use crate::theme::tokens;
 use crate::views::markdown::markdown_blocks_view;
 use crate::widgets::block_editor::handle::{BLOCK_DRAG_GROUP, block_grip_handle};
 use crate::widgets::block_editor::keyboard::{on_editor_key, on_editor_text_committed};
+use crate::widgets::block_editor::trailing::CONTINUE_WRITING_PLACEHOLDER;
 
 /// Reusable borderless block-editor row with a left-hanging grip handle (`Draggable`),
 /// drop-to-reorder zone (`DropTarget`), and pixel-locked seamless inline editing.
@@ -80,7 +81,7 @@ pub fn block_row(
                         TextEditing::new(editor.edit_draft()),
                         TextInputCaret::new(),
                         TouchAction::None,
-                        Placeholder::new("输入内容…  [[ 双链  # 标签"),
+                        Placeholder::new(CONTINUE_WRITING_PLACEHOLDER),
                     ] on TextEditing::SelectionChanged(|ev: event!(TextSelectionChanged)| {
                         editor.update_cursor(ev.cursor as usize);
                     }) on FocusChanged(|ev: event!(FocusChanged)| {

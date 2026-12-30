@@ -1,6 +1,7 @@
 use su_core::model::{
-    Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction, RefactorLogEntry,
-    RefactorPreview, SearchHit, TagTreeNode, today_journal_day,
+    Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction,
+    RefactorLogEntry, RefactorPreview, SearchHit, TagTreeNode, parse_journal_day_name,
+    today_journal_day, today_page_name,
 };
 use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
@@ -10,8 +11,11 @@ use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::tree_view::{TreeNavAction, TreeNodeId, TreeProjection};
 
 use crate::models::items::{
-    CalendarDayItem, OnThisDayItem, PageRowItem, SearchHitItem, TagRowItem, TagTreeStore,
+    CalendarDayItem, OnThisDayItem, PageRowItem, SearchHitItem, SidebarPageEntry, TagRowItem,
+    TagTreeDisplayRow, TagTreeStore,
 };
+
+const MAX_RECENT_PAGES: usize = 8;
 
 /// Unified application state across the Journal stream, standalone Pages, Sidebar, Search, and Refactors.
 #[model]
@@ -46,6 +50,8 @@ pub struct AppState {
     pub tag_rows: model!(owned ModelList<TagRowItem>),
     #[observe]
     pub tag_rows_len: usize,
+    #[observe]
+    pub tag_tree_display: Vec<TagTreeDisplayRow>,
     tag_tree_store: TagTreeStore,
     tag_projection: TreeProjection,
 
@@ -58,7 +64,13 @@ pub struct AppState {
     #[observe]
     pub active_days_len: usize,
     #[observe]
+    pub pinned_pages: Vec<SidebarPageEntry>,
+    #[observe]
+    pub recent_pages: Vec<SidebarPageEntry>,
+    #[observe]
     pub recent_refactors: Vec<RefactorLogEntry>,
+    #[observe]
+    pub settings_tab: u8,
 
     pub page_aliases_doc: model!(owned TextDocument),
     pub rename_input_doc: model!(owned TextDocument),
@@ -114,6 +126,7 @@ impl Default for AppState {
             all_pages_len: 0,
             tag_rows: ModelList::new().into(),
             tag_rows_len: 0,
+            tag_tree_display: Vec::new(),
             tag_tree_store: TagTreeStore::default(),
             tag_projection: TreeProjection::with_capacity(256),
             focus_day: today_journal_day(),
@@ -121,7 +134,10 @@ impl Default for AppState {
             on_this_day_len: 0,
             active_days: ModelList::new().into(),
             active_days_len: 0,
+            pinned_pages: Vec::new(),
+            recent_pages: Vec::new(),
             recent_refactors: Vec::new(),
+            settings_tab: 0,
             page_aliases_doc: page_aliases_doc.into(),
             rename_input_doc: rename_input_doc.into(),
             cascade_children: true,
@@ -312,6 +328,12 @@ impl AppState {
         let aliases_csv = view.page.aliases.join(", ");
         let _ = self.page_aliases_doc.set_text(&aliases_csv);
         let _ = self.rename_input_doc.set_text(&view.page.name);
+        self.record_recent_entry(SidebarPageEntry {
+            page_name: view.page.name.clone(),
+            is_journal_day: view.page.journal_day.is_some(),
+            has_hashtag: view.page.has_hashtag,
+            has_wikilink: view.page.has_wikilink,
+        });
         self.active_page = Some(view);
     }
 
@@ -342,6 +364,10 @@ impl AppState {
 
     pub fn toggle_page_settings(&mut self) {
         self.page_settings_open = !self.page_settings_open;
+    }
+
+    pub fn set_settings_tab(&mut self, tab: u8) {
+        self.settings_tab = tab.min(3);
     }
 
     pub fn apply_search_results(&mut self, request_id: u64, hits: Vec<SearchHit>) {
@@ -403,6 +429,46 @@ impl AppState {
             .collect();
         self.day_pages_len = replace_model_list(&mut self.day_pages, day_models);
 
+        self.pinned_pages = all_pages
+            .iter()
+            .filter(|p| p.pinned)
+            .map(|p| SidebarPageEntry {
+                page_name: p.name.clone(),
+                is_journal_day: p.journal_day.is_some(),
+                has_hashtag: p.has_hashtag,
+                has_wikilink: p.has_wikilink,
+            })
+            .collect();
+
+        // Sync existing recent entries with fresh page metadata; seed initial trail on first load.
+        let today_name = today_page_name();
+        if self.recent_pages.is_empty() {
+            self.recent_pages = all_pages
+                .iter()
+                .filter(|p| p.name != today_name && (p.block_count > 0 || p.backlink_count > 0))
+                .take(5)
+                .map(|p| SidebarPageEntry {
+                    page_name: p.name.clone(),
+                    is_journal_day: p.journal_day.is_some(),
+                    has_hashtag: p.has_hashtag,
+                    has_wikilink: p.has_wikilink,
+                })
+                .collect();
+        } else {
+            let mut synced = Vec::with_capacity(self.recent_pages.len());
+            for entry in &self.recent_pages {
+                if let Some(p) = all_pages.iter().find(|p| p.name == entry.page_name) {
+                    synced.push(SidebarPageEntry {
+                        page_name: p.name.clone(),
+                        is_journal_day: p.journal_day.is_some(),
+                        has_hashtag: p.has_hashtag,
+                        has_wikilink: p.has_wikilink,
+                    });
+                }
+            }
+            self.recent_pages = synced;
+        }
+
         let all_models: Vec<PageRowItem> = all_pages
             .into_iter()
             .map(PageRowItem::from_page)
@@ -438,6 +504,39 @@ impl AppState {
         }
     }
 
+    /// Record a visited page at the front of the Recent trail (deduplicated, bounded).
+    pub fn record_recent_page(&mut self, page_name: &str) {
+        let trimmed = page_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let existing = (0..self.all_pages.len())
+            .filter_map(|i| self.all_pages.get(i))
+            .find(|p| p.page_name() == trimmed);
+        let entry = match existing {
+            Some(p) => SidebarPageEntry {
+                page_name: p.page_name(),
+                is_journal_day: p.journal_day().is_some(),
+                has_hashtag: p.has_hashtag(),
+                has_wikilink: p.has_wikilink(),
+            },
+            None => SidebarPageEntry {
+                page_name: trimmed.to_string(),
+                is_journal_day: parse_journal_day_name(trimmed).is_some(),
+                has_hashtag: false,
+                has_wikilink: true,
+            },
+        };
+        self.record_recent_entry(entry);
+    }
+
+    fn record_recent_entry(&mut self, entry: SidebarPageEntry) {
+        self.recent_pages
+            .retain(|existing| existing.page_name != entry.page_name);
+        self.recent_pages.insert(0, entry);
+        self.recent_pages.truncate(MAX_RECENT_PAGES);
+    }
+
     fn rebuild_tag_projection(&mut self) {
         self.tag_projection.rebuild(&self.tag_tree_store);
         let rows: Vec<TagRowItem> = self
@@ -445,6 +544,18 @@ impl AppState {
             .rows()
             .iter()
             .filter_map(|r| self.tag_tree_store.to_row_item(*r))
+            .collect();
+        self.tag_tree_display = rows
+            .iter()
+            .map(|r| TagTreeDisplayRow {
+                node_id: r.node_id,
+                full_path: r.full_path.clone(),
+                segment: r.segment.clone(),
+                total_count: r.total_count,
+                depth: r.depth,
+                has_children: r.has_children,
+                expanded: r.expanded,
+            })
             .collect();
         self.tag_rows_len = replace_model_list(&mut self.tag_rows, rows);
     }

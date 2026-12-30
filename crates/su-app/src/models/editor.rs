@@ -286,6 +286,7 @@ impl ActiveEditor {
                         self.pending_focus_block = Some(block_id);
                         self.pending_focus_byte = Some(new_pos);
                         self.last_edit_revision = self.edit_draft.revision();
+                        self.sync_draft_empty();
                     }
                     self.edit_seq = self.edit_seq.wrapping_add(1);
                     self.is_dirty = true;

@@ -64,7 +64,7 @@ fn same_block_accepts_typing_at_the_click_in_date_page_backlink_and_journal() {
         h.open_detail("散步");
         click_and_type(h, 4, "一起", "今天早上一起去河边[[散步]]");
 
-        navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest);
+        navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
         assert!(h.wait_until(Duration::from_secs(3), |h| {
             h.state.journal_days()[0].blocks[0].content.contains("一起")
         }));

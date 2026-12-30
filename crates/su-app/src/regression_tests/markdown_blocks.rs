@@ -600,3 +600,141 @@ fn unedited_empty_block_keeps_clickable_height_and_focuses_on_click() {
     drop(h);
     let _ = std::fs::remove_dir_all(tmp_dir);
 }
+
+#[test]
+fn trailing_node_keeps_below_sections_stationary_and_transparent_on_hover() {
+    let mut h = HeadlessHarness::new(false);
+    let page = today_page_name();
+    h.bus
+        .send(su_core::model::CoreCmd::LoadJournalStream { limit_days: 7 });
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        !h.state.journal_days().is_empty()
+    }));
+    h.app.try_step().expect("layout empty journal page");
+    let empty_page_has_continue_hint = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .any(|(_, t)| t.resolve(None).as_ref() == "继续写作…");
+    let empty_page_has_old_hint = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .any(|(_, t)| t.resolve(None).contains("点击此处开始写作"));
+    assert!(
+        empty_page_has_continue_hint && !empty_page_has_old_hint,
+        "empty page must use unified 继续写作… placeholder"
+    );
+
+    h.create_block(&page, "正文第一段");
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state.total_journal_blocks() == 1
+    }));
+    h.open_detail(&page);
+    h.app.try_step().expect("layout detail page");
+    h.app.render().expect("render detail page");
+
+    let find_backlinks_y = |h: &HeadlessHarness| -> Fixed {
+        h.app
+            .world
+            .query::<mirui::ui::widgets::Text>()
+            .iter()
+            .filter(|(_, t)| t.resolve(None).starts_with("反向链接"))
+            .filter_map(|(ent, _)| h.app.rect_of(ent).map(|r| r.y))
+            .last()
+            .expect("backlinks heading rendered")
+    };
+
+    let para_rect = h
+        .app
+        .world
+        .query::<crate::views::rich_text::RichParagraph>()
+        .iter()
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .last()
+        .expect("block paragraph rendered");
+
+    let backlinks_y_before = find_backlinks_y(&h);
+    let trailing_line_x = para_rect.x + Fixed::from_int(40);
+    let trailing_line_y = para_rect.y + para_rect.h + Fixed::from_int(14);
+    let hit_area_y = para_rect.y + para_rect.h + Fixed::from_int(56);
+
+    // 1. Non-empty page renders a muted continuation placeholder on the trailing line.
+    let has_continue_hint = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .any(|(_, t)| t.resolve(None).as_ref() == "继续写作…");
+    assert!(
+        has_continue_hint,
+        "non-empty page must show muted continuation hint on the trailing line"
+    );
+
+    // 2. Hovering the trailing line and blank hit-area view stays visually transparent.
+    let fb_before_hover = h.fb.borrow().clone();
+    for y in [trailing_line_y, hit_area_y] {
+        h.app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: trailing_line_x,
+            y,
+        });
+        h.app.try_step().expect("hover trailing region");
+        h.app.render().expect("render hovered trailing region");
+        assert_eq!(
+            *h.fb.borrow(),
+            fb_before_hover,
+            "hovering trailing region must remain visually transparent"
+        );
+    }
+
+    // 3. Clicking the blank hit-area view below the trailing line focuses the trailing block
+    //    without jumping Backlinks.
+    super::mouse_click(&mut h.app, trailing_line_x, hit_area_y);
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.active_page().is_some_and(|p| p.blocks.len() == 2)
+                && h.editor.editing_block_id().is_some()
+                && h.editor.pending_focus_block().is_none()
+        }),
+        "clicking trailing hit-area view must create and focus the trailing block"
+    );
+    h.app.try_step().expect("layout active trailing block");
+    let focused_input = h.app.focused().expect("active trailing editor focused");
+    let placeholder = h
+        .app
+        .world
+        .get::<mirui::ui::widgets::Placeholder>(focused_input)
+        .expect("focused trailing editor has placeholder");
+    assert_eq!(
+        placeholder.0.as_ref(),
+        "继续写作…",
+        "clicking 继续写作… must keep the exact same placeholder while editing"
+    );
+    let backlinks_y_editing = find_backlinks_y(&h);
+    let delta = (backlinks_y_editing - backlinks_y_before).abs();
+    assert!(
+        delta <= Fixed::from_int(4),
+        "activating TrailingNode must keep Backlinks stationary (before={backlinks_y_before:?}, editing={backlinks_y_editing:?})"
+    );
+
+    // 4. Blurring the empty trailing block deletes it and restores exact original layout.
+    crate::bridge::flush_and_exit_editor(&h.bus, &h.editor, &h.suggest);
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state.active_page().is_some_and(|p| p.blocks.len() == 1)
+            && h.editor.editing_block_id().is_none()
+    }));
+    h.app.try_step().expect("layout after empty cleanup");
+    let backlinks_y_after = find_backlinks_y(&h);
+    assert_eq!(
+        backlinks_y_after, backlinks_y_before,
+        "leaving an empty trailing block must restore the exact original Backlinks position"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(tmp_dir);
+}

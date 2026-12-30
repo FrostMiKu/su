@@ -26,6 +26,14 @@ pub enum Lucide {
     Home,
     Download,
     Moon,
+    Sun,
+    Settings,
+    Hash,
+    Folder,
+    Keyboard,
+    RotateCcw,
+    ChevronDown,
+    ChevronRight,
 }
 
 impl Lucide {
@@ -252,6 +260,114 @@ impl Lucide {
                     p
                 })
             }
+            Self::Sun => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_circle(&mut p, 12.0, 12.0, 4.0);
+                    line(&mut p, 12.0, 2.0, 12.0, 4.0);
+                    line(&mut p, 12.0, 20.0, 12.0, 22.0);
+                    line(&mut p, 4.93, 4.93, 6.34, 6.34);
+                    line(&mut p, 17.66, 17.66, 19.07, 19.07);
+                    line(&mut p, 2.0, 12.0, 4.0, 12.0);
+                    line(&mut p, 20.0, 12.0, 22.0, 12.0);
+                    line(&mut p, 6.34, 17.66, 4.93, 19.07);
+                    line(&mut p, 19.07, 4.93, 17.66, 6.34);
+                    p
+                })
+            }
+            Self::Settings => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_circle(&mut p, 12.0, 12.0, 3.0);
+                    add_circle(&mut p, 12.0, 12.0, 7.2);
+                    line(&mut p, 12.0, 2.2, 12.0, 4.6);
+                    line(&mut p, 12.0, 19.4, 12.0, 21.8);
+                    line(&mut p, 2.2, 12.0, 4.6, 12.0);
+                    line(&mut p, 19.4, 12.0, 21.8, 12.0);
+                    line(&mut p, 5.1, 5.1, 6.8, 6.8);
+                    line(&mut p, 17.2, 17.2, 18.9, 18.9);
+                    line(&mut p, 18.9, 5.1, 17.2, 6.8);
+                    line(&mut p, 6.8, 17.2, 5.1, 18.9);
+                    p
+                })
+            }
+            Self::Hash => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    line(&mut p, 4.0, 9.0, 20.0, 9.0);
+                    line(&mut p, 4.0, 15.0, 20.0, 15.0);
+                    line(&mut p, 10.0, 3.0, 8.0, 21.0);
+                    line(&mut p, 16.0, 3.0, 14.0, 21.0);
+                    p
+                })
+            }
+            Self::Folder => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    polyline(
+                        &mut p,
+                        &[
+                            (3.0, 6.0),
+                            (4.0, 5.0),
+                            (9.5, 5.0),
+                            (11.5, 7.5),
+                            (20.0, 7.5),
+                            (21.0, 8.5),
+                            (21.0, 18.5),
+                            (20.0, 19.5),
+                            (4.0, 19.5),
+                            (3.0, 18.5),
+                            (3.0, 6.0),
+                        ],
+                    );
+                    p
+                })
+            }
+            Self::Keyboard => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_rounded_rect(&mut p, 2.0, 5.0, 20.0, 14.0, 2.5);
+                    line(&mut p, 6.0, 9.5, 7.5, 9.5);
+                    line(&mut p, 10.5, 9.5, 12.0, 9.5);
+                    line(&mut p, 15.0, 9.5, 16.5, 9.5);
+                    line(&mut p, 7.5, 14.5, 16.5, 14.5);
+                    p
+                })
+            }
+            Self::RotateCcw => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    polyline(&mut p, &[(3.0, 5.0), (3.0, 10.0), (8.0, 10.0)]);
+                    p.move_to(pt(3.5, 10.0))
+                        .cubic_to(pt(4.8, 5.8), pt(8.6, 3.0), pt(13.0, 3.5))
+                        .cubic_to(pt(17.8, 4.0), pt(21.2, 8.2), pt(20.8, 13.0))
+                        .cubic_to(pt(20.4, 17.8), pt(16.2, 21.2), pt(11.4, 20.8))
+                        .cubic_to(pt(8.2, 20.5), pt(5.5, 18.6), pt(4.2, 15.8));
+                    p
+                })
+            }
+            Self::ChevronDown => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    polyline(&mut p, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]);
+                    p
+                })
+            }
+            Self::ChevronRight => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    polyline(&mut p, &[(9.0, 6.0), (15.0, 12.0), (9.0, 18.0)]);
+                    p
+                })
+            }
         }
     }
 }
@@ -260,9 +376,18 @@ impl Lucide {
 #[mirui::component]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LucideIcon {
+    #[property]
     pub icon: Lucide,
+    #[property]
     pub color: ThemedColor,
+    #[property]
     pub stroke_width: Fixed,
+}
+
+impl Default for LucideIcon {
+    fn default() -> Self {
+        Self::new(Lucide::FileText, ColorToken::OnSurface)
+    }
 }
 
 impl LucideIcon {
@@ -281,7 +406,12 @@ impl LucideIcon {
     }
 }
 
-#[mirui::view(component = LucideIcon, name = "LucideIcon", priority = 70)]
+#[mirui::view(
+    component = LucideIcon,
+    name = "LucideIcon",
+    priority = 70,
+    invalidation = Visual
+)]
 pub fn lucide_icon_render(
     comp: component!(),
     theme: res!(Theme),

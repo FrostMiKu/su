@@ -3,6 +3,7 @@ mod block_boundaries;
 mod block_click;
 mod markdown_blocks;
 mod rework;
+mod sidebar_and_settings;
 mod split_and_save;
 
 use std::cell::RefCell;
@@ -26,14 +27,16 @@ use su_core::storage::SuStorage;
 use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{
-    CoreBus, CoreBusHandle, WorkerResource, accept_suggest_candidate, apply_core_event, bridge_tick,
-    navigate_back, navigate_home, on_app_quit, on_app_text_committed, open_page,
+    CoreBus, CoreBusHandle, WorkerResource, WorkspacePaths, accept_suggest_candidate,
+    apply_core_event, bridge_tick, navigate_back, navigate_home, on_app_quit,
+    on_app_text_committed, open_page,
 };
 use crate::fonts::build_font_manager;
 use crate::models::{
     ActiveEditor, ActiveEditorHandle, AppState, AppStateHandle, LinkSuggest, LinkSuggestHandle,
     NAV_PATH_CAPACITY, Route, UiPrefs, UiPrefsHandle,
 };
+use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{RichParagraph, rich_paragraph_render, sync_rich_paragraph_heights};
@@ -120,7 +123,10 @@ impl HeadlessHarness {
         ));
         let _ = std::fs::create_dir_all(&tmp_dir);
         let db_path = tmp_dir.join("su_test.db");
-        let export_dir = tmp_dir.join("exports");
+        let paths = WorkspacePaths {
+            data_dir: tmp_dir.clone(),
+            export_dir: tmp_dir.join("exports"),
+        };
 
         let worker = SuWorkerHandle::spawn(db_path.clone());
         let worker_tx = worker.cmd_tx.clone();
@@ -169,8 +175,9 @@ impl HeadlessHarness {
         app.with_widget(inline_block_selection_render::view());
         app.add_plugin(KeyboardFocusPlugin::new());
         app.add_resource(WorkerResource { handle: worker });
+        app.add_resource(ScrollSnapState::default());
 
-        let bus = app.add_model(CoreBus::new(bus_tx)).finish();
+        let bus = app.add_model(CoreBus::new(bus_tx, paths)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
         let _ = app.set_theme(theme_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
@@ -189,6 +196,7 @@ impl HeadlessHarness {
             nav.clone(),
         ));
         app.add_system(sync_rich_paragraph_heights::system());
+        app.add_system(snap_scroll_offsets_to_physical_grid::system());
         app.on_event(
             Quit::EVENT,
             on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
@@ -208,7 +216,6 @@ impl HeadlessHarness {
                 suggest.clone(),
                 prefs.clone(),
                 nav.clone(),
-                export_dir,
             ),
         );
 
@@ -422,7 +429,7 @@ fn navigation_back_and_home_reload_expected_page_without_mixup() {
     }));
 
     // Navigate back -> route becomes 老王, stale 跑步 body is cleared immediately, then 老王 loads
-    navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest);
+    navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
     assert_eq!(h.nav.top(), Some(Route::Page("老王".to_string())));
     assert!(
         h.state
@@ -437,7 +444,7 @@ fn navigation_back_and_home_reload_expected_page_without_mixup() {
     }));
 
     // Return home -> nav empty, active_page cleared, journal stream available
-    navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest);
+    navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
     assert!(h.nav.is_empty());
     assert!(h.state.active_page().is_none());
     assert!(h.wait_until(Duration::from_secs(3), |h| !h.state.journal_days().is_empty()));

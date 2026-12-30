@@ -3,6 +3,7 @@ mod fonts;
 mod models;
 #[cfg(test)]
 mod regression_tests;
+mod scroll_snap;
 mod theme;
 mod views;
 mod widgets;
@@ -26,10 +27,12 @@ use su_core::model::{CoreCmd, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{
-    CoreBus, WorkerResource, bridge_tick, on_app_quit, on_app_text_committed, on_keymap,
+    CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_app_text_committed,
+    on_keymap,
 };
 use crate::fonts::build_font_manager;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
+use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
@@ -54,22 +57,32 @@ fn build_keymap_plugin() -> KeymapPlugin {
         .bind(KeyBinding::global(
             KeyChord::single(KeyStroke::meta(PhysicalKey::KeyK)),
             "su.search",
-            "全局搜索",
+            "打开搜索",
         ))
         .bind(KeyBinding::global(
             KeyChord::single(KeyStroke::ctrl(PhysicalKey::KeyK)),
             "su.search",
-            "全局搜索",
+            "打开搜索",
         ))
         .bind(KeyBinding::global(
             KeyChord::single(KeyStroke::meta(PhysicalKey::Backslash)),
             "su.toggle_sidebar",
-            "切换侧栏",
+            "显示或隐藏侧边栏",
         ))
         .bind(KeyBinding::global(
             KeyChord::single(KeyStroke::ctrl(PhysicalKey::Backslash)),
             "su.toggle_sidebar",
-            "切换侧栏",
+            "显示或隐藏侧边栏",
+        ))
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::meta(PhysicalKey::Comma)),
+            "su.settings",
+            "打开设置",
+        ))
+        .bind(KeyBinding::global(
+            KeyChord::single(KeyStroke::ctrl(PhysicalKey::Comma)),
+            "su.settings",
+            "打开设置",
         ))
 }
 
@@ -77,7 +90,10 @@ fn main() -> Result<(), SoftbufferError> {
     let data_dir = resolve_data_dir();
     let db_path = data_dir.join("su.db");
     let prefs_path = data_dir.join("ui_prefs.bin");
-    let export_dir = data_dir.join("exports");
+    let paths = WorkspacePaths {
+        data_dir: data_dir.clone(),
+        export_dir: data_dir.join("exports"),
+    };
 
     let keep_awake = std::rc::Rc::new(std::cell::RefCell::new(None::<(
         crate::models::ActiveEditorHandle,
@@ -92,10 +108,6 @@ fn main() -> Result<(), SoftbufferError> {
                 let _ = waker.wake();
             });
             let initial_tx = worker.cmd_tx.clone();
-            let _ = initial_tx.send(CoreCmd::LoadJournalStream { limit_days: 14 });
-            let _ = initial_tx.send(CoreCmd::LoadSidebarData {
-                focus_day: today_journal_day(),
-            });
 
             // 2. Configure CJK + Latin font fallback stack & offscreen pool
             let font_manager = build_font_manager();
@@ -114,12 +126,20 @@ fn main() -> Result<(), SoftbufferError> {
                 app.add_plugin(PersistencePlugin::new(storage).autosave(1000));
             }
 
-            // 4. Register Models & ECS WorkerResource
+            // 4. Register Models & ECS Resources
             app.add_resource(WorkerResource { handle: worker });
+            app.add_resource(ScrollSnapState::default());
 
-            let bus = app.add_model(CoreBus::new(initial_tx)).finish();
+            let bus = app.add_model(CoreBus::new(initial_tx.clone(), paths)).finish();
             let prefs = app.add_model(UiPrefs::default()).finish();
             let _ = app.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+
+            let _ = initial_tx.send(CoreCmd::LoadJournalStream {
+                limit_days: usize::from(prefs.journal_days_limit()),
+            });
+            let _ = initial_tx.send(CoreCmd::LoadSidebarData {
+                focus_day: today_journal_day(),
+            });
 
             let state = app.add_model(AppState::default()).finish();
             let editor = app.add_model(ActiveEditor::default()).finish();
@@ -138,6 +158,7 @@ fn main() -> Result<(), SoftbufferError> {
                 nav.clone(),
             ));
             app.add_system(sync_rich_paragraph_heights::system());
+            app.add_system(snap_scroll_offsets_to_physical_grid::system());
             app.on_event(
                 KeymapTriggered::EVENT,
                 on_keymap::callback(
@@ -161,10 +182,7 @@ fn main() -> Result<(), SoftbufferError> {
 
             // 6. Compose root view tree
             let root = app.spawn_root().id();
-            app.compose(
-                root,
-                app_shell(bus, state, editor, suggest, prefs, nav, export_dir),
-            );
+            app.compose(root, app_shell(bus, state, editor, suggest, prefs, nav));
             app
         },
         move |_, _| {
@@ -259,7 +277,10 @@ mod tests {
         ));
         let _ = std::fs::create_dir_all(&tmp_dir);
         let db_path = tmp_dir.join("su_test.db");
-        let export_dir = tmp_dir.join("exports");
+        let paths = WorkspacePaths {
+            data_dir: tmp_dir.clone(),
+            export_dir: tmp_dir.join("exports"),
+        };
 
         let worker = SuWorkerHandle::spawn(db_path);
         let initial_tx = worker.cmd_tx.clone();
@@ -302,7 +323,7 @@ mod tests {
 
         app.add_resource(WorkerResource { handle: worker });
 
-        let bus = app.add_model(CoreBus::new(initial_tx)).finish();
+        let bus = app.add_model(CoreBus::new(initial_tx, paths)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
         let _ = app.set_theme(theme_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
@@ -340,7 +361,6 @@ mod tests {
                 suggest.clone(),
                 prefs.clone(),
                 nav.clone(),
-                export_dir,
             ),
         );
 
@@ -590,9 +610,24 @@ mod tests {
         app.render().expect("search render succeeds");
 
         let _ = nav.push(Route::AllPages);
+        app.try_step().expect("all pages step renders cleanly");
+        app.render().expect("all pages render succeeds");
+
+        let _ = nav.push(Route::Settings);
+        app.try_step().expect("mount settings route");
+        app.advance_ms(1000);
+        app.try_step().expect("settle settings light transition");
+        app.render().expect("settings light render succeeds");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_SETTINGS_LIGHT") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
+
         prefs.toggle_theme();
         app.try_step().expect("theme step renders cleanly");
-        app.render().expect("dark mode all pages render succeeds");
+        app.render().expect("dark mode settings render succeeds");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_SETTINGS_DARK") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

@@ -14,7 +14,9 @@ use crate::views::page::panels::{
 use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, HASHTAG_PILL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
-use crate::widgets::block_editor::{block_row, trailing_node, trailing_node_slot};
+use crate::widgets::block_editor::{
+    block_row, trailing_hit_area, trailing_node, trailing_node_slot,
+};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
@@ -47,6 +49,7 @@ pub fn page_detail_view(
     let settings_req = requested_name.clone();
     let blocks_req = requested_name.clone();
     let ghost_req = requested_name.clone();
+    let hit_area_req = requested_name.clone();
     let children_vis_req = requested_name.clone();
     let children_req = requested_name.clone();
     let bl_count_req = requested_name.clone();
@@ -65,7 +68,12 @@ pub fn page_detail_view(
             padding: (36, 16),
             bg_color: tokens::CANVAS
         ) [Scrollbar::vertical()] {
-            Column (width: Dimension::FULL, max_width: 720, gap: 20, shrink: 0) {
+            Column (
+                width: Dimension::FULL,
+                max_width: ${ Dimension::px(prefs.content_max_width()) },
+                gap: 20,
+                shrink: 0
+            ) {
                 // Unified Page Header
                 Column (width: Dimension::FULL, gap: 8, shrink: 0) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
@@ -183,7 +191,7 @@ pub fn page_detail_view(
                                 });
                             }
                             Button (text: "返回上一页", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
-                                navigate_back(&bus, &state, &nav, &editor, &suggest);
+                                navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
                             }
                         }
                     }
@@ -217,11 +225,11 @@ pub fn page_detail_view(
                         }
 
                         walk ${
-                            let (pname, blocks) = active_page_for(&state, &ghost_req)
-                                .map(|d| (d.page.name, d.blocks))
-                                .unwrap_or_else(|| (ghost_req.clone(), Vec::new()));
-                            trailing_node_slot(&blocks, &editor)
-                                .map(|slot| (pname, slot))
+                            active_page_for(&state, &ghost_req)
+                                .and_then(|d| {
+                                    trailing_node_slot(&d.blocks, &editor)
+                                        .map(|slot| (d.page.name, slot))
+                                })
                                 .into_iter()
                                 .collect::<Vec<_>>()
                         } with item by item.clone() {
@@ -230,10 +238,25 @@ pub fn page_detail_view(
                                 state.clone(),
                                 editor.clone(),
                                 suggest.clone(),
+                                prefs.clone(),
                                 item.0,
                                 item.1,
-                                120,
-                                "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签",
+                            )
+                        }
+
+                        walk ${
+                            active_page_for(&state, &hit_area_req)
+                                .map(|d| d.page.name)
+                                .into_iter()
+                                .collect::<Vec<_>>()
+                        } with pname by pname.clone() {
+                            trailing_hit_area(
+                                bus.clone(),
+                                state.clone(),
+                                editor.clone(),
+                                suggest.clone(),
+                                pname,
+                                72,
                             )
                         }
                     }

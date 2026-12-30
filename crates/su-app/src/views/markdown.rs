@@ -13,6 +13,7 @@ use crate::views::rich_text::{
     LocatedMarkdownBlock, RichAction, RichParagraph, estimate_rich_height, locate_markdown_blocks,
 };
 use crate::views::styles::BODY_PARAGRAPH;
+use crate::widgets::block_editor::single_line_block_height;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 const BASE_READ_COLUMN_PX: i32 = 676;
@@ -36,7 +37,7 @@ pub fn markdown_blocks_view(
         return ui! {
             View (
                 width: Dimension::FULL,
-                height: 22,
+                height: ${ Dimension::px(single_line_block_height(prefs.body_font_size())) },
                 shrink: 0
             ) [HitTarget] on Tap {
                 flush_and_exit_editor(&bus, &editor, &suggest);

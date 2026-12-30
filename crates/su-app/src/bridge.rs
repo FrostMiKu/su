@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crossbeam_channel::Sender;
 use mirui::app::plugins::KeymapTriggered;
 use mirui::ecs::{CommandCommitError, DeferredOperation, DeltaTimeMs, World};
@@ -12,9 +14,17 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::models::{
     ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
-    NavPathRef, Route, UiPrefs, completion_replace_end, detect_trigger, format_completion,
+    NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end, detect_trigger,
+    format_completion,
 };
 use crate::theme::theme_for_dark_mode;
+
+/// Local filesystem directories exposed to Settings and export flows (single source of truth).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspacePaths {
+    pub data_dir: PathBuf,
+    pub export_dir: PathBuf,
+}
 
 /// Identifies the block represented by each inline `TextInput`.
 #[mirui::component]
@@ -53,15 +63,16 @@ impl DeferredOperation for FocusBlockEditor {
     }
 }
 
-/// Registered `#[model]` command bus wrapping `Sender<CoreCmd>`.
+/// Registered `#[model]` command bus wrapping `Sender<CoreCmd>` and workspace paths.
 #[model]
 pub struct CoreBus {
     tx: Sender<CoreCmd>,
+    paths: WorkspacePaths,
 }
 
 impl CoreBus {
-    pub fn new(tx: Sender<CoreCmd>) -> Self {
-        Self { tx }
+    pub fn new(tx: Sender<CoreCmd>, paths: WorkspacePaths) -> Self {
+        Self { tx, paths }
     }
 }
 
@@ -69,6 +80,14 @@ impl CoreBus {
 impl CoreBus {
     pub fn send(&self, cmd: CoreCmd) {
         let _ = self.tx.send(cmd);
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.paths.data_dir.clone()
+    }
+
+    pub fn export_dir(&self) -> PathBuf {
+        self.paths.export_dir.clone()
     }
 }
 
@@ -207,7 +226,15 @@ pub(crate) fn apply_core_event(
             save_seq,
         } => {
             if is_new && focus_after_create {
-                editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
+                let preserving_failed_draft = editor.editing_block_id().is_some()
+                    && editor.is_dirty()
+                    && editor.in_flight_save_seq().is_none()
+                    && !editor.is_buffering_pending_edit();
+                if preserving_failed_draft {
+                    editor.clear_pending_trailing_create();
+                } else {
+                    editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
+                }
             } else if !is_new {
                 editor.ack_block_saved(block.id, save_seq);
             }
@@ -242,6 +269,7 @@ pub(crate) fn apply_core_event(
             op,
             message,
         } => {
+            editor.clear_pending_trailing_create();
             editor.handle_block_save_failed(block_id, op);
             state.show_toast(ToastTone::Error, message, None, 4500);
         }
@@ -454,8 +482,14 @@ pub fn activate_trailing_node(
         return;
     }
 
+    let authoritative_last = state.last_block_on_page(&page_name);
+    let effective_after_id = authoritative_last
+        .as_ref()
+        .map(|b| b.id)
+        .or(after_block_id);
+
     if let Some(editing_id) = editor.editing_block_id() {
-        if after_block_id == Some(editing_id) {
+        if effective_after_id == Some(editing_id) {
             if editor.edit_draft_text().trim().is_empty() {
                 return;
             }
@@ -464,7 +498,7 @@ pub fn activate_trailing_node(
                 editor,
                 suggest,
                 page_name,
-                after_block_id,
+                effective_after_id,
                 None,
                 String::new(),
             );
@@ -473,7 +507,7 @@ pub fn activate_trailing_node(
         flush_and_exit_editor(bus, editor, suggest);
     }
 
-    if let Some(last) = state.last_block_on_page(&page_name)
+    if let Some(last) = authoritative_last
         && last.content.trim().is_empty()
     {
         editor.begin_edit_block_at_start(last.id, &page_name, "");
@@ -483,7 +517,7 @@ pub fn activate_trailing_node(
     editor.begin_pending_trailing_create(&page_name);
     bus.send(CoreCmd::CreateBlock {
         page_name,
-        after_block_id,
+        after_block_id: effective_after_id,
         content: String::new(),
         focus_after_create: true,
     });
@@ -558,7 +592,7 @@ pub fn accept_suggest_candidate(
     new_cursor
 }
 
-/// Global `KeymapPlugin` event handler (`Cmd/Ctrl + K` Search, `Cmd/Ctrl + \` or `B` Toggle Sidebar).
+/// Global `KeymapPlugin` event handler (`Cmd/Ctrl + K` Search, `Cmd/Ctrl + \` Sidebar, `Cmd/Ctrl + ,` Settings).
 #[event]
 pub fn on_keymap(
     ev: event!(KeymapTriggered),
@@ -570,14 +604,32 @@ pub fn on_keymap(
 ) {
     match ev.action {
         "su.search" => {
-            flush_and_exit_editor(&bus, &editor, &suggest);
-            let _ = nav.push(Route::Search);
+            open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
         }
         "su.toggle_sidebar" => {
             prefs.toggle_sidebar();
         }
+        "su.settings" => {
+            open_workspace_route(&bus, &nav, &editor, &suggest, Route::Settings);
+        }
         _ => {}
     }
+}
+
+/// Navigate to a top-level workspace tool route (`Search`, `AllPages`, `Settings`)
+/// without stacking consecutive duplicates.
+pub fn open_workspace_route(
+    bus: &CoreBusRef,
+    nav: &NavPathRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    route: Route,
+) {
+    if nav.top().as_ref() == Some(&route) {
+        return;
+    }
+    flush_and_exit_editor(bus, editor, suggest);
+    let _ = nav.push(route);
 }
 
 /// Single source of truth for the page name expected by the current navigation route.
@@ -610,6 +662,7 @@ pub fn navigate_back(
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
     suggest: &LinkSuggestRef,
+    prefs: &UiPrefsRef,
 ) {
     flush_and_exit_editor(bus, editor, suggest);
     let _ = nav.pop();
@@ -620,7 +673,9 @@ pub fn navigate_back(
             bus.send(CoreCmd::LoadPage { page_name });
         }
         None if nav.is_empty() => {
-            bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+            bus.send(CoreCmd::LoadJournalStream {
+                limit_days: usize::from(prefs.journal_days_limit()),
+            });
             bus.send(CoreCmd::LoadSidebarData {
                 focus_day: today_journal_day(),
             });
@@ -636,11 +691,14 @@ pub fn navigate_home(
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
     suggest: &LinkSuggestRef,
+    prefs: &UiPrefsRef,
 ) {
     flush_and_exit_editor(bus, editor, suggest);
     let _ = nav.clear();
     state.clear_active_page();
-    bus.send(CoreCmd::LoadJournalStream { limit_days: 14 });
+    bus.send(CoreCmd::LoadJournalStream {
+        limit_days: usize::from(prefs.journal_days_limit()),
+    });
     bus.send(CoreCmd::LoadSidebarData {
         focus_day: today_journal_day(),
     });

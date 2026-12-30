@@ -14,15 +14,37 @@ pub enum Route {
     Page(String),
     Search,
     AllPages,
+    Settings,
 }
 
 impl Route {
     pub fn page_name(&self) -> Option<&str> {
         match self {
             Self::Page(name) => Some(name.as_str()),
-            Self::Search | Self::AllPages => None,
+            Self::Search | Self::AllPages | Self::Settings => None,
         }
     }
+}
+
+/// Compact page summary rendered in the left sidebar (Favorites / Recent).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarPageEntry {
+    pub page_name: String,
+    pub is_journal_day: bool,
+    pub has_hashtag: bool,
+    pub has_wikilink: bool,
+}
+
+/// Snapshot of one visible hierarchical tag row rendered in the sidebar Tags section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagTreeDisplayRow {
+    pub node_id: u32,
+    pub full_path: String,
+    pub segment: String,
+    pub total_count: usize,
+    pub depth: u8,
+    pub has_children: bool,
+    pub expanded: bool,
 }
 
 /// Fixed-height card item for FTS5 search results (`LazyList`).

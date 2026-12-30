@@ -1,13 +1,15 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
+use mirui::ui::widgets::{ParagraphStyle, Scrollbar};
 use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
 
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
-use crate::widgets::block_editor::{block_row, trailing_node, trailing_node_slot};
+use crate::widgets::block_editor::{
+    block_row, trailing_hit_area, trailing_node, trailing_node_slot,
+};
 
 /// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
 /// keyed stably by `page_id` so clicking or editing one block never rebuilds sibling blocks.
@@ -32,8 +34,8 @@ pub fn journal_page(
         ) [Scrollbar::vertical()] {
             Column (
                 width: Dimension::FULL,
-                max_width: 720,
-                gap: 32,
+                max_width: ${ Dimension::px(prefs.content_max_width()) },
+                gap: 20,
                 padding: (0, 8),
                 shrink: 0
             ) {
@@ -114,6 +116,7 @@ fn journal_day_section(
     let is_today = journal_day == Some(today);
     let heading = format_page_heading(&page_name, journal_day);
     let ghost_page_name = page_name.clone();
+    let hit_area_page_name = page_name.clone();
 
     ui! {
         Column (width: Dimension::FULL, gap: 10, shrink: 0) {
@@ -124,17 +127,15 @@ fn journal_day_section(
                 shrink: 0
             ) {
                 Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Button (
-                        text: heading,
-                        padding: (0, 2),
-                        justify: JustifyContent::FlexStart,
-                        font_size: if is_today { 24 } else { 20 },
-                        size: ButtonSize::Custom,
-                        normal_color: tokens::CANVAS,
-                        pressed_color: tokens::CARD_BG,
-                        text_color: ColorToken::OnSurface
-                    ) on Tap {
+                    View (padding: (0, 2), shrink: 0) [HitTarget] on Tap {
                         open_page(&bus, &nav, &editor, &suggest, page_name.clone());
+                    } {
+                        Text (
+                            heading,
+                            font_size: if is_today { 24 } else { 20 },
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label_start()
+                        )
                     }
                     if is_today {
                         View (
@@ -194,14 +195,20 @@ fn journal_day_section(
                         state.clone(),
                         editor.clone(),
                         suggest.clone(),
+                        prefs.clone(),
                         item.0,
                         item.1,
-                        36,
-                        if is_today {
-                            "点击此处开始写作…  输入 [[ 链接页面，输入 # 添加标签"
-                        } else {
-                            "点击此处开始写作…"
-                        },
+                    )
+                }
+
+                if is_today {
+                    trailing_hit_area(
+                        bus.clone(),
+                        state.clone(),
+                        editor.clone(),
+                        suggest.clone(),
+                        hit_area_page_name.clone(),
+                        20,
                     )
                 }
             }
