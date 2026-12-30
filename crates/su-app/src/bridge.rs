@@ -6,12 +6,14 @@ use mirui::ecs::{CommandCommitError, DeferredOperation, DeltaTimeMs, World};
 use mirui::input::event::focus::{FocusState, focus_entity};
 use mirui::input::event::input::TextCommitted;
 use mirui::prelude::*;
+use mirui::render::font::FontManager;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
 use su_core::model::{CoreCmd, CoreEvent, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
+use crate::fonts::{body_font_stack, heading_font_stack, sync_active_font_preset};
 use crate::models::{
     ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
     NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end, detect_trigger,
@@ -24,6 +26,46 @@ use crate::theme::theme_for_dark_mode;
 pub struct WorkspacePaths {
     pub data_dir: PathBuf,
     pub export_dir: PathBuf,
+}
+
+/// Marks the root workspace container whose inherited `FontStack` tracks the selected font preset.
+#[mirui::component]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootFontHost;
+
+/// Marks bold page/journal heading nodes whose `FontStack` tracks the selected font preset.
+#[mirui::component]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadingFontHost;
+
+struct ApplyFontPresetStacks(u8);
+
+impl DeferredOperation for ApplyFontPresetStacks {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        let body_stack = body_font_stack(self.0);
+        let root_nodes: Vec<_> = world
+            .query::<RootFontHost>()
+            .iter()
+            .map(|(node, _)| node)
+            .collect();
+        for node in root_nodes {
+            if let Some(style) = world.get_mut::<mirui::ui::Style>(node) {
+                style.set_font_stack(body_stack.clone());
+            }
+        }
+        let heading_stack = heading_font_stack(self.0);
+        let heading_nodes: Vec<_> = world
+            .query::<HeadingFontHost>()
+            .iter()
+            .map(|(node, _)| node)
+            .collect();
+        for node in heading_nodes {
+            if let Some(style) = world.get_mut::<mirui::ui::Style>(node) {
+                style.set_font_stack(heading_stack.clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Identifies the block represented by each inline `TextInput`.
@@ -103,6 +145,7 @@ pub fn bridge_tick(
     worker: res!(WorkerResource),
     delta: res!(DeltaTimeMs),
     theme: res!(Theme),
+    fonts: res!(optional FontManager),
     focus: res!(FocusState),
     bus: model!(CoreBus),
     state: model!(AppState),
@@ -130,7 +173,7 @@ pub fn bridge_tick(
         });
     }
 
-    // 3. Sync theme with persisted preference
+    // 3. Sync theme and font preset with persisted preferences
     let want_id = if prefs.dark_mode() {
         "su-dusk"
     } else {
@@ -138,6 +181,12 @@ pub fn bridge_tick(
     };
     if theme.id().as_str() != want_id {
         commands.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+    }
+    if let Some(manager) = fonts {
+        let preset = prefs.font_preset();
+        if sync_active_font_preset(&manager, preset) {
+            commands.enqueue(ApplyFontPresetStacks(preset));
+        }
     }
 
     // 4. Observe inline edit_draft revision (autocomplete + 400ms autosave debounce)

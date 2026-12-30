@@ -56,6 +56,8 @@ pub(crate) struct CaretSlot {
 pub(crate) struct RichLayout {
     pub width_px: i32,
     pub font_size: u16,
+    pub default_face_id: FontFaceId,
+    pub fallback_face_id: FontFaceId,
     pub line_height: Fixed,
     pub height: Fixed,
     pub pills: Vec<InlinePill>,
@@ -566,10 +568,20 @@ pub(crate) fn layout_rich_spans(
     }
 
     let total_height = (line_height * (line_idx + 1)).max(line_height);
+    let default_face_id = manager
+        .resolve(FontToken::Default.cache_key())
+        .provider()
+        .face_id();
+    let fallback_face_id = manager
+        .resolve(FontToken::FALLBACK.cache_key())
+        .provider()
+        .face_id();
 
     RichLayout {
         width_px: max_w.to_int(),
         font_size,
+        default_face_id,
+        fallback_face_id,
         line_height,
         height: total_height,
         pills,

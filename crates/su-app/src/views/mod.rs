@@ -14,8 +14,9 @@ use mirui::ui::widgets::split_pane::resolve_split;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged};
 
 use crate::bridge::{
-    CoreBus, navigate_back, navigate_home, open_workspace_route,
+    CoreBus, RootFontHost, navigate_back, navigate_home, open_workspace_route,
 };
+use crate::fonts::body_font_stack;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::journal::journal_page;
@@ -75,8 +76,9 @@ pub fn app_shell(
         Stack (
             style: StylePreset::FILL,
             bg_color: tokens::CANVAS,
+            font_stack: body_font_stack(prefs.font_preset()),
             container: true
-        ) {
+        ) [RootFontHost] {
             SplitPane (
                 id: "su_workspace_split",
                 style: StylePreset::FILL,

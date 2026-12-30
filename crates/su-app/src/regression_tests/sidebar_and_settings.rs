@@ -70,6 +70,24 @@ fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
 fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
     let mut h = HeadlessHarness::new(true);
     assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+    h.app.try_step().expect("layout journal stream");
+
+    // Daily journal headings render bold
+    let today_heading = su_core::model::format_page_heading(
+        &su_core::model::format_journal_day(today_journal_day()),
+        Some(today_journal_day()),
+    );
+    let journal_heading_bold = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .find(|(_, t)| t.resolve(None).as_ref() == today_heading)
+        .is_some_and(|(_, t)| t.paragraph().text_style.is_bold());
+    assert!(
+        journal_heading_bold,
+        "daily journal headings in the main journal stream must render bold"
+    );
 
     // Theme switching updates active MirUI theme resource
     h.prefs.set_dark_mode(true);
@@ -85,6 +103,32 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
         "su-paper"
     );
 
+    // Font preset switching updates FontManager live and resets with typography defaults
+    let default_face = |h: &HeadlessHarness| {
+        h.app
+            .world
+            .resource::<mirui::render::font::FontManager>()
+            .unwrap()
+            .resolve(mirui::render::font::FontToken::Default.cache_key())
+            .provider()
+            .face_id()
+    };
+    let sans_face = default_face(&h);
+    h.prefs.set_font_preset(crate::fonts::FONT_PRESET_SERIF);
+    h.app.try_step().expect("apply serif font preset");
+    h.app.render().expect("render with serif font");
+    let serif_face = default_face(&h);
+    assert_eq!(h.prefs.font_preset(), crate::fonts::FONT_PRESET_SERIF);
+    assert_ne!(serif_face, sans_face, "switching to Serif must update active font face");
+
+    h.prefs.set_font_preset(crate::fonts::FONT_PRESET_MONO);
+    h.app.try_step().expect("apply mono font preset");
+    h.app.render().expect("render with mono font");
+    let mono_face = default_face(&h);
+    assert_eq!(h.prefs.font_preset(), crate::fonts::FONT_PRESET_MONO);
+    assert_ne!(mono_face, sans_face, "switching to Mono must update active font face");
+    assert_ne!(mono_face, serif_face, "Mono and Serif must use distinct font faces");
+
     // Body font size stepping clamps to valid bounds
     h.prefs.set_body_font_size(20);
     h.prefs.step_body_font_size(5);
@@ -99,6 +143,9 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
     h.prefs.set_content_width_mode(2);
     assert_eq!(h.prefs.content_max_width(), 840);
     h.prefs.reset_typography_defaults();
+    h.app.try_step().expect("reset typography defaults");
+    assert_eq!(h.prefs.font_preset(), crate::fonts::DEFAULT_FONT_PRESET);
+    assert_eq!(default_face(&h), sans_face);
     assert_eq!(h.prefs.body_font_size(), 15);
     assert_eq!(h.prefs.content_max_width(), 720);
 

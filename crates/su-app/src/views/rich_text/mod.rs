@@ -230,8 +230,19 @@ pub fn rich_paragraph_render(
         y: rect.y,
     });
 
+    let current_default_face = manager
+        .resolve(FontToken::Default.cache_key())
+        .provider()
+        .face_id();
+    let current_fallback_face = manager
+        .resolve(FontToken::FALLBACK.cache_key())
+        .provider()
+        .face_id();
     let needs_layout = state.layout.as_ref().is_none_or(|l| {
-        (l.width_px - width_px).abs() > 1 || l.font_size != effective_font_size
+        (l.width_px - width_px).abs() > 1
+            || l.font_size != effective_font_size
+            || l.default_face_id != current_default_face
+            || l.fallback_face_id != current_fallback_face
     });
     if needs_layout {
         let laid = layout_rich_spans(

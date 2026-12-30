@@ -1,5 +1,7 @@
 use mirui::prelude::*;
 
+use crate::fonts::{DEFAULT_FONT_PRESET, clamp_font_preset};
+
 pub const DEFAULT_SIDEBAR_RATIO_PERMILLE: u16 = 210;
 pub const DEFAULT_BODY_FONT_SIZE: u16 = 15;
 pub const MIN_BODY_FONT_SIZE: u16 = 12;
@@ -14,11 +16,14 @@ pub const CONTENT_WIDTH_PRESETS: [i32; 3] = [640, 720, 840];
 pub const JOURNAL_DAYS_PRESETS: [u16; 3] = [7, 14, 30];
 
 /// Lightweight UI preferences persisted via `mirui::core::persistence::PersistencePlugin`.
-#[model(persistence(key = "su_ui_prefs_v3"))]
+#[model(persistence(key = "su_ui_prefs_v4"))]
 pub struct UiPrefs {
     #[persist]
     #[observe]
     pub dark_mode: bool,
+    #[persist]
+    #[observe]
+    pub font_preset: u8,
     #[persist]
     #[observe]
     pub body_font_size: u16,
@@ -52,6 +57,7 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             dark_mode: false,
+            font_preset: DEFAULT_FONT_PRESET,
             body_font_size: DEFAULT_BODY_FONT_SIZE,
             sidebar_open: true,
             sidebar_ratio_permille: DEFAULT_SIDEBAR_RATIO_PERMILLE,
@@ -73,6 +79,10 @@ impl UiPrefs {
 
     pub fn set_dark_mode(&mut self, dark: bool) {
         self.dark_mode = dark;
+    }
+
+    pub fn set_font_preset(&mut self, preset: u8) {
+        self.font_preset = clamp_font_preset(preset);
     }
 
     pub fn set_body_font_size(&mut self, size: u16) {
@@ -140,6 +150,7 @@ impl UiPrefs {
     }
 
     pub fn reset_typography_defaults(&mut self) {
+        self.font_preset = DEFAULT_FONT_PRESET;
         self.body_font_size = DEFAULT_BODY_FONT_SIZE;
         self.content_width_mode = DEFAULT_CONTENT_WIDTH_MODE;
     }

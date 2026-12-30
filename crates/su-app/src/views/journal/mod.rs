@@ -3,10 +3,11 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ParagraphStyle, Scrollbar};
 use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
 
-use crate::bridge::{CoreBus, open_page};
+use crate::bridge::{CoreBus, HeadingFontHost, open_page};
+use crate::fonts::heading_font_stack;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
-use crate::views::styles::{BODY_PARAGRAPH, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
+use crate::views::styles::{BODY_PARAGRAPH, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::block_editor::{
     block_row, trailing_node, trailing_node_slot,
 };
@@ -131,10 +132,11 @@ fn journal_day_section(
                     } {
                         Text (
                             heading,
+                            font_stack: heading_font_stack(prefs.font_preset()),
                             font_size: if is_today { 24 } else { 20 },
                             text_color: ColorToken::OnSurface,
-                            paragraph: ParagraphStyle::label_start()
-                        )
+                            paragraph: HEADING_LABEL
+                        ) [HeadingFontHost]
                     }
                     if is_today {
                         View (

@@ -4,6 +4,7 @@ use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Slider};
 use su_core::model::MarkdownBlock;
 use su_core::parser::parse_markdown_blocks;
 
+use crate::fonts::{FONT_PRESETS, FontPresetMeta, body_font_stack};
 use crate::models::{MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs};
 use crate::theme::{dusk_dark_theme, paper_light_theme, tokens};
 use crate::views::rich_text::RichParagraph;
@@ -65,7 +66,7 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                             paragraph: ParagraphStyle::label_start()
                         )
                         Text (
-                            "即时调整正文大小与内容栏宽",
+                            "即时调整字体风格、正文大小与内容栏宽",
                             font_size: 12,
                             text_color: tokens::TEXT_FAINT,
                             paragraph: ParagraphStyle::label_start()
@@ -90,6 +91,19 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                         }
                     }
                 }
+
+                // Font Family Preset Selector
+                Column (width: Dimension::FULL, gap: 10, shrink: 0) [PointerFocus::Preserve] {
+                    setting_label_pair("字体风格", "切换全局界面的阅读与写作字体")
+
+                    Row (width: Dimension::FULL, gap: 10) {
+                        font_choice_card(FONT_PRESETS[0], prefs.clone())
+                        font_choice_card(FONT_PRESETS[1], prefs.clone())
+                        font_choice_card(FONT_PRESETS[2], prefs.clone())
+                    }
+                }
+
+                Divider (color: tokens::HAIRLINE)
 
                 // Body Font Size Control
                 Row (
@@ -373,6 +387,90 @@ fn theme_choice_card(
                             shrink: 0
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn font_choice_card(preset: FontPresetMeta, prefs: model!(UiPrefs)) -> Entity {
+    let preset_id = preset.id;
+    ui! {
+        Button (
+            grow: 1.0,
+            padding: (12, 10),
+            justify: JustifyContent::FlexStart,
+            align: AlignItems::Stretch,
+            border_radius: 9,
+            size: ButtonSize::Custom,
+            normal_color: tokens::CANVAS,
+            pressed_color: tokens::NAV_ACTIVE,
+            border_color: ${
+                if prefs.font_preset() == preset_id {
+                    ThemedColor::Token(ColorToken::Primary)
+                } else {
+                    ThemedColor::Token(tokens::HAIRLINE)
+                }
+            },
+            border_width: ${
+                if prefs.font_preset() == preset_id {
+                    Fixed::from_int(2)
+                } else {
+                    Fixed::from_int(1)
+                }
+            }
+        ) on Tap {
+            prefs.set_font_preset(preset_id);
+        } {
+            Column (width: Dimension::FULL, gap: 6) {
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        "Aa 溯",
+                        font_stack: body_font_stack(preset_id),
+                        font_size: 18,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    if ${ prefs.font_preset() == preset_id } {
+                        View (
+                            frame: (18, 18),
+                            justify: JustifyContent::Center,
+                            align: AlignItems::Center,
+                            bg_color: ColorToken::Primary,
+                            border_radius: 9,
+                            shrink: 0
+                        ) {
+                            View (frame: 10, shrink: 0) [
+                                LucideIcon::new(Lucide::Check, ColorToken::OnPrimary).with_stroke(2.4)
+                            ]
+                        }
+                    } else {
+                        View (
+                            frame: (18, 18),
+                            border: (tokens::HAIRLINE, 1),
+                            border_radius: 9,
+                            shrink: 0
+                        )
+                    }
+                }
+                Column (gap: 2) {
+                    Text (
+                        preset.label,
+                        font_size: 13,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    Text (
+                        preset.subtitle,
+                        font_size: 11,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_start()
+                    )
                 }
             }
         }

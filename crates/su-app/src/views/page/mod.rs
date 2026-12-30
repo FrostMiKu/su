@@ -5,7 +5,8 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar, TextOverflow};
 use su_core::model::{CoreCmd, PageViewData};
 
-use crate::bridge::{CoreBus, navigate_back, open_page};
+use crate::bridge::{CoreBus, HeadingFontHost, navigate_back, open_page};
+use crate::fonts::heading_font_stack;
 use crate::models::{
     ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs, page_leaf_heading,
     page_parent_breadcrumbs, relative_subpage_label,
@@ -16,7 +17,7 @@ use crate::views::page::panels::{
     subpage_creator_panel, unlinked_mentions_panel,
 };
 use crate::views::styles::{
-    BODY_PARAGRAPH, GHOST_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
+    BODY_PARAGRAPH, GHOST_BTN, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
 use crate::widgets::block_editor::{
     block_row, trailing_node, trailing_node_slot,
@@ -135,10 +136,11 @@ pub fn page_detail_view(
                                         .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
                                         .unwrap_or_else(|| page_leaf_heading(&title_req, None))
                                 },
+                                font_stack: heading_font_stack(prefs.font_preset()),
                                 font_size: 24,
                                 text_color: ColorToken::OnSurface,
-                                paragraph: ParagraphStyle::label_start()
-                            )
+                                paragraph: HEADING_LABEL
+                            ) [HeadingFontHost]
                             Text (
                                 text: ${
                                     active_page_for(&state, &count_req)

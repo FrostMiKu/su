@@ -1,5 +1,5 @@
 use mirui::prelude::*;
-use mirui::ui::widgets::{Button, ParagraphStyle, Text, TextOverflow, TextWrap};
+use mirui::ui::widgets::{Button, ParagraphStyle, Text, TextOverflow, TextStyle, TextWrap};
 
 use crate::theme::tokens;
 
@@ -78,6 +78,10 @@ pub const DANGER_BTN: StylePreset<Button> = style!(
     text_color: ColorToken::OnPrimary,
     shrink: 0
 );
+
+/// Bold single-line heading paragraph style shared by daily journal headers and page titles.
+pub const HEADING_LABEL: ParagraphStyle =
+    ParagraphStyle::label_start().with_text_style(TextStyle::PLAIN.bold());
 
 /// Quiet section heading inside page and settings views.
 pub const SECTION_LABEL: StylePreset<Text> = style!(

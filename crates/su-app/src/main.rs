@@ -30,7 +30,7 @@ use crate::bridge::{
     CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_app_text_committed,
     on_keymap,
 };
-use crate::fonts::build_font_manager;
+use crate::fonts::{build_font_manager, sync_active_font_preset};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
@@ -133,6 +133,9 @@ fn main() -> Result<(), SoftbufferError> {
             let bus = app.add_model(CoreBus::new(initial_tx.clone(), paths)).finish();
             let prefs = app.add_model(UiPrefs::default()).finish();
             let _ = app.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+            if let Some(manager) = app.world.resource::<mirui::render::font::FontManager>() {
+                sync_active_font_preset(&manager, prefs.font_preset());
+            }
 
             let _ = initial_tx.send(CoreCmd::LoadJournalStream {
                 limit_days: usize::from(prefs.journal_days_limit()),
