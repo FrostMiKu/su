@@ -287,7 +287,6 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
             updated_at: 1,
         }],
         backlinks: Vec::new(),
-        unlinked_mentions: Vec::new(),
         child_pages: Vec::new(),
         heatmap: Vec::new(),
         shadowed_aliases: Vec::new(),

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Block, DaySummary, JournalPageBundle, Page, PageViewData, SearchHit, SuggestItem, SuggestMode,
+    UnlinkedMention,
 };
 
 /// Strategy when globally deleting links to a page.
@@ -96,6 +97,9 @@ pub enum CoreCmd {
     LoadPage {
         page_name: String,
     },
+    LoadUnlinkedMentions {
+        page_name: String,
+    },
     CreatePage {
         page_name: String,
     },
@@ -161,6 +165,7 @@ pub enum CoreCmd {
         block_id: i64,
         byte_start: usize,
         byte_end: usize,
+        matched_text: String,
         target_page_name: String,
     },
     SearchBlocks {
@@ -196,6 +201,10 @@ pub enum CoreEvent {
         replace: bool,
     },
     PageLoaded(PageViewData),
+    UnlinkedMentionsLoaded {
+        page_name: String,
+        mentions: Vec<UnlinkedMention>,
+    },
     BlockSaved {
         block: Block,
         is_new: bool,

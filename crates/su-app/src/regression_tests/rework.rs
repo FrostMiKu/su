@@ -664,3 +664,143 @@ fn rename_without_alias_and_reloading_old_name_avoids_id_zero_page() {
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn unlinked_mentions_panel_is_collapsed_lazy_loaded_and_converts_sequentially() {
+    let mut h = HeadlessHarness::new(false);
+    let (b1_id, b2_id) = {
+        let mut storage = SuStorage::open(&h.db_path).expect("open db");
+        let todo_id = storage.ensure_page("TODO", true).expect("create TODO");
+        storage
+            .update_page_meta(todo_id, true, &["待办".to_string()])
+            .expect("set alias");
+        let b1 = storage
+            .create_block("2026-12-30", "第一条记录里提到待办事项")
+            .expect("create b1");
+        let b2 = storage
+            .create_block("2026-12-29", "第二条记录里也有待办内容")
+            .expect("create b2");
+        (b1.id, b2.id)
+    };
+
+    h.open_detail("TODO");
+    h.app.try_step().expect("layout collapsed mentions header");
+    h.app.render().expect("render collapsed mentions header");
+
+    // Collapsed by default and lazily unloaded until expanded.
+    assert!(
+        !h.state.unlinked_mentions_open(),
+        "unlinked mentions panel must default to collapsed when opening a page"
+    );
+    assert!(
+        h.state.unlinked_mentions().is_empty() && h.state.unlinked_mentions_page().is_none(),
+        "unlinked mentions must stay unloaded before the user expands the panel"
+    );
+
+    let find_text_rect = |h: &HeadlessHarness, label: &str| {
+        h.app
+            .world
+            .query::<mirui::ui::widgets::Text>()
+            .iter()
+            .filter(|(_, t)| t.resolve(None).as_ref() == label)
+            .filter_map(|(ent, _)| h.app.rect_of(ent))
+            .next()
+    };
+
+    // Expand the panel -> triggers lazy LoadUnlinkedMentions and renders both alias mentions.
+    let header_rect = find_text_rect(&h, "未链接提及").expect("unlinked mentions header visible");
+    super::mouse_click(
+        &mut h.app,
+        header_rect.x + header_rect.w / 2,
+        header_rect.y + header_rect.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.unlinked_mentions_open()
+                && !h.state.unlinked_mentions_loading()
+                && h.state.unlinked_mentions_page().as_deref() == Some("TODO")
+                && h.state.unlinked_mentions().len() == 2
+        }),
+        "expanding the panel must lazily load both alias mentions"
+    );
+    h.app.try_step().expect("layout expanded mentions");
+    h.app.render().expect("render expanded mentions");
+
+    let find_first_convert_btn = |h: &HeadlessHarness| {
+        let mut rects: Vec<Rect> = h
+            .app
+            .world
+            .query::<mirui::ui::widgets::Text>()
+            .iter()
+            .filter(|(_, t)| t.resolve(None).as_ref() == "转为双链")
+            .filter_map(|(ent, _)| h.app.rect_of(ent))
+            .collect();
+        rects.sort_by_key(|r| r.y);
+        rects.into_iter().next()
+    };
+
+    // Click the first "转为双链" button -> must convert the first mention and refresh lazily.
+    let first_btn = find_first_convert_btn(&h).expect("first convert button visible");
+    super::mouse_click(
+        &mut h.app,
+        first_btn.x + first_btn.w / 2,
+        first_btn.y + first_btn.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.unlinked_mentions().len() == 1
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.backlinks.len() == 1)
+        }),
+        "converting first alias mention must leave exactly 1 unlinked mention and add 1 backlink"
+    );
+    h.app.try_step().expect("layout remaining mention");
+    h.app.render().expect("render remaining mention");
+
+    // Click the remaining "转为双链" button -> must convert the second block, not re-click stale row 0.
+    let second_btn = find_first_convert_btn(&h).expect("second convert button visible");
+    super::mouse_click(
+        &mut h.app,
+        second_btn.x + second_btn.w / 2,
+        second_btn.y + second_btn.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.unlinked_mentions().is_empty()
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.backlinks.len() == 2)
+        }),
+        "converting remaining alias mention must clear unlinked mentions and show both backlinks"
+    );
+    assert!(
+        !h.state.toast_visible(),
+        "sequential conversions must succeed without stale-mention error toast"
+    );
+
+    // Collapsing header closes the panel cleanly.
+    h.app.try_step().expect("layout empty expanded panel");
+    h.app.render().expect("render empty expanded panel");
+    let collapse_rect = find_text_rect(&h, "收起").expect("collapse label visible");
+    super::mouse_click(
+        &mut h.app,
+        collapse_rect.x + collapse_rect.w / 2,
+        collapse_rect.y + collapse_rect.h / 2,
+    );
+    assert!(!h.state.unlinked_mentions_open());
+
+    let storage = SuStorage::open(&h.db_path).expect("reopen db");
+    assert_eq!(
+        storage.get_block(b1_id).unwrap().unwrap().content,
+        "第一条记录里提到[[TODO|待办]]事项"
+    );
+    assert_eq!(
+        storage.get_block(b2_id).unwrap().unwrap().content,
+        "第二条记录里也有[[TODO|待办]]内容"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

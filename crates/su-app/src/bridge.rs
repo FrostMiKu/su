@@ -217,7 +217,22 @@ pub(crate) fn apply_core_event(
         }
         CoreEvent::PageLoaded(data) => {
             let expected = expected_page_name(nav);
+            let prev_page_name = state.active_page().map(|v| v.page.name);
             state.apply_page_loaded(data, expected.as_deref());
+            if state.unlinked_mentions_open()
+                && let Some(cur_name) = state.active_page().map(|v| v.page.name)
+                && prev_page_name.as_deref() == Some(cur_name.as_str())
+            {
+                bus.send(CoreCmd::LoadUnlinkedMentions {
+                    page_name: cur_name,
+                });
+            }
+        }
+        CoreEvent::UnlinkedMentionsLoaded {
+            page_name,
+            mentions,
+        } => {
+            state.apply_unlinked_mentions(page_name, mentions);
         }
         CoreEvent::BlockSaved {
             block,

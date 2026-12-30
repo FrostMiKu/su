@@ -1,42 +1,52 @@
 use rusqlite::params;
 
-use crate::model::{Block, RefactorLogEntry, SearchHit};
-use crate::parser::make_snippet;
+use crate::model::{Block, LinkStyle, RefactorLogEntry, SearchHit};
+use crate::parser::{
+    is_unlinked_range, is_valid_wikilink_display, is_valid_wikilink_target, make_snippet,
+    parse_inline_spans,
+};
 use crate::refactor::{BytePatch, RefactorError, apply_patches};
 use crate::storage::{SuStorage, escape_like, row_to_block};
 
 impl SuStorage {
-    /// Convert a plain-text unlinked mention into a WikiLink in a single transaction.
+    /// Convert a plain-text unlinked mention into a WikiLink in a single transaction,
+    /// verifying that the target byte range still matches `expected_text` as plain text
+    /// and round-trips cleanly as a valid WikiLink.
     pub fn convert_unlinked_mention(
         &mut self,
         block_id: i64,
         byte_start: usize,
         byte_end: usize,
+        expected_text: &str,
         target_page_name: &str,
     ) -> Result<Block, RefactorError> {
+        let target = target_page_name.trim();
+        if !is_valid_wikilink_target(target) {
+            return Err(RefactorError::InvalidWikiLinkMention);
+        }
         let Some(block) = self.get_block(block_id)? else {
-            return Err(RefactorError::InvalidBoundary {
-                start: byte_start,
-                end: byte_end,
-                len: 0,
-            });
+            return Err(RefactorError::BlockNotFound(block_id));
         };
-        if byte_end > block.content.len()
+        if byte_start >= byte_end
+            || byte_end > block.content.len()
             || !block.content.is_char_boundary(byte_start)
             || !block.content.is_char_boundary(byte_end)
         {
-            return Err(RefactorError::InvalidBoundary {
-                start: byte_start,
-                end: byte_end,
-                len: block.content.len(),
-            });
+            return Err(RefactorError::MentionStale);
         }
         let matched = &block.content[byte_start..byte_end];
-        let replacement = if matched == target_page_name {
-            format!("[[{target_page_name}]]")
+        if matched != expected_text || !is_unlinked_range(&block.content, byte_start, byte_end) {
+            return Err(RefactorError::MentionStale);
+        }
+        let replacement = if matched == target {
+            format!("[[{target}]]")
         } else {
-            format!("[[{target_page_name}|{matched}]]")
+            if !is_valid_wikilink_display(matched) {
+                return Err(RefactorError::InvalidWikiLinkMention);
+            }
+            format!("[[{target}|{matched}]]")
         };
+        let expected_end = byte_start + replacement.len();
         let patched = apply_patches(
             &block.content,
             vec![BytePatch {
@@ -45,6 +55,15 @@ impl SuStorage {
                 replacement,
             }],
         )?;
+        let valid_roundtrip = parse_inline_spans(&patched).into_iter().any(|span| {
+            span.style == LinkStyle::WikiLink
+                && span.byte_start == byte_start
+                && span.byte_end == expected_end
+                && span.target == target
+        });
+        if !valid_roundtrip {
+            return Err(RefactorError::InvalidWikiLinkMention);
+        }
         self.update_block(block_id, &patched)
     }
 

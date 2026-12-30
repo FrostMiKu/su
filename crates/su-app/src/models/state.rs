@@ -1,7 +1,7 @@
 use su_core::model::{
     Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction,
-    RefactorLogEntry, RefactorPreview, SearchHit, parse_journal_day_name, today_journal_day,
-    today_page_name,
+    RefactorLogEntry, RefactorPreview, SearchHit, UnlinkedMention, parse_journal_day_name,
+    today_journal_day, today_page_name,
 };
 use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
@@ -33,6 +33,14 @@ pub struct AppState {
     #[observe]
     pub subpage_creator_open: bool,
     pub subpage_input_doc: model!(owned TextDocument),
+    #[observe]
+    pub unlinked_mentions_open: bool,
+    #[observe]
+    pub unlinked_mentions_loading: bool,
+    #[observe]
+    pub unlinked_mentions_page: Option<String>,
+    #[observe]
+    pub unlinked_mentions: Vec<UnlinkedMention>,
 
     pub search_hits: model!(owned ModelList<SearchHitItem>),
     #[observe]
@@ -121,6 +129,10 @@ impl Default for AppState {
             page_settings_open: false,
             subpage_creator_open: false,
             subpage_input_doc: subpage_input_doc.into(),
+            unlinked_mentions_open: false,
+            unlinked_mentions_loading: false,
+            unlinked_mentions_page: None,
+            unlinked_mentions: Vec::new(),
             search_hits: ModelList::new().into(),
             search_hits_len: 0,
             search_query: search_query.into(),
@@ -325,6 +337,7 @@ impl AppState {
             self.active_page = None;
             self.page_settings_open = false;
             self.subpage_creator_open = false;
+            self.reset_unlinked_mentions();
             self.missing_page_name = Some(expected.trim().to_string());
             return;
         }
@@ -349,6 +362,9 @@ impl AppState {
             self.subpage_creator_open = true;
         } else if !same_page {
             self.subpage_creator_open = false;
+        }
+        if !same_page {
+            self.reset_unlinked_mentions();
         }
         self.missing_page_name = None;
         let aliases_csv = view.page.aliases.join(", ");
@@ -375,6 +391,7 @@ impl AppState {
             self.active_page = None;
             self.page_settings_open = false;
             self.subpage_creator_open = false;
+            self.reset_unlinked_mentions();
         }
         if self.missing_page_name.as_deref() != expected_trimmed {
             self.missing_page_name = None;
@@ -386,6 +403,44 @@ impl AppState {
         self.missing_page_name = None;
         self.page_settings_open = false;
         self.subpage_creator_open = false;
+        self.reset_unlinked_mentions();
+    }
+
+    pub fn open_unlinked_mentions(&mut self, page_name: String) {
+        self.unlinked_mentions_open = true;
+        self.unlinked_mentions_loading = true;
+        if self.unlinked_mentions_page.as_deref() != Some(page_name.as_str()) {
+            self.unlinked_mentions.clear();
+            self.unlinked_mentions_page = Some(page_name);
+        }
+    }
+
+    pub fn close_unlinked_mentions(&mut self) {
+        self.unlinked_mentions_open = false;
+        self.unlinked_mentions_loading = false;
+    }
+
+    pub fn apply_unlinked_mentions(&mut self, page_name: String, mentions: Vec<UnlinkedMention>) {
+        if !self.unlinked_mentions_open {
+            return;
+        }
+        if !self
+            .active_page
+            .as_ref()
+            .is_some_and(|view| view.page.name == page_name)
+        {
+            return;
+        }
+        self.unlinked_mentions_page = Some(page_name);
+        self.unlinked_mentions = mentions;
+        self.unlinked_mentions_loading = false;
+    }
+
+    fn reset_unlinked_mentions(&mut self) {
+        self.unlinked_mentions_open = false;
+        self.unlinked_mentions_loading = false;
+        self.unlinked_mentions_page = None;
+        self.unlinked_mentions.clear();
     }
 
     pub fn toggle_page_settings(&mut self) {
@@ -680,6 +735,7 @@ impl AppState {
             self.active_page = None;
             self.page_settings_open = false;
             self.subpage_creator_open = false;
+            self.reset_unlinked_mentions();
         }
         if self.missing_page_name.as_deref() == Some(page_name) {
             self.missing_page_name = None;
@@ -694,6 +750,7 @@ impl AppState {
         self.missing_page_name = None;
         self.page_settings_open = false;
         self.subpage_creator_open = false;
+        self.reset_unlinked_mentions();
         self.recent_pages.clear();
         self.pinned_pages.clear();
         self.recent_refactors.clear();

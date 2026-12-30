@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use crate::model::{
     Block, HeatmapDay, Page, PageViewData, SuggestItem, SuggestMode, UnlinkedMention,
     format_journal_day,
 };
-use crate::parser::{find_unlinked_occurrences, make_snippet};
+use crate::parser::{
+    find_unlinked_occurrences_multi, is_valid_wikilink_display, is_valid_wikilink_target,
+    make_snippet,
+};
 use crate::refactor::RefactorError;
 use crate::storage::{SuStorage, escape_like, infer_journal_day, row_to_block};
 
@@ -41,11 +44,49 @@ impl SuStorage {
              WHERE p.name = ?1
              GROUP BY p.id",
         )?;
-        let aliases_map = self.load_all_aliases_map()?;
-        let row = stmt
-            .query_row(params![name], |row| map_page_row(row, &aliases_map))
-            .optional()?;
-        Ok(row)
+        let empty_aliases = HashMap::new();
+        let Some(mut page) = stmt
+            .query_row(params![name], |row| map_page_row(row, &empty_aliases))
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        page.aliases = self.load_aliases_for_page_id(page.id)?;
+        Ok(Some(page))
+    }
+
+    /// Fetch hierarchical child pages whose canonical name starts with `"{canonical_name}/"`
+    /// using an exact UTF-8 B-Tree index range scan on `pages(name)`.
+    fn list_child_pages(&self, canonical_name: &str) -> Result<Vec<Page>, RefactorError> {
+        let lower_bound = format!("{canonical_name}/");
+        // ASCII '/' (0x2F) + 1 == '0' (0x30), so `[prefix, upper)` matches exact UTF-8 prefix.
+        let upper_bound = format!("{canonical_name}0");
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
+                    (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
+                    COUNT(DISTINCT l.block_id) as backlink_count
+             FROM pages p
+             LEFT JOIN block_links l ON l.target_page_id = p.id
+             WHERE p.name >= ?1 AND p.name < ?2
+             GROUP BY p.id
+             ORDER BY p.pinned DESC, backlink_count DESC, block_count DESC, p.name ASC",
+        )?;
+        let empty_aliases = HashMap::new();
+        let mut rows = stmt
+            .query_map(params![&lower_bound, &upper_bound], |row| {
+                map_page_row(row, &empty_aliases)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !rows.is_empty() {
+            let ids: Vec<i64> = rows.iter().map(|p| p.id).collect();
+            let mut aliases_map = self.load_aliases_for_page_ids(&ids)?;
+            for page in &mut rows {
+                if let Some(aliases) = aliases_map.remove(&page.id) {
+                    page.aliases = aliases;
+                }
+            }
+        }
+        Ok(rows)
     }
 
     /// Fetch pages referenced from blocks on a specific journal day.
@@ -109,24 +150,16 @@ impl SuStorage {
     }
 
     /// Unified loader for opening any Page (journal date page or topic/entity page):
-    /// returns the page metadata, its own blocks, incoming backlinks, unlinked mentions,
+    /// returns the page metadata, its own blocks, incoming backlinks,
     /// child path pages, and backlink frequency heatmap.
+    /// Unlinked mentions are queried lazily via `load_unlinked_mentions`.
     pub fn load_page_view(&self, name_or_alias: &str) -> Result<PageViewData, RefactorError> {
         let canonical = self
             .resolve_canonical_name(name_or_alias)?
             .unwrap_or_else(|| name_or_alias.trim().to_string());
 
-        let all_pages = self.list_all_pages()?;
-        let all_canonical_names: HashSet<String> =
-            all_pages.iter().map(|p| p.name.clone()).collect();
-        let direct_page = all_pages.iter().find(|p| p.name == canonical).cloned();
-
-        let prefix = format!("{canonical}/");
-        let child_pages: Vec<Page> = all_pages
-            .into_iter()
-            .filter(|p| p.name.starts_with(&prefix))
-            .collect();
-
+        let direct_page = self.find_page_by_name(&canonical)?;
+        let child_pages = self.list_child_pages(&canonical)?;
         let backlinks = self.load_backlinks_for_page_name(&canonical)?;
 
         let mut day_counts: BTreeMap<i32, usize> = BTreeMap::new();
@@ -158,84 +191,205 @@ impl SuStorage {
             Vec::new()
         };
 
-        let shadowed_aliases: Vec<String> = page
-            .aliases
-            .iter()
-            .filter(|alias| **alias != page.name && all_canonical_names.contains(alias.as_str()))
-            .cloned()
-            .collect();
-
-        let unlinked_mentions = self.find_unlinked_mentions(&page)?;
+        let shadowed_aliases = self.find_shadowed_aliases(&page.name, &page.aliases)?;
 
         Ok(PageViewData {
             page,
             blocks,
             backlinks,
-            unlinked_mentions,
             child_pages,
             heatmap,
             shadowed_aliases,
         })
     }
 
-    fn find_unlinked_mentions(&self, page: &Page) -> Result<Vec<UnlinkedMention>, RefactorError> {
-        let mut needles: Vec<String> = Vec::new();
-        if !page.name.is_empty() {
-            needles.push(page.name.clone());
+    /// Lazily discover unlinked plain-text mentions of `name_or_alias` (and its active aliases)
+    /// across other pages. Returns `(canonical_page_name, mentions)`.
+    pub fn load_unlinked_mentions(
+        &self,
+        name_or_alias: &str,
+    ) -> Result<(String, Vec<UnlinkedMention>), RefactorError> {
+        let canonical = self
+            .resolve_canonical_name(name_or_alias)?
+            .unwrap_or_else(|| name_or_alias.trim().to_string());
+        let page = self.find_page_by_name(&canonical)?.unwrap_or(Page {
+            id: 0,
+            name: canonical.clone(),
+            journal_day: infer_journal_day(&canonical),
+            is_explicit: false,
+            pinned: false,
+            created_at: 0,
+            aliases: Vec::new(),
+            block_count: 0,
+            backlink_count: 0,
+        });
+        let shadowed_aliases = self.find_shadowed_aliases(&page.name, &page.aliases)?;
+        let mentions = self.find_unlinked_mentions(&page, &shadowed_aliases)?;
+        Ok((page.name, mentions))
+    }
+
+    fn find_shadowed_aliases(
+        &self,
+        page_name: &str,
+        aliases: &[String],
+    ) -> Result<Vec<String>, RefactorError> {
+        let candidates: Vec<&str> = aliases
+            .iter()
+            .map(String::as_str)
+            .filter(|alias| *alias != page_name)
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
         }
-        for alias in &page.aliases {
-            if !alias.is_empty() && !needles.contains(alias) {
-                needles.push(alias.clone());
-            }
-        }
-        if needles.is_empty() {
+        let placeholders = (1..=candidates.len())
+            .map(|idx| format!("?{idx}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT name FROM pages WHERE name IN ({placeholders})");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let existing: HashSet<String> = stmt
+            .query_map(params_from_iter(candidates.iter().copied()), |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(aliases
+            .iter()
+            .filter(|alias| **alias != page_name && existing.contains(alias.as_str()))
+            .cloned()
+            .collect())
+    }
+
+    fn find_unlinked_mentions(
+        &self,
+        page: &Page,
+        shadowed_aliases: &[String],
+    ) -> Result<Vec<UnlinkedMention>, RefactorError> {
+        const MAX_CANDIDATES_PER_QUERY: i64 = 200;
+        const MAX_MENTIONS: usize = 50;
+
+        if !is_valid_wikilink_target(&page.name) {
             return Ok(Vec::new());
         }
 
-        let mut results = Vec::new();
-        let mut seen: HashSet<(i64, usize)> = HashSet::new();
-
-        for needle in needles {
-            let pattern = format!("%{}%", escape_like(&needle));
-            let mut stmt = self.conn.prepare(
-                "SELECT b.id, b.page_id, p.name, p.journal_day, b.created_at, b.updated_at, b.content
-                 FROM blocks b
-                 INNER JOIN pages p ON p.id = b.page_id
-                 WHERE b.content LIKE ?1 ESCAPE '\\'
-                   AND p.name != ?2
-                 ORDER BY COALESCE(p.journal_day, 0) DESC, b.created_at DESC
-                 LIMIT 100",
-            )?;
-            let candidates: Vec<Block> = stmt
-                .query_map(params![pattern, &page.name], row_to_block)?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            for blk in candidates {
-                for range in find_unlinked_occurrences(&blk.content, &needle) {
-                    if seen.insert((blk.id, range.start)) {
-                        let snippet = make_snippet(&blk.content, range.start, range.end, 28);
-                        results.push(UnlinkedMention {
-                            block_id: blk.id,
-                            page_name: blk.page_name.clone(),
-                            page_journal_day: blk.page_journal_day,
-                            created_at: blk.created_at,
-                            snippet,
-                            matched_text: blk.content[range.clone()].to_string(),
-                            byte_start: range.start,
-                            byte_end: range.end,
-                        });
-                    }
-                }
+        let shadowed: HashSet<&str> = shadowed_aliases.iter().map(String::as_str).collect();
+        let mut needles: Vec<String> = Vec::new();
+        needles.push(page.name.clone());
+        for alias in &page.aliases {
+            if !shadowed.contains(alias.as_str())
+                && is_valid_wikilink_display(alias)
+                && !needles.contains(alias)
+            {
+                needles.push(alias.clone());
             }
         }
 
-        results.sort_by(|a, b| {
+        let fts_needles: Vec<&str> = needles
+            .iter()
+            .map(String::as_str)
+            .filter(|n| n.chars().count() >= 3)
+            .collect();
+        let short_needles: Vec<&str> = needles
+            .iter()
+            .map(String::as_str)
+            .filter(|n| n.chars().count() < 3)
+            .collect();
+
+        let mut candidates_by_id: HashMap<i64, MentionCandidate> = HashMap::new();
+
+        if !fts_needles.is_empty() {
+            let match_expr = fts_needles
+                .iter()
+                .map(|n| format!("\"{}\"", n.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let mut stmt = self.conn.prepare(
+                "SELECT b.id, p.name, p.journal_day, b.created_at, b.content
+                 FROM blocks_fts f
+                 INNER JOIN blocks b ON b.id = f.rowid
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE blocks_fts MATCH ?1
+                   AND p.name != ?2
+                 ORDER BY COALESCE(p.journal_day, 0) DESC, b.created_at DESC
+                 LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(
+                params![&match_expr, &page.name, MAX_CANDIDATES_PER_QUERY],
+                map_mention_candidate,
+            )?;
+            for row in rows {
+                let cand = row?;
+                candidates_by_id.entry(cand.block_id).or_insert(cand);
+            }
+        }
+
+        if !short_needles.is_empty() {
+            let like_clauses = (0..short_needles.len())
+                .map(|idx| format!("b.content LIKE ?{} ESCAPE '\\'", idx + 2))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let limit_param = short_needles.len() + 2;
+            let sql = format!(
+                "SELECT b.id, p.name, p.journal_day, b.created_at, b.content
+                 FROM blocks b
+                 INNER JOIN pages p ON p.id = b.page_id
+                 WHERE p.name != ?1
+                   AND ({like_clauses})
+                 ORDER BY COALESCE(p.journal_day, 0) DESC, b.created_at DESC
+                 LIMIT ?{limit_param}"
+            );
+            let mut sql_params: Vec<rusqlite::types::Value> =
+                Vec::with_capacity(short_needles.len() + 2);
+            sql_params.push(rusqlite::types::Value::Text(page.name.clone()));
+            for needle in &short_needles {
+                sql_params.push(rusqlite::types::Value::Text(format!(
+                    "%{}%",
+                    escape_like(needle)
+                )));
+            }
+            sql_params.push(rusqlite::types::Value::Integer(MAX_CANDIDATES_PER_QUERY));
+
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(sql_params), map_mention_candidate)?;
+            for row in rows {
+                let cand = row?;
+                candidates_by_id.entry(cand.block_id).or_insert(cand);
+            }
+        }
+
+        if candidates_by_id.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut candidates: Vec<MentionCandidate> = candidates_by_id.into_values().collect();
+        candidates.sort_by(|a, b| {
             b.page_journal_day
                 .unwrap_or(0)
                 .cmp(&a.page_journal_day.unwrap_or(0))
                 .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| b.block_id.cmp(&a.block_id))
         });
-        results.truncate(50);
+
+        let needle_refs: Vec<&str> = needles.iter().map(String::as_str).collect();
+        let mut results = Vec::new();
+        for cand in candidates {
+            for range in find_unlinked_occurrences_multi(&cand.content, &needle_refs) {
+                let snippet = make_snippet(&cand.content, range.start, range.end, 28);
+                results.push(UnlinkedMention {
+                    block_id: cand.block_id,
+                    page_name: cand.page_name.clone(),
+                    page_journal_day: cand.page_journal_day,
+                    created_at: cand.created_at,
+                    snippet,
+                    matched_text: cand.content[range.clone()].to_string(),
+                    byte_start: range.start,
+                    byte_end: range.end,
+                });
+                if results.len() >= MAX_MENTIONS {
+                    return Ok(results);
+                }
+            }
+        }
+
         Ok(results)
     }
 
@@ -387,6 +541,42 @@ impl SuStorage {
         Ok(via_alias)
     }
 
+    fn load_aliases_for_page_id(&self, page_id: i64) -> Result<Vec<String>, RefactorError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT alias FROM page_aliases WHERE page_id = ?1 ORDER BY alias ASC")?;
+        let rows = stmt
+            .query_map(params![page_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_aliases_for_page_ids(
+        &self,
+        page_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<String>>, RefactorError> {
+        if page_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let placeholders = (1..=page_ids.len())
+            .map(|idx| format!("?{idx}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT page_id, alias FROM page_aliases WHERE page_id IN ({placeholders}) ORDER BY alias ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+        let rows = stmt.query_map(params_from_iter(page_ids.iter().copied()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for r in rows {
+            let (pid, alias) = r?;
+            map.entry(pid).or_default().push(alias);
+        }
+        Ok(map)
+    }
+
     fn load_all_aliases_map(&self) -> Result<HashMap<i64, Vec<String>>, RefactorError> {
         let mut stmt = self
             .conn
@@ -406,6 +596,24 @@ impl SuStorage {
     pub fn load_journal_day_view(&self, journal_day: i32) -> Result<PageViewData, RefactorError> {
         self.load_page_view(&format_journal_day(journal_day))
     }
+}
+
+struct MentionCandidate {
+    block_id: i64,
+    page_name: String,
+    page_journal_day: Option<i32>,
+    created_at: i64,
+    content: String,
+}
+
+fn map_mention_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<MentionCandidate> {
+    Ok(MentionCandidate {
+        block_id: row.get(0)?,
+        page_name: row.get(1)?,
+        page_journal_day: row.get(2)?,
+        created_at: row.get(3)?,
+        content: row.get(4)?,
+    })
 }
 
 fn map_page_row(

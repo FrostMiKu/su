@@ -10,16 +10,33 @@ use crate::model::InlineSpan;
 pub use blocks::{
     parse_markdown_blocks, split_markdown_into_block_sources, toggle_task_checkbox,
 };
-pub use mentions::{find_unlinked_occurrences, make_snippet};
-pub use syntax::{is_valid_hashtag_name, is_valid_tag_char};
+pub use mentions::{
+    find_unlinked_occurrences, find_unlinked_occurrences_multi, is_unlinked_range, make_snippet,
+};
+pub use syntax::{
+    is_valid_hashtag_name, is_valid_tag_char, is_valid_wikilink_display, is_valid_wikilink_target,
+};
 use syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
+
+/// Single source of truth for Markdown extensions across link scanning, mention discovery,
+/// and rich block AST rendering.
+pub(crate) const MARKDOWN_OPTIONS: Options =
+    Options::ENABLE_STRIKETHROUGH.union(Options::ENABLE_TASKLISTS);
 
 /// Extract all valid WikiLink and Hashtag spans from Markdown content with exact UTF-8 byte offsets.
 pub fn parse_inline_spans(content: &str) -> Vec<InlineSpan> {
     let text_runs = collect_scannable_text_runs(content);
+    parse_inline_spans_from_runs(content, &text_runs)
+}
+
+/// Extract all valid WikiLink and Hashtag spans from pre-collected scannable text runs.
+pub(crate) fn parse_inline_spans_from_runs(
+    content: &str,
+    text_runs: &[Range<usize>],
+) -> Vec<InlineSpan> {
     let mut spans = Vec::new();
     for run in text_runs {
-        scan_text_run(content, run, &mut spans);
+        scan_text_run(content, run.clone(), &mut spans);
     }
     spans.sort_by_key(|s| s.byte_start);
     spans
@@ -32,7 +49,7 @@ pub(crate) fn collect_scannable_text_runs(content: &str) -> Vec<Range<usize>> {
     let mut link_depth = 0usize;
     let mut image_depth = 0usize;
 
-    let parser = Parser::new_ext(content, Options::empty()).into_offset_iter();
+    let parser = Parser::new_ext(content, MARKDOWN_OPTIONS).into_offset_iter();
 
     for (event, range) in parser {
         match event {

@@ -190,6 +190,17 @@ fn handle_cmd(
             }
             Err(e) => send_err(event_tx, e),
         },
+        CoreCmd::LoadUnlinkedMentions { page_name } => {
+            match storage.load_unlinked_mentions(&page_name) {
+                Ok((canonical_name, mentions)) => {
+                    let _ = event_tx.send(CoreEvent::UnlinkedMentionsLoaded {
+                        page_name: canonical_name,
+                        mentions,
+                    });
+                }
+                Err(e) => send_err(event_tx, e),
+            }
+        }
         CoreCmd::CreatePage { page_name } => {
             let trimmed = page_name.trim();
             if trimmed.is_empty() {
@@ -396,11 +407,13 @@ fn handle_cmd(
             block_id,
             byte_start,
             byte_end,
+            matched_text,
             target_page_name,
         } => match storage.convert_unlinked_mention(
             block_id,
             byte_start,
             byte_end,
+            &matched_text,
             &target_page_name,
         ) {
             Ok(block) => {
@@ -410,7 +423,8 @@ fn handle_cmd(
                     focus_after_create: false,
                     save_seq: None,
                 });
-                emit_page_refresh(storage, state, event_tx, &target_page_name);
+                emit_journal_refresh(storage, state, event_tx);
+                emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Err(e) => send_block_save_failed(
                 event_tx,

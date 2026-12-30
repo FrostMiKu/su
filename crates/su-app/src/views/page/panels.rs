@@ -3,7 +3,7 @@ use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, Checkbox, ParagraphStyle, Placeholder, TextEditing};
-use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
+use su_core::model::{CoreCmd, DeleteMode, RefactorAction, UnlinkedMention};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor, open_page};
 use crate::models::{
@@ -313,57 +313,178 @@ pub fn page_refactor_panel(
     }
 }
 
-/// Unlinked Mentions list with 1-click conversion into WikiLink.
+fn active_page_unlinked_mentions(
+    state: &AppStateRef,
+    requested_name: &str,
+) -> Option<(String, Vec<UnlinkedMention>, bool)> {
+    let view = state
+        .active_page()
+        .filter(|d| state.view_matches_expected_page(d, requested_name))?;
+    let page_name = view.page.name;
+    let matches_page = state.unlinked_mentions_page().as_deref() == Some(page_name.as_str());
+    let loading = state.unlinked_mentions_loading();
+    let mentions = if matches_page {
+        state.unlinked_mentions()
+    } else {
+        Vec::new()
+    };
+    Some((page_name, mentions, matches_page && !loading))
+}
+
+/// Collapsible Unlinked Mentions panel: collapsed by default and lazily queried on expand.
 #[compose]
-pub fn unlinked_mentions_panel(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
+pub fn unlinked_mentions_panel(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    requested_name: String,
+) -> Entity {
+    let tap_req = requested_name.clone();
+    let title_req = requested_name.clone();
+    let empty_req = requested_name.clone();
+    let list_req = requested_name;
     ui! {
         Column (style: PANEL_CARD, gap: 10) {
-            Text ("未链接提及", style: SECTION_LABEL)
-            Column (width: Dimension::FULL, gap: 6) {
-                walk ${
-                    state
-                        .active_page()
-                        .map(|d: PageViewData| {
-                            let name = d.page.name;
-                            d.unlinked_mentions
-                                .into_iter()
-                                .map(move |m| (name.clone(), m))
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                } with pair {
-                    Row (
-                        width: Dimension::FULL,
-                        justify: JustifyContent::SpaceBetween,
-                        align: AlignItems::Center,
-                        gap: 10,
-                        padding: (10, 8),
-                        bg_color: tokens::CANVAS,
-                        border: (tokens::HAIRLINE, 1),
-                        border_radius: 8
-                    ) {
-                        Column (grow: 1.0, gap: 2) {
-                            Text (
-                                pair.1.page_name.clone(),
-                                font_size: 11,
-                                font: FontToken::Mono,
-                                text_color: tokens::TEXT_FAINT,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                            Text (
-                                pair.1.snippet.clone(),
-                                font_size: 13,
-                                text_color: ColorToken::OnSurface,
-                                paragraph: TWO_LINE_SNIPPET
-                            )
+            Button (
+                width: Dimension::FULL,
+                padding: (2, 2),
+                border_radius: 6,
+                size: ButtonSize::Custom,
+                normal_color: tokens::CARD_BG,
+                pressed_color: tokens::NAV_ACTIVE
+            ) [PointerFocus::Preserve] on Tap {
+                if state.unlinked_mentions_open() {
+                    state.close_unlinked_mentions();
+                } else if let Some(view) = state
+                    .active_page()
+                    .filter(|d| state.view_matches_expected_page(d, &tap_req))
+                {
+                    let page_name = view.page.name;
+                    state.open_unlinked_mentions(page_name.clone());
+                    bus.send(CoreCmd::LoadUnlinkedMentions { page_name });
+                }
+            } {
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) {
+                    Row (gap: 6, align: AlignItems::Center) {
+                        if ${ state.unlinked_mentions_open() } {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::ChevronDown, tokens::TEXT_FAINT)
+                            ]
+                        } else {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::ChevronRight, tokens::TEXT_FAINT)
+                            ]
                         }
-                        Button (text: "转为双链", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
-                            bus.send(CoreCmd::ConvertUnlinkedMention {
-                                block_id: pair.1.block_id,
-                                byte_start: pair.1.byte_start,
-                                byte_end: pair.1.byte_end,
-                                target_page_name: pair.0.clone(),
-                            });
+                        Text (
+                            text: ${
+                                if state.unlinked_mentions_open()
+                                    && let Some((_, mentions, loaded)) =
+                                        active_page_unlinked_mentions(&state, &title_req)
+                                    && loaded
+                                {
+                                    format!("未链接提及 · {}", mentions.len())
+                                } else {
+                                    "未链接提及".to_string()
+                                }
+                            },
+                            style: SECTION_LABEL
+                        )
+                    }
+                    Text (
+                        text: ${
+                            if !state.unlinked_mentions_open() {
+                                "展开查看".to_string()
+                            } else if state.unlinked_mentions_loading() {
+                                "查找中…".to_string()
+                            } else {
+                                "收起".to_string()
+                            }
+                        },
+                        font_size: 11,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
+            }
+
+            if ${ state.unlinked_mentions_open() } {
+                Column (width: Dimension::FULL, gap: 6) {
+                    if ${
+                        active_page_unlinked_mentions(&state, &empty_req)
+                            .map(|(_, mentions, _)| mentions.is_empty())
+                            .unwrap_or(true)
+                    } {
+                        Text (
+                            text: ${
+                                if state.unlinked_mentions_loading() {
+                                    "正在查找未链接提及…".to_string()
+                                } else {
+                                    "当前暂无未链接提及".to_string()
+                                }
+                            },
+                            font_size: 12,
+                            text_color: tokens::TEXT_FAINT,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+
+                    walk ${
+                        active_page_unlinked_mentions(&state, &list_req)
+                            .map(|(name, mentions, _)| {
+                                mentions
+                                    .into_iter()
+                                    .map(move |m| (name.clone(), m))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default()
+                    } with pair by (
+                        pair.0.clone(),
+                        pair.1.block_id,
+                        pair.1.byte_start,
+                        pair.1.byte_end,
+                        pair.1.matched_text.clone(),
+                        pair.1.snippet.clone(),
+                    ) {
+                        Row (
+                            width: Dimension::FULL,
+                            justify: JustifyContent::SpaceBetween,
+                            align: AlignItems::Center,
+                            gap: 10,
+                            padding: (10, 8),
+                            bg_color: tokens::CANVAS,
+                            border: (tokens::HAIRLINE, 1),
+                            border_radius: 8
+                        ) {
+                            Column (grow: 1.0, gap: 2) {
+                                Text (
+                                    pair.1.page_name.clone(),
+                                    font_size: 11,
+                                    font: FontToken::Mono,
+                                    text_color: tokens::TEXT_FAINT,
+                                    paragraph: ParagraphStyle::label_start()
+                                )
+                                Text (
+                                    pair.1.snippet.clone(),
+                                    font_size: 13,
+                                    text_color: ColorToken::OnSurface,
+                                    paragraph: TWO_LINE_SNIPPET
+                                )
+                            }
+                            Button (text: "转为双链", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
+                                flush_and_exit_editor(&bus, &editor, &suggest);
+                                bus.send(CoreCmd::ConvertUnlinkedMention {
+                                    block_id: pair.1.block_id,
+                                    byte_start: pair.1.byte_start,
+                                    byte_end: pair.1.byte_end,
+                                    matched_text: pair.1.matched_text.clone(),
+                                    target_page_name: pair.0.clone(),
+                                });
+                            }
                         }
                     }
                 }

@@ -1,14 +1,13 @@
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use crate::model::{InlineStyle, LinkStyle, MarkdownBlock, RichSpan};
 
-use super::find_bare_url_ranges;
+use super::{MARKDOWN_OPTIONS, find_bare_url_ranges};
 use super::syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
 
 /// Parse raw block Markdown into block-level and inline-styled AST nodes for instant rendering.
 pub fn parse_markdown_blocks(content: &str) -> Vec<MarkdownBlock> {
-    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let parser = Parser::new_ext(content, options).into_offset_iter();
+    let parser = Parser::new_ext(content, MARKDOWN_OPTIONS).into_offset_iter();
 
     let mut builder = BlockBuilder::new(content);
     for (event, range) in parser {
@@ -21,8 +20,7 @@ pub fn parse_markdown_blocks(content: &str) -> Vec<MarkdownBlock> {
 /// (each heading, paragraph, list/task item, blockquote, fenced code block, or rule becomes
 /// its own independent `Block` for Notion/Logseq-style block-level editing).
 pub fn split_markdown_into_block_sources(content: &str) -> Vec<String> {
-    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let parser = Parser::new_ext(content, options).into_offset_iter();
+    let parser = Parser::new_ext(content, MARKDOWN_OPTIONS).into_offset_iter();
 
     let mut out = Vec::new();
     let mut depth = 0usize;

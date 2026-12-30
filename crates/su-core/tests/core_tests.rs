@@ -305,7 +305,7 @@ fn global_merge_migrates_own_blocks_and_delete_modes_work() {
     let unlinked = find_unlinked_occurrences(&storage.get_block(b1.id).unwrap().unwrap().content, "老王");
     assert_eq!(unlinked.len(), 1);
     storage
-        .convert_unlinked_mention(b1.id, unlinked[0].start, unlinked[0].end, "老王")
+        .convert_unlinked_mention(b1.id, unlinked[0].start, unlinked[0].end, "老王", "老王")
         .unwrap();
     assert!(
         storage

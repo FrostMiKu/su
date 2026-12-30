@@ -189,7 +189,8 @@ fn tutorial_seed_data_demonstrates_todo_project_hub_and_past_to_today_reminder()
     let via_alias = storage.load_page_view("发布计划").unwrap();
     assert_eq!(via_alias.page.name, "项目/产品发布");
 
-    // 4. `阅读清单` demonstrates unlinked mention discovery
-    let reading = storage.load_page_view("阅读清单").unwrap();
-    assert!(!reading.unlinked_mentions.is_empty());
+    // 4. `阅读清单` demonstrates lazy unlinked mention discovery
+    let (reading_name, reading_mentions) = storage.load_unlinked_mentions("阅读清单").unwrap();
+    assert_eq!(reading_name, "阅读清单");
+    assert!(!reading_mentions.is_empty());
 }

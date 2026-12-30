@@ -222,7 +222,6 @@ pub struct PageViewData {
     pub page: Page,
     pub blocks: Vec<Block>,
     pub backlinks: Vec<Block>,
-    pub unlinked_mentions: Vec<UnlinkedMention>,
     pub child_pages: Vec<Page>,
     pub heatmap: Vec<HeatmapDay>,
     /// Aliases configured on `page` that equal another existing page's canonical name,

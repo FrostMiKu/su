@@ -21,6 +21,10 @@ pub enum RefactorError {
     BlockNotFound(i64),
     #[error("块的顺序已变化，请确认相邻内容后重试。")]
     BlocksNotAdjacent,
+    #[error("该处文本已变更，请刷新页面后重试")]
+    MentionStale,
+    #[error("当前文本或目标页面名包含双链保留符号，请直接编辑正文")]
+    InvalidWikiLinkMention,
     #[error("请输入新名称")]
     EmptyName,
     #[error("请选择不同的目标页面")]

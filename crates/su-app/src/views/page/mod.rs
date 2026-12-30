@@ -65,6 +65,7 @@ pub fn page_detail_view(
     let bl_count_req = requested_name.clone();
     let bl_list_req = requested_name.clone();
     let mention_req = requested_name.clone();
+    let mention_panel_req = requested_name.clone();
     let missing_hdr_req = requested_name.clone();
     let missing_body_req = requested_name.clone();
     let missing_create_req = requested_name.clone();
@@ -431,7 +432,14 @@ pub fn page_detail_view(
                                     active_page_for(&state, &bl_list_req)
                                         .map(|d| d.backlinks)
                                         .unwrap_or_default()
-                                } with bl {
+                                } with bl by (
+                                    bl.id,
+                                    if editor.editing_block_id() == Some(bl.id) {
+                                        (0, String::new())
+                                    } else {
+                                        (bl.updated_at, bl.content.clone())
+                                    }
+                                ) {
                                     block_row(
                                         bus.clone(),
                                         state.clone(),
@@ -447,9 +455,15 @@ pub fn page_detail_view(
                         }
                     }
 
-                    // Unlinked Mentions
-                    if ${ active_page_for(&state, &mention_req).is_some_and(|d| !d.unlinked_mentions.is_empty()) } {
-                        unlinked_mentions_panel(bus.clone(), state.clone())
+                    // Unlinked Mentions (collapsed by default; lazily loaded on expand)
+                    if ${ active_page_for(&state, &mention_req).is_some() } {
+                        unlinked_mentions_panel(
+                            bus.clone(),
+                            state.clone(),
+                            editor.clone(),
+                            suggest.clone(),
+                            mention_panel_req.clone(),
+                        )
                     }
                     }
                 }

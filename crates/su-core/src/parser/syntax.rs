@@ -1,5 +1,17 @@
 use crate::model::{InlineSpan, LinkStyle};
 
+/// Check if a string can be safely used as the target of `[[target]]` or `[[target|display]]`.
+pub fn is_valid_wikilink_target(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty() && !trimmed.contains(['[', ']', '|', '\n', '\r'])
+}
+
+/// Check if a string can be safely used as the display portion of `[[target|display]]`.
+pub fn is_valid_wikilink_display(display: &str) -> bool {
+    let trimmed = display.trim();
+    !trimmed.is_empty() && !trimmed.contains(['[', ']', '\n', '\r'])
+}
+
 /// Check if a string is a valid hashtag body (used when deciding if a renamed entity can stay `#tag`).
 pub fn is_valid_hashtag_name(name: &str) -> bool {
     if name.is_empty() || name.starts_with('/') || name.ends_with('/') || name.contains("//") {
