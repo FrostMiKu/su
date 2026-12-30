@@ -10,7 +10,7 @@ use crate::views::styles::{SETTINGS_CARD, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Workspace & Sidebar tab:
-/// Controls left sidebar sections (`置顶页面`, `最近访问`, `标签`),
+/// Controls left sidebar sections (`置顶页面`, `最近访问`),
 /// sidebar width reset, initial journal stream days, and recent batch-edit undo history.
 #[compose]
 pub fn workspace_settings_tab(
@@ -74,28 +74,6 @@ pub fn workspace_settings_tab(
                     justify: JustifyContent::SpaceBetween,
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
-                    setting_label_pair(
-                        "显示标签",
-                        "在侧边栏展示可展开的多级标签目录"
-                    )
-                    Switch (
-                        frame: (38, 22),
-                        on: ${ prefs.show_tags_in_sidebar() },
-                        on_color: ColorToken::Primary,
-                        off_color: tokens::THREAD
-                    ) on Switch::Toggled {
-                        prefs.toggle_show_tags_in_sidebar();
-                    }
-                }
-
-                Divider (color: tokens::HAIRLINE)
-
-                Row (
-                    width: Dimension::FULL,
-                    gap: 14,
-                    justify: JustifyContent::SpaceBetween,
-                    align: AlignItems::Center
-                ) [PointerFocus::Preserve] {
                     Column (grow: 1.0, gap: 2, shrink: 1) {
                         Text (
                             "侧边栏宽度",
@@ -139,7 +117,7 @@ pub fn workspace_settings_tab(
 
             // Card 2: Journal Stream Preferences
             Column (style: SETTINGS_CARD, gap: 14) {
-                settings_card_header("今日日记流", "控制进入今日日记时默认展示的历史天数")
+                settings_card_header("日记", "控制进入日记时默认展示的历史天数")
 
                 Row (
                     width: Dimension::FULL,

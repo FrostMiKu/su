@@ -7,15 +7,15 @@ use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
 use crate::bridge::{CoreBus, navigate_home, open_workspace_route};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
-use crate::views::sidebar::sections::{favorites_section, recent_section, tags_section};
+use crate::views::sidebar::sections::{favorites_section, recent_section};
 use crate::views::styles::{
     SIDEBAR_ICON_BTN, SIDEBAR_NAV_BTN, search_shortcut_label, settings_shortcut_label,
 };
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Logseq-inspired calm vertical left navigation rail:
-/// Workspace header with collapse control, flat core navigation (`今日日记`, `搜索`, `全部页面`),
-/// a single scrollable body with collapsible `置顶页面`, `最近访问`, and `标签` sections,
+/// Workspace header with collapse control, flat core navigation (`日记`, `搜索`, `全部页面`),
+/// a single scrollable body with collapsible `置顶页面` and `最近访问` sections,
 /// and a quiet bottom utility bar for Settings and quick theme switching.
 #[compose]
 pub fn sidebar_panel(
@@ -107,7 +107,7 @@ pub fn sidebar_panel(
                             }
                         )
                         Text (
-                            "今日日记",
+                            "日记",
                             grow: 1,
                             font_size: 13,
                             text_color: ${
@@ -223,7 +223,7 @@ pub fn sidebar_panel(
 
             Divider (color: tokens::HAIRLINE)
 
-            // 3. Single Unified Scrollable Body (Favorites -> Recent -> Tags)
+            // 3. Single Unified Scrollable Body (Favorites -> Recent)
             Scroll (
                 width: Dimension::FULL,
                 grow: 1.0,
@@ -243,17 +243,6 @@ pub fn sidebar_panel(
 
                     if ${ prefs.show_recent_in_sidebar() } {
                         recent_section(
-                            bus.clone(),
-                            state.clone(),
-                            editor.clone(),
-                            suggest.clone(),
-                            prefs.clone(),
-                            nav.clone(),
-                        )
-                    }
-
-                    if ${ prefs.show_tags_in_sidebar() } {
-                        tags_section(
                             bus.clone(),
                             state.clone(),
                             editor.clone(),

@@ -511,7 +511,6 @@ fn emit_journal_refresh(
 
 fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent>) {
     let day_pages = storage.list_day_linked_pages(focus_day).unwrap_or_default();
-    let tag_tree = storage.build_tag_tree().unwrap_or_default();
     let all_pages = storage.list_all_pages().unwrap_or_default();
     let on_this_day = storage.query_on_this_day(focus_day).unwrap_or_default();
     let active_days = storage.list_active_days(60).unwrap_or_default();
@@ -520,7 +519,6 @@ fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent
     let _ = event_tx.send(CoreEvent::SidebarDataLoaded {
         focus_day,
         day_pages,
-        tag_tree,
         all_pages,
         on_this_day,
         active_days,

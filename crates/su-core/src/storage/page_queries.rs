@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::model::{
-    Block, HeatmapDay, Page, PageViewData, SuggestItem, SuggestMode, TagTreeNode, UnlinkedMention,
+    Block, HeatmapDay, Page, PageViewData, SuggestItem, SuggestMode, UnlinkedMention,
     format_journal_day,
 };
 use crate::parser::{find_unlinked_occurrences, make_snippet};
@@ -16,9 +16,7 @@ impl SuStorage {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
                     (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count,
-                    SUM(CASE WHEN l.style = 'wikilink' THEN 1 ELSE 0 END) as wl_cnt,
-                    SUM(CASE WHEN l.style = 'hashtag' THEN 1 ELSE 0 END) as ht_cnt
+                    COUNT(DISTINCT l.block_id) as backlink_count
              FROM pages p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              GROUP BY p.id
@@ -37,9 +35,7 @@ impl SuStorage {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
                     (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count,
-                    SUM(CASE WHEN l.style = 'wikilink' THEN 1 ELSE 0 END) as wl_cnt,
-                    SUM(CASE WHEN l.style = 'hashtag' THEN 1 ELSE 0 END) as ht_cnt
+                    COUNT(DISTINCT l.block_id) as backlink_count
              FROM pages p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              WHERE p.name = ?1
@@ -57,9 +53,7 @@ impl SuStorage {
         let mut stmt = self.conn.prepare(
             "SELECT tp.id, tp.name, tp.journal_day, tp.is_explicit, tp.pinned, tp.created_at,
                     (SELECT COUNT(*) FROM blocks b2 WHERE b2.page_id = tp.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count,
-                    SUM(CASE WHEN l.style = 'wikilink' THEN 1 ELSE 0 END) as wl_cnt,
-                    SUM(CASE WHEN l.style = 'hashtag' THEN 1 ELSE 0 END) as ht_cnt
+                    COUNT(DISTINCT l.block_id) as backlink_count
              FROM pages tp
              INNER JOIN block_links l ON l.target_page_id = tp.id
              INNER JOIN blocks b ON b.id = l.block_id
@@ -156,8 +150,6 @@ impl SuStorage {
             aliases: Vec::new(),
             block_count: 0,
             backlink_count: backlinks.len(),
-            has_wikilink: false,
-            has_hashtag: !child_pages.is_empty(),
         });
 
         let blocks = if page.id > 0 {
@@ -247,65 +239,10 @@ impl SuStorage {
         Ok(results)
     }
 
-    /// Build hierarchical tag tree for the sidebar from all hashtag-used or path-structured pages.
-    pub fn build_tag_tree(&self) -> Result<Vec<TagTreeNode>, RefactorError> {
-        let pages = self.list_all_pages()?;
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-
-        for page in &pages {
-            if page.has_hashtag || page.name.contains('/') {
-                counts.insert(page.name.clone(), page.backlink_count);
-            }
-        }
-
-        #[derive(Default)]
-        struct TrieNode {
-            direct_count: usize,
-            children: BTreeMap<String, TrieNode>,
-        }
-
-        let mut root = TrieNode::default();
-        for (path, count) in counts {
-            let mut cur = &mut root;
-            for seg in path.split('/').filter(|s| !s.is_empty()) {
-                cur = cur.children.entry(seg.to_string()).or_default();
-            }
-            cur.direct_count = count;
-        }
-
-        fn to_nodes(map: &BTreeMap<String, TrieNode>, prefix: &str) -> Vec<TagTreeNode> {
-            let mut list = Vec::new();
-            for (seg, node) in map {
-                let full_path = if prefix.is_empty() {
-                    seg.clone()
-                } else {
-                    format!("{prefix}/{seg}")
-                };
-                let children = to_nodes(&node.children, &full_path);
-                let child_total: usize = children.iter().map(|c| c.total_count).sum();
-                list.push(TagTreeNode {
-                    segment: seg.clone(),
-                    full_path,
-                    direct_count: node.direct_count,
-                    total_count: node.direct_count + child_total,
-                    children,
-                });
-            }
-            list.sort_by(|a, b| {
-                b.total_count
-                    .cmp(&a.total_count)
-                    .then_with(|| a.segment.cmp(&b.segment))
-            });
-            list
-        }
-
-        Ok(to_nodes(&root.children, ""))
-    }
-
-    /// Query autocomplete candidates for WikiLink or Hashtag mode across all pages.
+    /// Query autocomplete candidates across all pages uniformly for both `[[` and `#` links.
     pub fn query_suggest(
         &self,
-        mode: SuggestMode,
+        _mode: SuggestMode,
         query: &str,
         limit: usize,
     ) -> Result<Vec<SuggestItem>, RefactorError> {
@@ -339,14 +276,8 @@ impl SuStorage {
             if page.pinned {
                 match_score += 25;
             }
-            match mode {
-                SuggestMode::Hashtag if page.has_hashtag || page.name.contains('/') => {
-                    match_score += 20;
-                }
-                SuggestMode::WikiLink if page.has_wikilink || page.block_count > 0 => {
-                    match_score += 10;
-                }
-                _ => {}
+            if page.block_count > 0 {
+                match_score += 10;
             }
             match_score += (page.backlink_count.min(50) as i32) * 2;
 
@@ -492,8 +423,6 @@ fn map_page_row(
         aliases: aliases_map.get(&id).cloned().unwrap_or_default(),
         block_count: row.get::<_, i64>(6)? as usize,
         backlink_count: row.get::<_, i64>(7)? as usize,
-        has_wikilink: row.get::<_, Option<i64>>(8)?.unwrap_or(0) > 0,
-        has_hashtag: row.get::<_, Option<i64>>(9)?.unwrap_or(0) > 0,
     })
 }
 

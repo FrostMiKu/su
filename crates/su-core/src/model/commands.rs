@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Block, DaySummary, JournalPageBundle, Page, PageViewData, SearchHit, SuggestItem, SuggestMode,
-    TagTreeNode,
 };
 
 /// Strategy when globally deleting links to a page.
@@ -242,7 +241,6 @@ pub enum CoreEvent {
     SidebarDataLoaded {
         focus_day: i32,
         day_pages: Vec<Page>,
-        tag_tree: Vec<TagTreeNode>,
         all_pages: Vec<Page>,
         on_this_day: Vec<Block>,
         active_days: Vec<DaySummary>,

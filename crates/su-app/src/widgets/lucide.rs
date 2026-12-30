@@ -28,7 +28,6 @@ pub enum Lucide {
     Moon,
     Sun,
     Settings,
-    Hash,
     Folder,
     Keyboard,
     RotateCcw,
@@ -290,17 +289,6 @@ impl Lucide {
                     line(&mut p, 17.2, 17.2, 18.9, 18.9);
                     line(&mut p, 18.9, 5.1, 17.2, 6.8);
                     line(&mut p, 6.8, 17.2, 5.1, 18.9);
-                    p
-                })
-            }
-            Self::Hash => {
-                static P: OnceLock<Path> = OnceLock::new();
-                P.get_or_init(|| {
-                    let mut p = Path::new();
-                    line(&mut p, 4.0, 9.0, 20.0, 9.0);
-                    line(&mut p, 4.0, 15.0, 20.0, 15.0);
-                    line(&mut p, 10.0, 3.0, 8.0, 21.0);
-                    line(&mut p, 16.0, 3.0, 14.0, 21.0);
                     p
                 })
             }

@@ -192,8 +192,6 @@ pub struct Page {
     pub aliases: Vec<String>,
     pub block_count: usize,
     pub backlink_count: usize,
-    pub has_wikilink: bool,
-    pub has_hashtag: bool,
 }
 
 /// A single Markdown note Block belonging to a `Page`.
@@ -242,16 +240,6 @@ impl PageViewData {
             || !self.backlinks.is_empty()
             || !self.child_pages.is_empty()
     }
-}
-
-/// Hierarchical tag/path tree node for sidebar filtering.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TagTreeNode {
-    pub segment: String,
-    pub full_path: String,
-    pub direct_count: usize,
-    pub total_count: usize,
-    pub children: Vec<TagTreeNode>,
 }
 
 /// Activity point for page backlink frequency heatmap.

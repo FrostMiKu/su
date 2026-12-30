@@ -6,7 +6,8 @@ use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, accept_suggest_candidate, flush_and_exit_editor, open_page};
 use crate::models::{
-    ActiveEditor, AppState, LinkSuggest, PageContextMenu, PendingDangerAction, Route,
+    ActiveEditor, AppState, LinkSuggest, PageContextMenu, PageContextSource, PendingDangerAction,
+    Route,
 };
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, DANGER_BTN, PRIMARY_BTN, SUBTLE_BTN};
@@ -36,7 +37,6 @@ pub fn suggest_popover_card(
 
     ui! {
         View (
-            id: "su_suggest_card",
             width: 332,
             padding: (12, 10),
             bg_color: tokens::CANVAS,
@@ -195,7 +195,6 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
             bg_color: Color::rgba(15, 20, 28, 128)
         ) {
             Column (
-                id: "su_refactor_dialog",
                 width: 452,
                 padding: (22, 20),
                 gap: 14,
@@ -251,7 +250,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
                             text: ${
                                 state
                                     .pending_refactor()
-                                    .map(|(_, p)| format!("同时同步子页面标签：{}", p.affected_children.join("、")))
+                                    .map(|(_, p)| format!("同时同步子页面：{}", p.affected_children.join("、")))
                                     .unwrap_or_default()
                             },
                             width: Dimension::FULL,
@@ -289,7 +288,6 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
 pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
         Row (
-            id: "su_toast_surface",
             position: Position::Absolute,
             left: @width { ((width - Fixed::from_int(380)) / 2).max(Fixed::from_int(16)) },
             top: @height { (height - Fixed::from_int(76)).max(Fixed::from_int(60)) },
@@ -366,7 +364,6 @@ pub fn page_context_menu_popover(
     let is_pinned = meta.as_ref().is_some_and(|(_, pinned, _, _, _)| *pinned);
     let can_delete = meta.is_some();
 
-    let open_name = page_name.clone();
     let pin_name = page_name.clone();
     let recent_name = page_name.clone();
     let manage_name = page_name.clone();
@@ -382,7 +379,6 @@ pub fn page_context_menu_popover(
 
     ui! {
         Column (
-            id: "su_page_context_menu",
             width: 196,
             padding: (6, 6),
             gap: 2,
@@ -392,33 +388,6 @@ pub fn page_context_menu_popover(
         ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
             state.close_page_context_menu();
         } {
-            Button (
-                width: Dimension::FULL,
-                height: 30,
-                padding: (8, 4),
-                justify: JustifyContent::FlexStart,
-                align: AlignItems::Center,
-                border_radius: 6,
-                size: ButtonSize::Custom,
-                normal_color: tokens::CANVAS,
-                pressed_color: tokens::CARD_BG
-            ) [PointerFocus::Preserve] on Tap {
-                state.close_page_context_menu();
-                open_page(&bus, &nav, &editor, &suggest, open_name.clone());
-            } {
-                Row (gap: 8, align: AlignItems::Center) {
-                    View (frame: 13, shrink: 0) [
-                        LucideIcon::new(Lucide::FileText, ColorToken::OnSurfaceVariant)
-                    ]
-                    Text (
-                        "打开页面",
-                        font_size: 12,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                }
-            }
-
             if can_delete {
                 Button (
                     width: Dimension::FULL,
@@ -461,7 +430,7 @@ pub fn page_context_menu_popover(
                 }
             }
 
-            if menu.from_recent {
+            if menu.source == PageContextSource::SidebarRecent {
                 Button (
                     width: Dimension::FULL,
                     height: 30,
@@ -569,7 +538,6 @@ pub fn danger_confirm_modal(
             bg_color: Color::rgba(15, 20, 28, 128)
         ) {
             Column (
-                id: "su_danger_dialog",
                 width: 440,
                 padding: (22, 20),
                 gap: 14,

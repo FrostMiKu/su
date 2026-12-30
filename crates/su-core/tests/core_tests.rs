@@ -166,7 +166,6 @@ fn unified_page_for_wikilink_and_hashtag_plus_orphan_policy() {
     let pages = storage.list_all_pages().unwrap();
     let run_page = pages.iter().find(|p| p.name == "跑步").unwrap();
     assert_eq!(run_page.backlink_count, 2);
-    assert!(run_page.has_wikilink && run_page.has_hashtag);
 
     // Implicit orphan cleanup when link is removed
     storage
@@ -211,11 +210,6 @@ fn multilevel_tag_aggregation_on_this_day_and_search() {
     let work_view = storage.load_page_view("工作").unwrap();
     assert_eq!(work_view.backlinks.len(), 2);
     assert_eq!(work_view.child_pages.len(), 2);
-
-    let tree = storage.build_tag_tree().unwrap();
-    let work_node = tree.iter().find(|n| n.segment == "工作").unwrap();
-    assert_eq!(work_node.direct_count, 1);
-    assert_eq!(work_node.total_count, 3);
 
     let otd = storage.query_on_this_day(20261228).unwrap();
     assert_eq!(otd.len(), 1);

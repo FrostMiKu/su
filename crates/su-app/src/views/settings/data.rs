@@ -25,7 +25,7 @@ pub fn data_settings_tab(
         Column (width: Dimension::FULL, gap: 16, padding: (0, 6), shrink: 0) {
             // Card 1: Workspace Overview Metrics
             Column (style: SETTINGS_CARD, gap: 12) {
-                settings_card_header("笔记概览", "当前本地工作区中的页面与索引统计")
+                settings_card_header("笔记概览", "当前本地工作区中的页面与日记统计")
 
                 Row (width: Dimension::FULL, gap: 10) {
                     metric_tile(
@@ -34,9 +34,9 @@ pub fn data_settings_tab(
                         MetricKind::Pages,
                     )
                     metric_tile(
-                        "标签目录",
+                        "置顶页面",
                         state.clone(),
-                        MetricKind::Tags,
+                        MetricKind::Pinned,
                     )
                     metric_tile(
                         "日期页面",
@@ -140,7 +140,7 @@ pub fn data_settings_tab(
 #[derive(Clone, Copy)]
 enum MetricKind {
     Pages,
-    Tags,
+    Pinned,
     Days,
 }
 
@@ -159,7 +159,7 @@ fn metric_tile(label: &'static str, state: model!(AppState), kind: MetricKind) -
                 text: ${
                     match kind {
                         MetricKind::Pages => format!("{}", state.all_pages_len()),
-                        MetricKind::Tags => format!("{}", state.tag_rows_len()),
+                        MetricKind::Pinned => format!("{}", state.pinned_pages().len()),
                         MetricKind::Days => format!("{}", state.active_days_len()),
                     }
                 },

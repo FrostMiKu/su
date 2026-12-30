@@ -13,7 +13,6 @@ pub mod tokens {
     pub const LINK_BG: ColorToken = ColorToken::custom("su.link_bg");
     pub const LINK_FG: ColorToken = ColorToken::Primary;
     pub const TAG_BG: ColorToken = ColorToken::custom("su.tag_bg");
-    pub const TAG_FG: ColorToken = ColorToken::Secondary;
     pub const CODE_BG: ColorToken = ColorToken::custom("su.code_bg");
     pub const CODE_FG: ColorToken = ColorToken::custom("su.code_fg");
     pub const THREAD: ColorToken = ColorToken::custom("su.thread");

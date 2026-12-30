@@ -275,8 +275,6 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
             aliases: aliases.into_iter().map(str::to_string).collect(),
             block_count: 1,
             backlink_count: 0,
-            has_hashtag: false,
-            has_wikilink: true,
         },
         blocks: vec![Block {
             id: 101,
@@ -484,13 +482,11 @@ fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
             aliases: Vec::new(),
             block_count: 1,
             backlink_count: 0,
-            has_hashtag: false,
-            has_wikilink: true,
         })
         .collect();
 
     h.state
-        .apply_sidebar_data(20261229, Vec::new(), Vec::new(), pages, Vec::new(), Vec::new(), Vec::new());
+        .apply_sidebar_data(20261229, Vec::new(), pages, Vec::new(), Vec::new(), Vec::new());
 
     assert_eq!(h.state.all_pages_len(), 2300);
     assert_eq!(h.state.all_pages().len(), 2300);

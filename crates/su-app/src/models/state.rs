@@ -1,18 +1,17 @@
 use su_core::model::{
     Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction,
-    RefactorLogEntry, RefactorPreview, SearchHit, TagTreeNode, parse_journal_day_name,
-    today_journal_day, today_page_name,
+    RefactorLogEntry, RefactorPreview, SearchHit, parse_journal_day_name, today_journal_day,
+    today_page_name,
 };
 use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use mirui::ui::widgets::recipes::ToastTone;
-use mirui::ui::widgets::tree_view::{TreeNavAction, TreeNodeId, TreeProjection};
 
 use crate::models::items::{
-    CalendarDayItem, OnThisDayItem, PageContextMenu, PageRowItem, PendingDangerAction,
-    SearchHitItem, SidebarPageEntry, TagRowItem, TagTreeDisplayRow, TagTreeStore,
+    CalendarDayItem, OnThisDayItem, PageContextMenu, PageContextSource, PageRowItem,
+    PendingDangerAction, SearchHitItem, SidebarPageEntry,
 };
 
 const MAX_RECENT_PAGES: usize = 8;
@@ -47,13 +46,6 @@ pub struct AppState {
     pub all_pages: model!(owned ModelList<PageRowItem>),
     #[observe]
     pub all_pages_len: usize,
-    pub tag_rows: model!(owned ModelList<TagRowItem>),
-    #[observe]
-    pub tag_rows_len: usize,
-    #[observe]
-    pub tag_tree_display: Vec<TagTreeDisplayRow>,
-    tag_tree_store: TagTreeStore,
-    tag_projection: TreeProjection,
 
     #[observe]
     pub focus_day: i32,
@@ -130,11 +122,6 @@ impl Default for AppState {
             day_pages_len: 0,
             all_pages: ModelList::new().into(),
             all_pages_len: 0,
-            tag_rows: ModelList::new().into(),
-            tag_rows_len: 0,
-            tag_tree_display: Vec::new(),
-            tag_tree_store: TagTreeStore::default(),
-            tag_projection: TreeProjection::with_capacity(256),
             focus_day: today_journal_day(),
             on_this_day: ModelList::new().into(),
             on_this_day_len: 0,
@@ -348,8 +335,6 @@ impl AppState {
         self.record_recent_entry(SidebarPageEntry {
             page_name: view.page.name.clone(),
             is_journal_day: view.page.journal_day.is_some(),
-            has_hashtag: view.page.has_hashtag,
-            has_wikilink: view.page.has_wikilink,
         });
         self.active_page = Some(view);
     }
@@ -409,7 +394,6 @@ impl AppState {
         &mut self,
         focus_day: i32,
         day_pages: Vec<Page>,
-        tag_tree: Vec<TagTreeNode>,
         all_pages: Vec<Page>,
         on_this_day: Vec<Block>,
         active_days: Vec<DaySummary>,
@@ -452,8 +436,6 @@ impl AppState {
             .map(|p| SidebarPageEntry {
                 page_name: p.name.clone(),
                 is_journal_day: p.journal_day.is_some(),
-                has_hashtag: p.has_hashtag,
-                has_wikilink: p.has_wikilink,
             })
             .collect();
 
@@ -467,8 +449,6 @@ impl AppState {
                 .map(|p| SidebarPageEntry {
                     page_name: p.name.clone(),
                     is_journal_day: p.journal_day.is_some(),
-                    has_hashtag: p.has_hashtag,
-                    has_wikilink: p.has_wikilink,
                 })
                 .collect();
         } else {
@@ -478,8 +458,6 @@ impl AppState {
                     synced.push(SidebarPageEntry {
                         page_name: p.name.clone(),
                         is_journal_day: p.journal_day.is_some(),
-                        has_hashtag: p.has_hashtag,
-                        has_wikilink: p.has_wikilink,
                     });
                 }
             }
@@ -491,34 +469,6 @@ impl AppState {
             .map(PageRowItem::from_page)
             .collect();
         self.all_pages_len = replace_model_list(&mut self.all_pages, all_models);
-
-        self.tag_tree_store.rebuild_from(&tag_tree);
-        self.rebuild_tag_projection();
-    }
-
-    /// Toggle expand/collapse state for a tag tree branch by `TreeNodeId`.
-    pub fn toggle_tag_node(&mut self, node_id: u32) {
-        if self.tag_tree_store.toggle_node(TreeNodeId(node_id)) {
-            self.rebuild_tag_projection();
-        }
-    }
-
-    /// Keyboard `ArrowRight` handler via `TreeProjection::nav_right`.
-    pub fn expand_tag_row(&mut self, row_index: usize) {
-        if let TreeNavAction::Expand(id) = self.tag_projection.nav_right(row_index) {
-            if self.tag_tree_store.set_expanded(id, true) {
-                self.rebuild_tag_projection();
-            }
-        }
-    }
-
-    /// Keyboard `ArrowLeft` handler via `TreeProjection::nav_left`.
-    pub fn collapse_tag_row(&mut self, row_index: usize) {
-        if let TreeNavAction::Collapse(id) = self.tag_projection.nav_left(row_index) {
-            if self.tag_tree_store.set_expanded(id, false) {
-                self.rebuild_tag_projection();
-            }
-        }
     }
 
     /// Record a visited page at the front of the Recent trail (deduplicated, bounded).
@@ -534,14 +484,10 @@ impl AppState {
             Some(p) => SidebarPageEntry {
                 page_name: p.page_name(),
                 is_journal_day: p.journal_day().is_some(),
-                has_hashtag: p.has_hashtag(),
-                has_wikilink: p.has_wikilink(),
             },
             None => SidebarPageEntry {
                 page_name: trimmed.to_string(),
                 is_journal_day: parse_journal_day_name(trimmed).is_some(),
-                has_hashtag: false,
-                has_wikilink: true,
             },
         };
         self.record_recent_entry(entry);
@@ -552,29 +498,6 @@ impl AppState {
             .retain(|existing| existing.page_name != entry.page_name);
         self.recent_pages.insert(0, entry);
         self.recent_pages.truncate(MAX_RECENT_PAGES);
-    }
-
-    fn rebuild_tag_projection(&mut self) {
-        self.tag_projection.rebuild(&self.tag_tree_store);
-        let rows: Vec<TagRowItem> = self
-            .tag_projection
-            .rows()
-            .iter()
-            .filter_map(|r| self.tag_tree_store.to_row_item(*r))
-            .collect();
-        self.tag_tree_display = rows
-            .iter()
-            .map(|r| TagTreeDisplayRow {
-                node_id: r.node_id,
-                full_path: r.full_path.clone(),
-                segment: r.segment.clone(),
-                total_count: r.total_count,
-                depth: r.depth,
-                has_children: r.has_children,
-                expanded: r.expanded,
-            })
-            .collect();
-        self.tag_rows_len = replace_model_list(&mut self.tag_rows, rows);
     }
 
     pub fn last_search_revision(&self) -> u64 {
@@ -611,7 +534,7 @@ impl AppState {
         page_name: String,
         anchor_x: Fixed,
         anchor_y: Fixed,
-        from_recent: bool,
+        source: PageContextSource,
     ) {
         self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
         self.page_context_menu = Some(PageContextMenu {
@@ -619,7 +542,7 @@ impl AppState {
             page_name,
             anchor_x,
             anchor_y,
-            from_recent,
+            source,
         });
     }
 

@@ -99,8 +99,6 @@ impl SuStorage {
             aliases: Vec::new(),
             block_count: 0,
             backlink_count: 0,
-            has_wikilink: false,
-            has_hashtag: false,
         });
 
         let blocks = if page.id > 0 {

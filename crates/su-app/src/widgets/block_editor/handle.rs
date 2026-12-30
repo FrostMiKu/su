@@ -100,7 +100,6 @@ pub fn block_action_menu_popover(
 
     ui! {
         Column (
-            id: "su_block_menu_card",
             width: 176,
             padding: (6, 6),
             gap: 2,

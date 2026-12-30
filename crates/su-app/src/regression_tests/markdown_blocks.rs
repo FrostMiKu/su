@@ -633,8 +633,39 @@ fn trailing_node_keeps_below_sections_stationary_and_transparent_on_hover() {
         h.state.total_journal_blocks() == 1
     }));
     h.open_detail(&page);
-    h.app.try_step().expect("layout detail page");
-    h.app.render().expect("render detail page");
+    h.app.try_step().expect("layout detail page without backlinks");
+    h.app.render().expect("render detail page without backlinks");
+
+    // Backlinks section is hidden when the page has zero backlinks.
+    let has_visible_backlinks_heading = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).starts_with("反向链接"))
+        .any(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .is_some_and(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        });
+    assert!(
+        !has_visible_backlinks_heading,
+        "backlinks section must stay hidden when a page has no backlinks"
+    );
+
+    // Add a backlink from another page so the Backlinks section renders below TrailingNode.
+    h.create_block("引用来源页", &format!("关联到 [[{page}]]"));
+    h.bus.send(su_core::model::CoreCmd::LoadPage {
+        page_name: page.clone(),
+    });
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state
+            .active_page()
+            .is_some_and(|d| d.page.name == page && !d.backlinks.is_empty())
+    }));
+    h.app.advance_ms(1000);
+    h.app.try_step().expect("layout detail page with backlinks");
+    h.app.render().expect("render detail page with backlinks");
 
     let find_backlinks_y = |h: &HeadlessHarness| -> Fixed {
         h.app
@@ -642,21 +673,29 @@ fn trailing_node_keeps_below_sections_stationary_and_transparent_on_hover() {
             .query::<mirui::ui::widgets::Text>()
             .iter()
             .filter(|(_, t)| t.resolve(None).starts_with("反向链接"))
-            .filter_map(|(ent, _)| h.app.rect_of(ent).map(|r| r.y))
+            .filter_map(|(ent, _)| {
+                h.app
+                    .rect_of(ent)
+                    .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+                    .map(|r| r.y)
+            })
             .last()
             .expect("backlinks heading rendered")
     };
 
+    let backlinks_y_before = find_backlinks_y(&h);
     let para_rect = h
         .app
         .world
         .query::<crate::views::rich_text::RichParagraph>()
         .iter()
-        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO && r.y < backlinks_y_before)
+        })
         .last()
-        .expect("block paragraph rendered");
-
-    let backlinks_y_before = find_backlinks_y(&h);
+        .expect("own block paragraph rendered above trailing node");
     let trailing_line_x = para_rect.x + Fixed::from_int(40);
     let trailing_line_y = para_rect.y + para_rect.h + Fixed::from_int(14);
     let hit_area_y = para_rect.y + para_rect.h + Fixed::from_int(56);

@@ -5,7 +5,7 @@ mod workspace;
 
 use mirui::prelude::*;
 use mirui::ui::widgets::tabbar::SelectionChanged as TabSelectionChanged;
-use mirui::ui::widgets::{ParagraphStyle, Scrollbar, TabBar, TabContent};
+use mirui::ui::widgets::{ParagraphStyle, Scrollbar, TabBar};
 
 use crate::bridge::CoreBus;
 use crate::models::{AppState, UiPrefs};
@@ -56,7 +56,6 @@ pub fn settings_page(
                 // Category TabBar
                 Column (width: Dimension::FULL, gap: 0, shrink: 0) {
                     TabBar (
-                        id: "su_settings_tabs",
                         width: Dimension::FULL,
                         height: 34,
                         count: 4,
@@ -123,45 +122,38 @@ pub fn settings_page(
                     Divider (color: tokens::HAIRLINE)
                 }
 
-                // Persistent Tab Content Stack
+                // Persistent Tab Content Stack (driven directly by `state.settings_tab()` so
+                // multiple Settings pages on `NavigationStack` never collide on a global widget id)
                 Stack (width: Dimension::FULL, grow: 1.0) {
                     Scroll (
                         style: StylePreset::FILL,
-                        padding: (0, 6)
-                    ) [
-                        TabContent { tab_bar: id("su_settings_tabs"), index: 0 },
-                        Scrollbar::vertical(),
-                    ] {
+                        padding: (0, 6),
+                        visible: ${ state.settings_tab() == 0 }
+                    ) [Scrollbar::vertical()] {
                         appearance_settings_tab(prefs.clone())
                     }
 
                     Scroll (
                         style: StylePreset::FILL,
-                        padding: (0, 6)
-                    ) [
-                        TabContent { tab_bar: id("su_settings_tabs"), index: 1 },
-                        Scrollbar::vertical(),
-                    ] {
+                        padding: (0, 6),
+                        visible: ${ state.settings_tab() == 1 }
+                    ) [Scrollbar::vertical()] {
                         workspace_settings_tab(bus.clone(), state.clone(), prefs.clone())
                     }
 
                     Scroll (
                         style: StylePreset::FILL,
-                        padding: (0, 6)
-                    ) [
-                        TabContent { tab_bar: id("su_settings_tabs"), index: 2 },
-                        Scrollbar::vertical(),
-                    ] {
+                        padding: (0, 6),
+                        visible: ${ state.settings_tab() == 2 }
+                    ) [Scrollbar::vertical()] {
                         data_settings_tab(bus.clone(), state.clone())
                     }
 
                     Scroll (
                         style: StylePreset::FILL,
-                        padding: (0, 6)
-                    ) [
-                        TabContent { tab_bar: id("su_settings_tabs"), index: 3 },
-                        Scrollbar::vertical(),
-                    ] {
+                        padding: (0, 6),
+                        visible: ${ state.settings_tab() == 3 }
+                    ) [Scrollbar::vertical()] {
                         shortcuts_settings_tab()
                     }
                 }

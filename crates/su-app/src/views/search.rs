@@ -11,7 +11,7 @@ use mirui::ui::widgets::{
 use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, open_page};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, LinkSuggest, PageContextSource, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{PANEL_CARD, PRIMARY_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
@@ -274,8 +274,37 @@ fn page_directory_row(
             padding: (12, 4),
             gap: 10,
             align: AlignItems::Center,
-            bg_color: tokens::CARD_BG,
-            border: (tokens::HAIRLINE, 1),
+            bg_color: ${
+                let is_ctx = cell
+                    .id()
+                    .and_then(|id| state.all_pages().get_by_id(id))
+                    .is_some_and(|p| {
+                        state
+                            .page_context_menu()
+                            .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
+                    });
+                if is_ctx {
+                    ThemedColor::Token(tokens::LINK_BG)
+                } else {
+                    ThemedColor::Token(tokens::CARD_BG)
+                }
+            },
+            border_color: ${
+                let is_ctx = cell
+                    .id()
+                    .and_then(|id| state.all_pages().get_by_id(id))
+                    .is_some_and(|p| {
+                        state
+                            .page_context_menu()
+                            .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
+                    });
+                if is_ctx {
+                    ThemedColor::Token(ColorToken::Primary)
+                } else {
+                    ThemedColor::Token(tokens::HAIRLINE)
+                }
+            },
+            border_width: 1,
             border_radius: 8
         ) {
             Row (width: Dimension::Auto, grow: 1, gap: 8, align: AlignItems::Center) {
@@ -283,14 +312,10 @@ fn page_directory_row(
                     frame: 13,
                     shrink: 0,
                     icon: ${
-                        if cell
-                            .id()
-                            .and_then(|id| state.all_pages().get_by_id(id))
-                            .is_some_and(|p| p.pinned())
-                        {
-                            Lucide::Star
-                        } else {
-                            Lucide::FileText
+                        match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                            Some(p) if p.pinned() => Lucide::Star,
+                            Some(p) if p.journal_day().is_some() => Lucide::Calendar,
+                            _ => Lucide::FileText,
                         }
                     },
                     color: ${
@@ -309,13 +334,7 @@ fn page_directory_row(
                     text: ${
                         cell.id()
                             .and_then(|id| state.all_pages().get_by_id(id))
-                            .map(|p| {
-                                if p.has_hashtag() && !p.has_wikilink() {
-                                    format!("#{}", p.page_name())
-                                } else {
-                                    p.page_name()
-                                }
-                            })
+                            .map(|p| p.page_name())
                             .unwrap_or_default()
                     },
                     width: Dimension::Auto,
@@ -347,7 +366,12 @@ fn page_directory_row(
             if ev.button == PointerButton::Secondary
                 && let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id))
             {
-                state.open_page_context_menu(p.page_name(), ev.x, ev.y, false);
+                state.open_page_context_menu(
+                    p.page_name(),
+                    ev.x,
+                    ev.y,
+                    PageContextSource::AllPages,
+                );
                 true
             } else {
                 false

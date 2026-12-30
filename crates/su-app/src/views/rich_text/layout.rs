@@ -78,10 +78,10 @@ pub fn estimate_rich_height(spans: &[RichSpan], font_size: u16, approx_width_px:
     for span in spans {
         let (text, extra_pad) = match span {
             RichSpan::Text { text, style } => {
-                (text.as_str(), if style.code { 10.0 } else { 0.0 })
+                (text.as_str(), if style.code { 12.0 } else { 0.0 })
             }
-            RichSpan::WikiLink { display, .. } => (display.as_str(), 12.0),
-            RichSpan::Hashtag { tag, .. } => (tag.as_str(), 14.0 + f * 0.6),
+            RichSpan::WikiLink { display, .. } => (display.as_str(), 0.0),
+            RichSpan::Hashtag { tag, .. } => (tag.as_str(), f * 0.6),
         };
         cursor_x += extra_pad;
         for ch in text.chars() {
@@ -103,6 +103,20 @@ pub fn estimate_rich_height(spans: &[RichSpan], font_size: u16, approx_width_px:
     (lines * line_h).max(line_h)
 }
 
+#[derive(Clone, Copy)]
+struct InlineBg {
+    color: ThemedColor,
+    radius: Fixed,
+    pad_x: Fixed,
+    margin_x: Fixed,
+}
+
+impl InlineBg {
+    fn extra_width(self) -> Fixed {
+        self.pad_x * 2 + self.margin_x * 2
+    }
+}
+
 #[derive(Clone)]
 enum AtomKind {
     Newline,
@@ -110,7 +124,7 @@ enum AtomKind {
         text: String,
         style: InlineStyle,
         color: ThemedColor,
-        pill_bg: Option<(ThemedColor, Fixed)>,
+        bg: Option<InlineBg>,
         action: Option<RichAction>,
     },
 }
@@ -229,7 +243,12 @@ fn tokenize_into_atoms(spans: &[RichSpan], muted: bool, force_strike: bool) -> V
                     } else {
                         tokens::LINK_FG.into()
                     },
-                    pill_bg: Some((tokens::LINK_BG.into(), Fixed::from_int(5))),
+                    bg: Some(InlineBg {
+                        color: tokens::LINK_BG.into(),
+                        radius: Fixed::from_int(3),
+                        pad_x: Fixed::ZERO,
+                        margin_x: Fixed::ZERO,
+                    }),
                     action: Some(RichAction::OpenPage(target.clone())),
                 });
             }
@@ -242,9 +261,9 @@ fn tokenize_into_atoms(spans: &[RichSpan], muted: bool, force_strike: bool) -> V
                     color: if muted {
                         ColorToken::OnSurfaceVariant.into()
                     } else {
-                        tokens::TAG_FG.into()
+                        tokens::LINK_FG.into()
                     },
-                    pill_bg: Some((tokens::TAG_BG.into(), Fixed::from_int(10))),
+                    bg: None,
                     action: Some(RichAction::OpenPage(tag.clone())),
                 });
             }
@@ -260,7 +279,12 @@ fn tokenize_into_atoms(spans: &[RichSpan], muted: bool, force_strike: bool) -> V
                         } else {
                             tokens::CODE_FG.into()
                         },
-                        pill_bg: Some((tokens::CODE_BG.into(), Fixed::from_int(4))),
+                        bg: Some(InlineBg {
+                            color: tokens::CODE_BG.into(),
+                            radius: Fixed::from_int(4),
+                            pad_x: Fixed::from_int(5),
+                            margin_x: Fixed::from_int(1),
+                        }),
                         action: None,
                     });
                 } else {
@@ -290,7 +314,7 @@ fn split_prose_atoms(
                 text: std::mem::take(buf),
                 style,
                 color,
-                pill_bg: None,
+                bg: None,
                 action: None,
             });
         }
@@ -308,7 +332,7 @@ fn split_prose_atoms(
                 text: ch.to_string(),
                 style,
                 color,
-                pill_bg: None,
+                bg: None,
                 action: None,
             });
         }
@@ -338,10 +362,8 @@ pub(crate) fn layout_rich_spans(
     let strike_offset = line_baseline_offset - Fixed::from_f32(f32::from(font_size) * 0.32);
 
     let max_w = max_width.max(Fixed::from_int(80));
-    let pill_pad_x = Fixed::from_int(6);
-    let pill_margin_x = Fixed::from_int(2);
-    let pill_pad_y = Fixed::from_int(2);
-    let pill_h = (line_height - pill_pad_y * 2).max(Fixed::from_int(17));
+    let bg_pad_y = Fixed::from_int(2);
+    let bg_h = (line_height - bg_pad_y * 2).max(Fixed::from_int(17));
 
     let atoms = tokenize_into_atoms(spans, muted, force_strike);
 
@@ -370,11 +392,11 @@ pub(crate) fn layout_rich_spans(
                 text,
                 style,
                 color,
-                pill_bg,
+                bg,
                 action,
             } => {
                 // Skip leading ASCII space at start of a wrapped line
-                if pill_bg.is_none() && cursor_x == Fixed::ZERO && text == " " {
+                if bg.is_none() && action.is_none() && cursor_x == Fixed::ZERO && text == " " {
                     continue;
                 }
 
@@ -384,12 +406,8 @@ pub(crate) fn layout_rich_spans(
                     continue;
                 }
 
-                let has_pill = pill_bg.is_some();
-                let total_atom_w = if has_pill {
-                    text_w + pill_pad_x * 2 + pill_margin_x * 2
-                } else {
-                    text_w
-                };
+                let extra = bg.map_or(Fixed::ZERO, InlineBg::extra_width);
+                let total_atom_w = text_w + extra;
 
                 // Whole-atom wrap when it fits on a fresh line
                 if cursor_x > Fixed::ZERO && cursor_x + total_atom_w > max_w && total_atom_w <= max_w
@@ -403,12 +421,7 @@ pub(crate) fn layout_rich_spans(
                 let mut seg_start = 0usize;
                 while seg_start < glyphs.len() {
                     if cursor_x > Fixed::ZERO {
-                        let first_need = glyphs[seg_start].advance
-                            + if has_pill {
-                                pill_pad_x * 2 + pill_margin_x * 2
-                            } else {
-                                Fixed::ZERO
-                            };
+                        let first_need = glyphs[seg_start].advance + extra;
                         if cursor_x + first_need > max_w {
                             line_idx += 1;
                             line_start_chars.push(visible_char_count);
@@ -417,11 +430,6 @@ pub(crate) fn layout_rich_spans(
                     }
 
                     let avail = (max_w - cursor_x).max(Fixed::from_int(16));
-                    let extra = if has_pill {
-                        pill_pad_x * 2 + pill_margin_x * 2
-                    } else {
-                        Fixed::ZERO
-                    };
                     let mut seg_end = seg_start;
                     let mut seg_w = Fixed::ZERO;
                     while seg_end < glyphs.len() {
@@ -440,30 +448,39 @@ pub(crate) fn layout_rich_spans(
                     let line_top = line_height * line_idx;
                     let baseline_y = line_top + line_baseline_offset;
 
-                    let text_start_x = if has_pill {
-                        cursor_x + pill_margin_x + pill_pad_x
-                    } else {
-                        cursor_x
+                    let text_start_x = match bg {
+                        Some(b) => cursor_x + b.margin_x + b.pad_x,
+                        None => cursor_x,
                     };
 
-                    if let Some((bg, radius)) = pill_bg {
-                        let pill_rect = Rect {
-                            x: cursor_x + pill_margin_x,
-                            y: line_top + pill_pad_y,
-                            w: seg_w + pill_pad_x * 2,
-                            h: pill_h,
+                    if let Some(b) = bg {
+                        let bg_rect = Rect {
+                            x: cursor_x + b.margin_x,
+                            y: line_top + bg_pad_y,
+                            w: seg_w + b.pad_x * 2,
+                            h: bg_h,
                         };
                         pills.push(InlinePill {
-                            rect: pill_rect,
-                            bg,
-                            radius,
+                            rect: bg_rect,
+                            bg: b.color,
+                            radius: b.radius,
                         });
                         if let Some(ref act) = action {
                             hits.push(HitRegion {
-                                rect: pill_rect,
+                                rect: bg_rect,
                                 action: act.clone(),
                             });
                         }
+                    } else if let Some(ref act) = action {
+                        hits.push(HitRegion {
+                            rect: Rect {
+                                x: text_start_x,
+                                y: line_top,
+                                w: seg_w,
+                                h: line_height,
+                            },
+                            action: act.clone(),
+                        });
                     }
 
                     // Emit contiguous font runs for this segment
@@ -535,11 +552,7 @@ pub(crate) fn layout_rich_spans(
                         });
                     }
 
-                    cursor_x = if has_pill {
-                        cursor_x + pill_margin_x + pill_pad_x + seg_w + pill_pad_x + pill_margin_x
-                    } else {
-                        cursor_x + seg_w
-                    };
+                    cursor_x += seg_w + extra;
 
                     seg_start = seg_end;
                     if seg_start < glyphs.len() {

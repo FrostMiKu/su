@@ -283,7 +283,7 @@ fn canvas_top_strip(
                 Text (
                     text: ${
                         match nav.top() {
-                            None => "今日日记".to_string(),
+                            None => "日记".to_string(),
                             Some(Route::Search) => "搜索".to_string(),
                             Some(Route::AllPages) => "全部页面".to_string(),
                             Some(Route::Settings) => "设置".to_string(),

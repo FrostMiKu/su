@@ -14,7 +14,7 @@ pub const CONTENT_WIDTH_PRESETS: [i32; 3] = [640, 720, 840];
 pub const JOURNAL_DAYS_PRESETS: [u16; 3] = [7, 14, 30];
 
 /// Lightweight UI preferences persisted via `mirui::core::persistence::PersistencePlugin`.
-#[model(persistence(key = "su_ui_prefs_v2"))]
+#[model(persistence(key = "su_ui_prefs_v3"))]
 pub struct UiPrefs {
     #[persist]
     #[observe]
@@ -39,16 +39,10 @@ pub struct UiPrefs {
     pub show_recent_in_sidebar: bool,
     #[persist]
     #[observe]
-    pub show_tags_in_sidebar: bool,
-    #[persist]
-    #[observe]
     pub sidebar_pinned_expanded: bool,
     #[persist]
     #[observe]
     pub sidebar_recent_expanded: bool,
-    #[persist]
-    #[observe]
-    pub sidebar_tags_expanded: bool,
     #[persist]
     #[observe]
     pub journal_days_limit: u16,
@@ -64,10 +58,8 @@ impl Default for UiPrefs {
             content_width_mode: DEFAULT_CONTENT_WIDTH_MODE,
             show_pinned_in_sidebar: true,
             show_recent_in_sidebar: true,
-            show_tags_in_sidebar: true,
             sidebar_pinned_expanded: true,
             sidebar_recent_expanded: true,
-            sidebar_tags_expanded: true,
             journal_days_limit: DEFAULT_JOURNAL_DAYS_LIMIT,
         }
     }
@@ -127,20 +119,12 @@ impl UiPrefs {
         self.show_recent_in_sidebar = !self.show_recent_in_sidebar;
     }
 
-    pub fn toggle_show_tags_in_sidebar(&mut self) {
-        self.show_tags_in_sidebar = !self.show_tags_in_sidebar;
-    }
-
     pub fn toggle_sidebar_pinned_expanded(&mut self) {
         self.sidebar_pinned_expanded = !self.sidebar_pinned_expanded;
     }
 
     pub fn toggle_sidebar_recent_expanded(&mut self) {
         self.sidebar_recent_expanded = !self.sidebar_recent_expanded;
-    }
-
-    pub fn toggle_sidebar_tags_expanded(&mut self) {
-        self.sidebar_tags_expanded = !self.sidebar_tags_expanded;
     }
 
     pub fn journal_days_preset_index(&self) -> u8 {

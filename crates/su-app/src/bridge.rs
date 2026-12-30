@@ -301,7 +301,6 @@ pub(crate) fn apply_core_event(
         CoreEvent::SidebarDataLoaded {
             focus_day,
             day_pages,
-            tag_tree,
             all_pages,
             on_this_day,
             active_days,
@@ -310,7 +309,6 @@ pub(crate) fn apply_core_event(
             state.apply_sidebar_data(
                 focus_day,
                 day_pages,
-                tag_tree,
                 all_pages,
                 on_this_day,
                 active_days,
@@ -669,8 +667,8 @@ pub fn on_keymap(
     }
 }
 
-/// Navigate to a top-level workspace tool route (`Search`, `AllPages`, `Settings`)
-/// without stacking consecutive duplicates.
+/// Navigate to a top-level workspace tool route (`Search`, `AllPages`, `Settings`),
+/// replacing another active tool route so sidebar switching keeps the stack clean.
 pub fn open_workspace_route(
     bus: &CoreBusRef,
     nav: &NavPathRef,
@@ -682,6 +680,12 @@ pub fn open_workspace_route(
         return;
     }
     flush_and_exit_editor(bus, editor, suggest);
+    if matches!(
+        nav.top(),
+        Some(Route::Search | Route::AllPages | Route::Settings)
+    ) {
+        let _ = nav.pop();
+    }
     let _ = nav.push(route);
 }
 

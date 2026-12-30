@@ -98,7 +98,7 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     justify: JustifyContent::SpaceBetween,
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
-                    setting_label_pair("正文大小", "作用于今日日记与所有页面的阅读和编辑")
+                    setting_label_pair("正文大小", "作用于日记与所有页面的阅读和编辑")
 
                     Row (width: 240, gap: 8, align: AlignItems::Center, shrink: 0) {
                         Button (

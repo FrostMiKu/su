@@ -52,8 +52,8 @@ pub fn page_detail_view(
     let hit_area_req = requested_name.clone();
     let children_vis_req = requested_name.clone();
     let children_req = requested_name.clone();
+    let bl_vis_req = requested_name.clone();
     let bl_count_req = requested_name.clone();
-    let bl_empty_req = requested_name.clone();
     let bl_list_req = requested_name.clone();
     let mention_req = requested_name.clone();
     let missing_hdr_req = requested_name.clone();
@@ -272,7 +272,7 @@ pub fn page_detail_view(
                                         .unwrap_or_default()
                                 } with child {
                                     Button (
-                                        text: format!("#{} ({})", child.name, child.backlink_count),
+                                        text: format!("{} ({})", child.name, child.backlink_count),
                                         style: HASHTAG_PILL,
                                         size: ButtonSize::Compact
                                     ) on Tap {
@@ -283,27 +283,18 @@ pub fn page_detail_view(
                         }
                     }
 
-                    // Backlinks (Linked References)
-                    Column (width: Dimension::FULL, gap: 10, shrink: 0) {
-                        Text (
-                            text: ${
-                                let count = active_page_for(&state, &bl_count_req)
-                                    .map(|d| d.backlinks.len())
-                                    .unwrap_or(0);
-                                format!("反向链接 · {count}")
-                            },
-                            style: SECTION_LABEL
-                        )
-                        if ${ active_page_for(&state, &bl_empty_req).is_none_or(|d| d.backlinks.is_empty()) } {
-                            View (style: PANEL_CARD) {
-                                Text (
-                                    "暂无其他页面链接到此页面。",
-                                    font_size: 13,
-                                    text_color: tokens::TEXT_FAINT,
-                                    paragraph: ParagraphStyle::label_start()
-                                )
-                            }
-                        } else {
+                    // Backlinks (Linked References) — shown only when at least one backlink exists
+                    if ${ active_page_for(&state, &bl_vis_req).is_some_and(|d| !d.backlinks.is_empty()) } {
+                        Column (width: Dimension::FULL, gap: 10, shrink: 0) {
+                            Text (
+                                text: ${
+                                    let count = active_page_for(&state, &bl_count_req)
+                                        .map(|d| d.backlinks.len())
+                                        .unwrap_or(0);
+                                    format!("反向链接 · {count}")
+                                },
+                                style: SECTION_LABEL
+                            )
                             Column (
                                 width: Dimension::FULL,
                                 padding: (14, 12),

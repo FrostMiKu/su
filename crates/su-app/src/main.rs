@@ -366,7 +366,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while (state.total_journal_blocks() == 0
-            || state.tag_rows_len() == 0
+            || state.all_pages_len() == 0
             || state.on_this_day_len() == 0)
             && Instant::now() < deadline
         {
@@ -378,7 +378,7 @@ mod tests {
             !state.journal_days()[0].backlinks.is_empty(),
             "today's journal page should show incoming backlinks from yesterday"
         );
-        assert!(state.tag_rows_len() > 0, "tag tree should populate");
+        assert!(state.all_pages_len() > 0, "all pages index should populate");
         assert!(state.on_this_day_len() > 0, "on_this_day should populate");
 
         // Regression test: real pointer click in the middle of a RichParagraph must place

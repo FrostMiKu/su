@@ -40,8 +40,26 @@ fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
         }
     }
 
+    // Switching between top-level tool routes replaces the previous tool route cleanly
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::AllPages);
+    h.app.try_step().expect("switch to AllPages");
+    assert_eq!(h.nav.len(), 1);
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Settings);
+    h.app.try_step().expect("re-open Settings from AllPages");
+    assert_eq!(h.nav.len(), 1);
+
+    // Even when Settings is opened above a Page route that sits above an earlier Settings route,
+    // mounting a second Settings page instance must succeed without widget ID collisions.
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "老王".to_string());
+    h.app.try_step().expect("push Page over Settings");
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Settings);
+    h.app.try_step().expect("push second Settings above Page without id collision");
+    assert_eq!(h.nav.top(), Some(Route::Settings));
+
     navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
-    assert!(h.nav.is_empty(), "navigating back from Settings returns to Journal root");
+    assert_eq!(h.nav.top(), Some(Route::Page("老王".to_string())));
+    navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
+    assert!(h.nav.is_empty(), "navigating home returns to Journal root");
 
     let tmp_dir = h.tmp_dir.clone();
     drop(h);
@@ -105,15 +123,12 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
 
     assert!(h.prefs.show_pinned_in_sidebar());
     assert!(h.prefs.show_recent_in_sidebar());
-    assert!(h.prefs.show_tags_in_sidebar());
     h.prefs.toggle_show_pinned_in_sidebar();
     h.prefs.toggle_show_recent_in_sidebar();
-    h.prefs.toggle_show_tags_in_sidebar();
     h.app.try_step().expect("hide all optional sidebar sections");
     h.app.render().expect("render minimal sidebar");
     assert!(!h.prefs.show_pinned_in_sidebar());
     assert!(!h.prefs.show_recent_in_sidebar());
-    assert!(!h.prefs.show_tags_in_sidebar());
 
     // Journal stream days preset persists and triggers clean reload
     h.prefs.set_journal_days_preset(0);
@@ -129,7 +144,7 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
 }
 
 #[test]
-fn logseq_sidebar_tracks_favorites_recent_visits_tags_and_export() {
+fn logseq_sidebar_tracks_favorites_recent_visits_and_export() {
     let mut h = HeadlessHarness::new(true);
     assert!(h.wait_until(Duration::from_secs(5), |h| {
         h.state.total_journal_blocks() > 0 && h.state.all_pages_len() > 0
@@ -144,55 +159,29 @@ fn logseq_sidebar_tracks_favorites_recent_visits_tags_and_export() {
         !h.state.recent_pages().is_empty(),
         "sidebar recent trail should populate on startup"
     );
-    assert!(
-        !h.state.tag_tree_display().is_empty(),
-        "sidebar tag hierarchy should populate"
-    );
 
-    // Visiting a page promotes it to the top of Recent without duplicating
-    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "跑步".to_string());
+    // Visiting a page referenced via `#情绪/平静` promotes its canonical page name without `#`
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "情绪/平静".to_string());
     assert!(h.wait_until(Duration::from_secs(3), |h| {
         h.state
             .active_page()
-            .is_some_and(|p| p.page.name == "跑步")
+            .is_some_and(|p| p.page.name == "情绪/平静")
     }));
     assert_eq!(
         h.state.recent_pages().first().map(|e| e.page_name.as_str()),
-        Some("跑步"),
-        "opening a page should move it to the top of Recent"
+        Some("情绪/平静"),
+        "opening a page referenced by hashtag records its canonical page name"
     );
 
     // Collapsing and expanding sidebar sections renders cleanly
     h.prefs.toggle_sidebar_pinned_expanded();
     h.prefs.toggle_sidebar_recent_expanded();
-    h.prefs.toggle_sidebar_tags_expanded();
     h.app.try_step().expect("collapse sidebar sections");
     h.app.render().expect("render collapsed sections");
     h.prefs.toggle_sidebar_pinned_expanded();
     h.prefs.toggle_sidebar_recent_expanded();
-    h.prefs.toggle_sidebar_tags_expanded();
     h.app.try_step().expect("expand sidebar sections");
     h.app.render().expect("render expanded sections");
-
-    // Toggling a parent tag branch collapses its children and updates display rows
-    let before_tag_rows = h.state.tag_tree_display().len();
-    let parent_node = h
-        .state
-        .tag_tree_display()
-        .into_iter()
-        .find(|t| t.has_children)
-        .expect("demo data has hierarchical tags");
-    h.state.toggle_tag_node(parent_node.node_id);
-    assert!(
-        h.state.tag_tree_display().len() < before_tag_rows,
-        "collapsing a parent tag should hide its child tags"
-    );
-    h.state.toggle_tag_node(parent_node.node_id);
-    assert_eq!(
-        h.state.tag_tree_display().len(),
-        before_tag_rows,
-        "re-expanding the parent tag should restore its child tags"
-    );
 
     // Export Markdown using workspace export directory from CoreBus
     let export_dir = h.bus.export_dir();
@@ -240,13 +229,10 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
             aliases: Vec::new(),
             block_count: (i % 7) + 1,
             backlink_count: i % 5,
-            has_hashtag: i % 3 == 0,
-            has_wikilink: i % 3 != 0,
         })
         .collect();
     h.state.apply_sidebar_data(
         today_journal_day(),
-        Vec::new(),
         Vec::new(),
         many_pages,
         Vec::new(),
@@ -409,6 +395,37 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
         .page_context_menu()
         .expect("right-click must open sidebar page context menu");
     assert_eq!(ctx_menu.page_name, "老王");
+    assert_eq!(ctx_menu.source, crate::models::PageContextSource::SidebarPinned);
+
+    // Context menu omits redundant "打开页面" action
+    let has_open_page_item = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .any(|(_, t)| t.resolve(None).as_ref() == "打开页面");
+    assert!(
+        !has_open_page_item,
+        "page context menu must omit redundant 打开页面 action"
+    );
+
+    // Exactly the right-clicked sidebar row receives context-menu highlight styling
+    let highlighted_sidebar_rows = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Button>()
+        .iter()
+        .filter(|(ent, btn)| {
+            h.app
+                .rect_of(*ent)
+                .is_some_and(|r| r.x < Fixed::from_int(210))
+                && btn.normal_color == ThemedColor::Token(crate::theme::tokens::LINK_BG)
+        })
+        .count();
+    assert_eq!(
+        highlighted_sidebar_rows, 1,
+        "only the exact right-clicked sidebar row should be highlighted while context menu is open"
+    );
 
     // 3. Click "删除页面" inside context menu -> opens confirmation dialog
     let delete_menu_rect = h

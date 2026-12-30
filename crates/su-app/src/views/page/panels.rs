@@ -155,7 +155,7 @@ pub fn page_refactor_panel(
                         });
                     }
                 }
-                Button (text: "彻底移除标签", style: DANGER_BTN, size: ButtonSize::Compact) on Tap {
+                Button (text: "移除 # 标记引用", style: DANGER_BTN, size: ButtonSize::Compact) on Tap {
                     if let Some(view) = state.active_page() {
                         flush_and_exit_editor(&bus, &editor, &suggest);
                         bus.send(CoreCmd::PreviewRefactor {

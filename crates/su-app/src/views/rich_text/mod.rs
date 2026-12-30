@@ -38,8 +38,8 @@ impl Default for RichParagraphState {
 }
 
 /// Custom inline-rich-text component supporting natural CJK + Latin wrapping,
-/// styled spans (bold, italic, strikethrough, inline code), pill highlights for
-/// `[[WikiLink]]` and `#hashtag`, and per-span tap hit testing.
+/// styled spans (bold, italic, strikethrough, inline code), inline highlights for
+/// `[[WikiLink]]` and `#hashtag` links, and per-span tap hit testing.
 #[mirui::component]
 #[derive(Clone)]
 pub struct RichParagraph {
@@ -365,9 +365,17 @@ mod tests {
             layout.height > Fixed::from_int(30),
             "should wrap across multiple lines"
         );
+        assert_eq!(
+            layout.pills.len(),
+            2,
+            "only WikiLink and InlineCode should render background fills; Hashtag renders as plain blue link text"
+        );
         assert!(
-            layout.pills.len() >= 3,
-            "WikiLink, InlineCode, and Hashtag should have pills"
+            layout
+                .runs
+                .iter()
+                .any(|r| r.color == crate::theme::tokens::LINK_FG.into()),
+            "WikiLink and Hashtag should render in primary link blue"
         );
         assert!(
             !layout.decorations.is_empty(),
