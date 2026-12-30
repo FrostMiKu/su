@@ -100,6 +100,10 @@ pub enum CoreCmd {
     CreatePage {
         page_name: String,
     },
+    DeletePage {
+        page_id: i64,
+    },
+    ClearAllData,
     CreateBlock {
         page_name: String,
         after_block_id: Option<i64>,
@@ -261,6 +265,16 @@ pub enum CoreEvent {
     },
     DemoDataSeeded {
         block_count: usize,
+    },
+    PageDeleted {
+        page_id: i64,
+        page_name: String,
+        deleted_blocks: usize,
+        unwrapped_links: usize,
+    },
+    AllDataCleared {
+        deleted_pages: usize,
+        deleted_blocks: usize,
     },
     Error {
         message: String,

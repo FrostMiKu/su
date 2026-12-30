@@ -11,8 +11,8 @@ use mirui::ui::widgets::recipes::ToastTone;
 use mirui::ui::widgets::tree_view::{TreeNavAction, TreeNodeId, TreeProjection};
 
 use crate::models::items::{
-    CalendarDayItem, OnThisDayItem, PageRowItem, SearchHitItem, SidebarPageEntry, TagRowItem,
-    TagTreeDisplayRow, TagTreeStore,
+    CalendarDayItem, OnThisDayItem, PageContextMenu, PageRowItem, PendingDangerAction,
+    SearchHitItem, SidebarPageEntry, TagRowItem, TagTreeDisplayRow, TagTreeStore,
 };
 
 const MAX_RECENT_PAGES: usize = 8;
@@ -81,6 +81,12 @@ pub struct AppState {
 
     #[observe]
     pub pending_refactor: Option<(RefactorAction, RefactorPreview)>,
+    #[observe]
+    pub page_context_menu: Option<PageContextMenu>,
+    context_menu_seq: u64,
+    #[observe]
+    pub pending_danger: Option<PendingDangerAction>,
+    pending_open_page_settings_for: Option<String>,
 
     #[observe]
     pub toast_visible: bool,
@@ -143,6 +149,10 @@ impl Default for AppState {
             cascade_children: true,
             keep_old_as_alias: true,
             pending_refactor: None,
+            page_context_menu: None,
+            context_menu_seq: 0,
+            pending_danger: None,
+            pending_open_page_settings_for: None,
             toast_visible: false,
             toast_message: String::new(),
             toast_tone: ToastTone::Info,
@@ -321,7 +331,14 @@ impl AppState {
             return;
         }
         let same_page = matches!(&self.active_page, Some(cur) if cur.page.name == view.page.name);
-        if !same_page {
+        let want_settings = self
+            .pending_open_page_settings_for
+            .as_deref()
+            .is_some_and(|name| name == view.page.name);
+        if want_settings {
+            self.pending_open_page_settings_for = None;
+            self.page_settings_open = true;
+        } else if !same_page {
             self.page_settings_open = false;
         }
         self.missing_page_name = None;
@@ -587,6 +604,126 @@ impl AppState {
 
     pub fn clear_pending_refactor(&mut self) {
         self.pending_refactor = None;
+    }
+
+    pub fn open_page_context_menu(
+        &mut self,
+        page_name: String,
+        anchor_x: Fixed,
+        anchor_y: Fixed,
+        from_recent: bool,
+    ) {
+        self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
+        self.page_context_menu = Some(PageContextMenu {
+            menu_seq: self.context_menu_seq,
+            page_name,
+            anchor_x,
+            anchor_y,
+            from_recent,
+        });
+    }
+
+    pub fn close_page_context_menu(&mut self) {
+        self.page_context_menu = None;
+    }
+
+    pub fn open_page_settings_for(&mut self, page_name: &str) {
+        let trimmed = page_name.trim().to_string();
+        if self
+            .active_page
+            .as_ref()
+            .is_some_and(|v| v.page.name == trimmed && v.page.id > 0)
+        {
+            self.page_settings_open = true;
+            self.pending_open_page_settings_for = None;
+        } else {
+            self.pending_open_page_settings_for = Some(trimmed);
+        }
+    }
+
+    pub fn remove_recent_page(&mut self, page_name: &str) {
+        self.recent_pages.retain(|entry| entry.page_name != page_name);
+    }
+
+    /// Look up live metadata `(page_id, pinned, aliases, block_count, backlink_count)` for `page_name`.
+    pub fn find_page_meta(&self, page_name: &str) -> Option<(i64, bool, Vec<String>, usize, usize)> {
+        let trimmed = page_name.trim();
+        if let Some(view) = self.active_page.as_ref().filter(|v| v.page.name == trimmed && v.page.id > 0) {
+            return Some((
+                view.page.id,
+                view.page.pinned,
+                view.page.aliases.clone(),
+                view.blocks.len(),
+                view.backlinks.len(),
+            ));
+        }
+        (0..self.all_pages.len())
+            .filter_map(|i| self.all_pages.get(i))
+            .find(|p| p.page_name() == trimmed && p.page_id() > 0)
+            .map(|p| {
+                (
+                    p.page_id(),
+                    p.pinned(),
+                    p.aliases(),
+                    p.block_count(),
+                    p.backlink_count(),
+                )
+            })
+    }
+
+    pub fn request_delete_page(&mut self, page_name: &str) {
+        self.page_context_menu = None;
+        if let Some((page_id, _, _, block_count, backlink_count)) = self.find_page_meta(page_name) {
+            self.pending_danger = Some(PendingDangerAction::DeletePage {
+                page_id,
+                page_name: page_name.trim().to_string(),
+                block_count,
+                backlink_count,
+            });
+        }
+    }
+
+    pub fn request_clear_all_data(&mut self) {
+        self.page_context_menu = None;
+        self.pending_danger = Some(PendingDangerAction::ClearAllData {
+            page_count: self.all_pages_len,
+        });
+    }
+
+    pub fn clear_pending_danger(&mut self) {
+        self.pending_danger = None;
+    }
+
+    pub fn on_page_deleted(&mut self, page_id: i64, page_name: &str) {
+        self.page_context_menu = None;
+        self.pending_danger = None;
+        self.recent_pages.retain(|e| e.page_name != page_name);
+        self.pinned_pages.retain(|e| e.page_name != page_name);
+        if self
+            .active_page
+            .as_ref()
+            .is_some_and(|v| v.page.id == page_id || v.page.name == page_name)
+        {
+            self.active_page = None;
+            self.page_settings_open = false;
+        }
+        if self.missing_page_name.as_deref() == Some(page_name) {
+            self.missing_page_name = None;
+        }
+    }
+
+    pub fn on_all_data_cleared(&mut self) {
+        self.page_context_menu = None;
+        self.pending_danger = None;
+        self.pending_refactor = None;
+        self.active_page = None;
+        self.missing_page_name = None;
+        self.page_settings_open = false;
+        self.recent_pages.clear();
+        self.pinned_pages.clear();
+        self.recent_refactors.clear();
+        self.search_hits.clear();
+        self.search_hits_len = 0;
     }
 
     pub fn show_toast(

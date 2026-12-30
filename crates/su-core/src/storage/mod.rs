@@ -5,14 +5,15 @@ mod page_queries;
 mod refactor;
 mod search_queries;
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::model::{Block, BlockDirection, now_millis, parse_journal_day_name};
+use crate::model::{Block, BlockDirection, DeleteMode, now_millis, parse_journal_day_name};
 use crate::parser::parse_markdown_blocks;
-use crate::refactor::RefactorError;
+use crate::refactor::{RefactorError, apply_patches, compute_delete_patches};
 use crate::storage::links::{
     cleanup_implicit_orphans, fetch_linked_page_ids, resolve_or_create_page, sync_block_links,
 };
@@ -294,6 +295,121 @@ impl SuStorage {
         let page_name = delete_block_tx(&tx, block_id)?;
         tx.commit()?;
         Ok(page_name)
+    }
+
+    /// Permanently delete a page and its own blocks, unwrapping incoming links from
+    /// other pages into plain text so future edits keep the page deleted.
+    pub fn delete_page(&mut self, page_id: i64) -> Result<(String, usize, usize), RefactorError> {
+        let now = now_millis();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let Some(page_name) = tx
+            .query_row(
+                "SELECT name FROM pages WHERE id = ?1",
+                params![page_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Err(RefactorError::PageNotFound(page_id));
+        };
+
+        let mut matched_targets = HashSet::new();
+        matched_targets.insert(page_name.clone());
+        {
+            let mut stmt = tx.prepare("SELECT alias FROM page_aliases WHERE page_id = ?1")?;
+            let aliases = stmt.query_map(params![page_id], |r| r.get::<_, String>(0))?;
+            for alias in aliases {
+                matched_targets.insert(alias?);
+            }
+        }
+
+        // 1. Unwrap incoming links in blocks belonging to other pages.
+        let incoming_blocks: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT b.id, b.content
+                 FROM blocks b
+                 INNER JOIN block_links l ON l.block_id = b.id
+                 WHERE l.target_page_id = ?1 AND b.page_id != ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![page_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+
+        let mut unwrapped_links = 0usize;
+        for (block_id, old_content) in incoming_blocks {
+            let patches =
+                compute_delete_patches(&old_content, &matched_targets, DeleteMode::UnwrapText);
+            if patches.is_empty() {
+                continue;
+            }
+            unwrapped_links += patches.len();
+            let new_content = apply_patches(&old_content, patches)?;
+            fts_delete(&tx, block_id, &old_content)?;
+            tx.execute(
+                "UPDATE blocks SET content = ?1, updated_at = ?2 WHERE id = ?3",
+                params![&new_content, now, block_id],
+            )?;
+            fts_insert(&tx, block_id, &new_content)?;
+            sync_block_links(&tx, block_id, &new_content, now)?;
+        }
+
+        // 2. Delete all own blocks from FTS and collect linked targets for orphan cleanup.
+        let own_blocks: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, content FROM blocks WHERE page_id = ?1")?;
+            let rows = stmt
+                .query_map(params![page_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        let deleted_blocks = own_blocks.len();
+        let mut linked_targets = Vec::new();
+        for (block_id, content) in own_blocks {
+            linked_targets.extend(fetch_linked_page_ids(&tx, block_id)?);
+            fts_delete(&tx, block_id, &content)?;
+            tx.execute("DELETE FROM blocks WHERE id = ?1", params![block_id])?;
+        }
+
+        // 3. Delete the page itself (cascading aliases and remaining link rows).
+        tx.execute("DELETE FROM pages WHERE id = ?1", params![page_id])?;
+
+        // 4. Remove any implicit pages that became orphaned by deleting this page's blocks.
+        linked_targets.retain(|&id| id != page_id);
+        linked_targets.sort_unstable();
+        linked_targets.dedup();
+        cleanup_implicit_orphans(&tx, &linked_targets)?;
+
+        tx.commit()?;
+        Ok((page_name, deleted_blocks, unwrapped_links))
+    }
+
+    /// Remove all pages, blocks, aliases, links, FTS entries, and refactor history
+    /// to return the workspace to a clean empty state.
+    pub fn clear_all_data(&mut self) -> Result<(usize, usize), RefactorError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let deleted_pages: usize =
+            tx.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get::<_, i64>(0))? as usize;
+        let deleted_blocks: usize =
+            tx.query_row("SELECT COUNT(*) FROM blocks", [], |r| r.get::<_, i64>(0))? as usize;
+
+        tx.execute("DELETE FROM block_links", [])?;
+        tx.execute("DELETE FROM page_aliases", [])?;
+        tx.execute("DELETE FROM blocks", [])?;
+        tx.execute("DELETE FROM pages", [])?;
+        tx.execute("DELETE FROM refactor_log", [])?;
+        tx.execute(
+            "INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')",
+            [],
+        )?;
+
+        tx.commit()?;
+        Ok((deleted_pages, deleted_blocks))
     }
 
     /// Reorder or move `block_id` into `target_page_name` right after `after_block_id`

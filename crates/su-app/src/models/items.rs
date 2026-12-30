@@ -47,6 +47,30 @@ pub struct TagTreeDisplayRow {
     pub expanded: bool,
 }
 
+/// Anchored right-click context menu target for a sidebar or directory page entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageContextMenu {
+    pub menu_seq: u64,
+    pub page_name: String,
+    pub anchor_x: Fixed,
+    pub anchor_y: Fixed,
+    pub from_recent: bool,
+}
+
+/// Destructive workspace or page action awaiting explicit user confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingDangerAction {
+    DeletePage {
+        page_id: i64,
+        page_name: String,
+        block_count: usize,
+        backlink_count: usize,
+    },
+    ClearAllData {
+        page_count: usize,
+    },
+}
+
 /// Fixed-height card item for FTS5 search results (`LazyList`).
 #[model]
 #[derive(Clone)]
@@ -97,6 +121,7 @@ pub struct PageRowItem {
     pub has_hashtag: bool,
     #[observe]
     pub has_wikilink: bool,
+    pub aliases: Vec<String>,
 }
 
 #[model]
@@ -111,11 +136,16 @@ impl PageRowItem {
             pinned: p.pinned,
             has_hashtag: p.has_hashtag,
             has_wikilink: p.has_wikilink,
+            aliases: p.aliases,
         }
     }
 
     pub fn page_id(&self) -> i64 {
         self.page_id
+    }
+
+    pub fn aliases(&self) -> Vec<String> {
+        self.aliases.clone()
     }
 }
 

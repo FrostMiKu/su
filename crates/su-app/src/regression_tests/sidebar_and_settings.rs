@@ -344,3 +344,199 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::prelude::*;
+    use mirui::surface::InputEvent;
+
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state.all_pages_len() >= 5 && !h.state.pinned_pages().is_empty()
+    }));
+    h.state.dismiss_toast();
+    h.app.try_step().expect("settle initial layout");
+    h.app.render().expect("render initial sidebar");
+
+    // Locate the pinned "老王" row inside the left sidebar (x < 210)
+    let pinned_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "老王")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .find(|r| r.x < Fixed::from_int(210))
+        .expect("pinned 老王 row visible in sidebar");
+
+    let cx = pinned_rect.x + pinned_rect.w / 2;
+    let cy = pinned_rect.y + pinned_rect.h / 2;
+
+    // 1. Primary left-click still opens the page normally (PointerDown returns false on Primary)
+    super::mouse_click(&mut h.app, cx, cy);
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.nav.top() == Some(Route::Page("老王".to_string()))
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.page.name == "老王")
+        }),
+        "left-clicking sidebar page row must open page"
+    );
+    h.app.try_step().expect("layout opened page");
+
+    // 2. Secondary right-click opens the anchored context menu popover without stealing route
+    h.app.send_input(InputEvent::PointerDown {
+        x: cx,
+        y: cy,
+        button: PointerButton::Secondary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    h.app.try_step().expect("right-click pointer down");
+    h.app.send_input(InputEvent::PointerUp {
+        x: cx,
+        y: cy,
+        button: PointerButton::Secondary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    h.app.try_step().expect("right-click pointer up");
+
+    let ctx_menu = h
+        .state
+        .page_context_menu()
+        .expect("right-click must open sidebar page context menu");
+    assert_eq!(ctx_menu.page_name, "老王");
+
+    // 3. Click "删除页面" inside context menu -> opens confirmation dialog
+    let delete_menu_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "删除页面")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .next()
+        .expect("删除页面 menu item rendered");
+    super::mouse_click(
+        &mut h.app,
+        delete_menu_rect.x + delete_menu_rect.w / 2,
+        delete_menu_rect.y + delete_menu_rect.h / 2,
+    );
+    h.app.try_step().expect("open delete page confirm dialog");
+    assert!(
+        matches!(
+            h.state.pending_danger(),
+            Some(crate::models::PendingDangerAction::DeletePage { ref page_name, .. })
+                if page_name == "老王"
+        ),
+        "clicking 删除页面 must open confirmation dialog"
+    );
+
+    // 4. Confirm deletion -> deletes page, pops deleted Route::Page("老王"), clears sidebar entry
+    let confirm_delete_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "确认删除")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .next()
+        .expect("确认删除 button rendered");
+    super::mouse_click(
+        &mut h.app,
+        confirm_delete_rect.x + confirm_delete_rect.w / 2,
+        confirm_delete_rect.y + confirm_delete_rect.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.nav.top() != Some(Route::Page("老王".to_string()))
+                && !h
+                    .state
+                    .pinned_pages()
+                    .iter()
+                    .any(|p| p.page_name == "老王")
+                && !h
+                    .state
+                    .recent_pages()
+                    .iter()
+                    .any(|p| p.page_name == "老王")
+        }),
+        "confirming DeletePage must remove page and leave deleted route"
+    );
+
+    // 5. Open Settings -> Data & Export -> scroll to 清空全部数据 -> 确认清空 wipes all mock data
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Settings);
+    h.state.set_settings_tab(2);
+    h.app.try_step().expect("layout data settings tab");
+    h.app.send_input(InputEvent::Wheel {
+        dx: Fixed::ZERO,
+        dy: Fixed::from_int(-240),
+        x: Fixed::from_int(500),
+        y: Fixed::from_int(300),
+    });
+    h.app.try_step().expect("scroll data settings tab to bottom");
+
+    // Pick the right-hand danger button (largest x) and map its layout rect into screen coords
+    let scroll_y = h
+        .app
+        .world
+        .query::<mirui::input::event::scroll::ScrollOffset>()
+        .iter()
+        .filter_map(|(ent, offset)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.x >= Fixed::from_int(210))
+                .map(|_| offset.y)
+        })
+        .find(|y| *y > Fixed::ZERO)
+        .unwrap_or(Fixed::ZERO);
+    let clear_btn_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "清空全部数据")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .max_by_key(|r| r.x.to_bits())
+        .expect("清空全部数据 button rendered in Settings");
+    super::mouse_click(
+        &mut h.app,
+        clear_btn_rect.x + clear_btn_rect.w / 2,
+        clear_btn_rect.y - scroll_y + clear_btn_rect.h / 2,
+    );
+    h.app.try_step().expect("open clear all confirm dialog");
+    assert!(matches!(
+        h.state.pending_danger(),
+        Some(crate::models::PendingDangerAction::ClearAllData { .. })
+    ));
+
+    let confirm_clear_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "确认清空")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .next()
+        .expect("确认清空 button rendered");
+    super::mouse_click(
+        &mut h.app,
+        confirm_clear_rect.x + confirm_clear_rect.w / 2,
+        confirm_clear_rect.y + confirm_clear_rect.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.state.total_journal_blocks() == 0
+                && h.state.pinned_pages().is_empty()
+                && h.state.recent_pages().is_empty()
+        }),
+        "confirming ClearAllData must reset workspace to clean empty state"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

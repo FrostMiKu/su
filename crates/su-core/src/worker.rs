@@ -205,6 +205,32 @@ fn handle_cmd(
                 Err(e) => send_err(event_tx, e),
             }
         }
+        CoreCmd::DeletePage { page_id } => match storage.delete_page(page_id) {
+            Ok((page_name, deleted_blocks, unwrapped_links)) => {
+                let _ = event_tx.send(CoreEvent::PageDeleted {
+                    page_id,
+                    page_name,
+                    deleted_blocks,
+                    unwrapped_links,
+                });
+                emit_journal_refresh(storage, state, event_tx);
+                emit_sidebar(storage, today_journal_day(), event_tx);
+            }
+            Err(e) => send_err(event_tx, e),
+        },
+        CoreCmd::ClearAllData => match storage.clear_all_data() {
+            Ok((deleted_pages, deleted_blocks)) => {
+                state.loaded_journal_days.clear();
+                state.completed_edits.clear();
+                let _ = event_tx.send(CoreEvent::AllDataCleared {
+                    deleted_pages,
+                    deleted_blocks,
+                });
+                emit_journal_refresh(storage, state, event_tx);
+                emit_sidebar(storage, today_journal_day(), event_tx);
+            }
+            Err(e) => send_err(event_tx, e),
+        },
         CoreCmd::CreateBlock {
             page_name,
             after_block_id,

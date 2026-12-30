@@ -19,7 +19,10 @@ use crate::bridge::{
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::journal::journal_page;
-use crate::views::overlays::{refactor_modal_card, suggest_popover_card, toast_banner};
+use crate::views::overlays::{
+    danger_confirm_modal, page_context_menu_popover, refactor_modal_card, suggest_popover_card,
+    toast_banner,
+};
 use crate::views::page::page_detail_view;
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::settings::settings_page;
@@ -164,8 +167,26 @@ pub fn app_shell(
                     suggest.clone(),
                 )
             }
+            walk ${ state.page_context_menu().into_iter().collect::<Vec<_>>() } with menu by menu.menu_seq {
+                page_context_menu_popover(
+                    menu,
+                    bus.clone(),
+                    state.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                    nav.clone(),
+                )
+            }
             if ${ state.pending_refactor().is_some() } {
                 refactor_modal_card(bus.clone(), state.clone())
+            }
+            if ${ state.pending_danger().is_some() } {
+                danger_confirm_modal(
+                    bus.clone(),
+                    state.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                )
             }
             if ${ state.toast_visible() } {
                 toast_banner(bus.clone(), state.clone())

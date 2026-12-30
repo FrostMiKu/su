@@ -6,7 +6,7 @@ use crate::bridge::CoreBus;
 use crate::models::AppState;
 use crate::theme::tokens;
 use crate::views::settings::{setting_label_pair, settings_card_header};
-use crate::views::styles::{PRIMARY_BTN, SETTINGS_CARD, SUBTLE_BTN};
+use crate::views::styles::{DANGER_BTN, PRIMARY_BTN, SETTINGS_CARD, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Data & Export tab:
@@ -107,6 +107,27 @@ pub fn data_settings_tab(
                         size: ButtonSize::Compact
                     ) on Tap {
                         bus.send(CoreCmd::SeedDemoData);
+                    }
+                }
+
+                Divider (color: tokens::HAIRLINE)
+
+                Row (
+                    width: Dimension::FULL,
+                    gap: 14,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) [PointerFocus::Preserve] {
+                    setting_label_pair(
+                        "清空全部数据",
+                        "清空示例笔记与当前工作区中的全部页面和正文块，回到空白状态正式开始记录"
+                    )
+                    Button (
+                        text: "清空全部数据",
+                        style: DANGER_BTN,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        state.request_clear_all_data();
                     }
                 }
             }

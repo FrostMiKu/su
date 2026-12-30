@@ -167,6 +167,28 @@ pub fn page_refactor_panel(
                     }
                 }
             }
+
+            Divider (color: tokens::HAIRLINE)
+
+            Row (
+                width: Dimension::FULL,
+                justify: JustifyContent::SpaceBetween,
+                align: AlignItems::Center,
+                gap: 10
+            ) {
+                Text (
+                    "删除此页面及其中全部正文块（其他页面的引用会转为普通文字）",
+                    grow: 1.0,
+                    font_size: 12,
+                    text_color: tokens::TEXT_FAINT,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Button (text: "删除此页面", style: DANGER_BTN, size: ButtonSize::Compact) on Tap {
+                    if let Some(view) = state.active_page() {
+                        state.request_delete_page(&view.page.name);
+                    }
+                }
+            }
         }
     }
 }

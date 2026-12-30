@@ -1,3 +1,4 @@
+use mirui::input::event::input::{PointerButton, PointerDown};
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::lazy_list::CreateCell;
@@ -276,11 +277,7 @@ fn page_directory_row(
             bg_color: tokens::CARD_BG,
             border: (tokens::HAIRLINE, 1),
             border_radius: 8
-        ) on Tap {
-            if let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
-                open_page(&bus, &nav, &editor, &suggest, p.page_name());
-            }
-        } {
+        ) {
             Row (width: Dimension::Auto, grow: 1, gap: 8, align: AlignItems::Center) {
                 LucideIcon (
                     frame: 13,
@@ -342,6 +339,19 @@ fn page_directory_row(
                 text_color: tokens::TEXT_FAINT,
                 paragraph: ParagraphStyle::label_end().with_overflow(TextOverflow::Ellipsis)
             )
-        }
+        } on Tap {
+            if let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                open_page(&bus, &nav, &editor, &suggest, p.page_name());
+            }
+        } on PointerDown(|ev: event!(PointerDown)| {
+            if ev.button == PointerButton::Secondary
+                && let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id))
+            {
+                state.open_page_context_menu(p.page_name(), ev.x, ev.y, false);
+                true
+            } else {
+                false
+            }
+        })
     }
 }

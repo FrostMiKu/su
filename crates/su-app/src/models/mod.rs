@@ -7,7 +7,10 @@ mod trigger;
 #[cfg(test)]
 pub use editor::AUTOSAVE_DEBOUNCE_MS;
 pub use editor::{ActiveEditor, ActiveEditorHandle, LinkSuggest, LinkSuggestHandle};
-pub use items::{NAV_PATH_CAPACITY, Route, SidebarPageEntry, TagTreeDisplayRow};
+pub use items::{
+    NAV_PATH_CAPACITY, PageContextMenu, PendingDangerAction, Route, SidebarPageEntry,
+    TagTreeDisplayRow,
+};
 pub use prefs::{
     JOURNAL_DAYS_PRESETS, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs, UiPrefsHandle,
 };

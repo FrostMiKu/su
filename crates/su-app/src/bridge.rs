@@ -367,6 +367,59 @@ pub(crate) fn apply_core_event(
                 3500,
             );
         }
+        CoreEvent::PageDeleted {
+            page_id,
+            page_name,
+            deleted_blocks,
+            unwrapped_links,
+        } => {
+            state.on_page_deleted(page_id, &page_name);
+            let viewing_deleted = expected_page_name(nav).as_deref() == Some(page_name.as_str());
+            if viewing_deleted {
+                editor.exit_inline_edit();
+                suggest.close();
+                let _ = nav.pop();
+                let next_target = expected_page_name(nav);
+                state.sync_active_page_with_route(next_target.as_deref());
+                if let Some(next_page) = next_target {
+                    bus.send(CoreCmd::LoadPage {
+                        page_name: next_page,
+                    });
+                }
+            } else if let Some(current_page) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: current_page,
+                });
+            }
+            let detail = match (deleted_blocks, unwrapped_links) {
+                (0, 0) => format!("已删除页面「{page_name}」"),
+                (b, 0) => format!("已删除页面「{page_name}」（共移除 {b} 条正文）"),
+                (0, l) => format!("已删除页面「{page_name}」（已将 {l} 处引用转为普通文字）"),
+                (b, l) => format!(
+                    "已删除页面「{page_name}」（移除 {b} 条正文，{l} 处引用转为普通文字）"
+                ),
+            };
+            state.show_toast(ToastTone::Success, detail, None, 4000);
+        }
+        CoreEvent::AllDataCleared {
+            deleted_pages,
+            deleted_blocks,
+        } => {
+            editor.exit_inline_edit();
+            suggest.close();
+            state.on_all_data_cleared();
+            if expected_page_name(nav).is_some() {
+                let _ = nav.clear();
+            }
+            state.show_toast(
+                ToastTone::Success,
+                format!(
+                    "已清空 {deleted_pages} 个页面与 {deleted_blocks} 条笔记，现在可以正式开始记录"
+                ),
+                None,
+                4000,
+            );
+        }
         CoreEvent::Error { message } => {
             editor.clear_pending_trailing_create();
             state.show_toast(ToastTone::Error, message, None, 4500);

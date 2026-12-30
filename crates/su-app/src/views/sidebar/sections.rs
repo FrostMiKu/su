@@ -1,3 +1,4 @@
+use mirui::input::event::input::{PointerButton, PointerDown};
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, TextOverflow};
@@ -73,7 +74,9 @@ pub fn favorites_section(
                                 sidebar_page_row(
                                     entry,
                                     SidebarEntryIcon::Star,
+                                    false,
                                     bus.clone(),
+                                    state.clone(),
                                     editor.clone(),
                                     suggest.clone(),
                                     nav.clone(),
@@ -142,7 +145,9 @@ pub fn recent_section(
                                 sidebar_page_row(
                                     entry,
                                     SidebarEntryIcon::Semantic,
+                                    true,
                                     bus.clone(),
+                                    state.clone(),
                                     editor.clone(),
                                     suggest.clone(),
                                     nav.clone(),
@@ -246,15 +251,19 @@ fn sidebar_section_hint(text: &'static str) -> Entity {
 }
 
 #[compose]
+#[allow(clippy::too_many_arguments)]
 fn sidebar_page_row(
     entry: SidebarPageEntry,
     icon_mode: SidebarEntryIcon,
+    from_recent: bool,
     bus: model!(CoreBus),
+    state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let target_name = entry.page_name.clone();
+    let context_name = entry.page_name.clone();
     let display_name = match icon_mode {
         SidebarEntryIcon::Star if entry.has_hashtag && !entry.has_wikilink => {
             format!("#{}", entry.page_name)
@@ -300,9 +309,7 @@ fn sidebar_page_row(
                     tokens::SIDEBAR
                 }
             }
-        ) on Tap {
-            open_page(&bus, &nav, &editor, &suggest, target_name.clone());
-        } {
+        ) {
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                 View (frame: 13, shrink: 0) [
                     LucideIcon::new(icon, icon_color)
@@ -321,7 +328,16 @@ fn sidebar_page_row(
                     paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
                 )
             }
-        }
+        } on Tap {
+            open_page(&bus, &nav, &editor, &suggest, target_name.clone());
+        } on PointerDown(|ev: event!(PointerDown)| {
+            if ev.button == PointerButton::Secondary {
+                state.open_page_context_menu(context_name.clone(), ev.x, ev.y, from_recent);
+                true
+            } else {
+                false
+            }
+        })
     }
 }
 
@@ -339,6 +355,7 @@ fn sidebar_tag_row(
     let has_children = row.has_children;
     let expanded = row.expanded;
     let full_path = row.full_path.clone();
+    let context_path = row.full_path.clone();
     let active_bg_path = row.full_path.clone();
     let active_fg_path = row.full_path.clone();
     let label = format!("#{}", row.segment);
@@ -394,9 +411,7 @@ fn sidebar_tag_row(
                         tokens::SIDEBAR
                     }
                 }
-            ) on Tap {
-                open_page(&bus, &nav, &editor, &suggest, full_path.clone());
-            } {
+            ) {
                 Text (
                     label,
                     grow: 1,
@@ -417,7 +432,16 @@ fn sidebar_tag_row(
                     text_color: tokens::TEXT_FAINT,
                     paragraph: ParagraphStyle::label_end()
                 )
-            }
+            } on Tap {
+                open_page(&bus, &nav, &editor, &suggest, full_path.clone());
+            } on PointerDown(|ev: event!(PointerDown)| {
+                if ev.button == PointerButton::Secondary {
+                    state.open_page_context_menu(context_path.clone(), ev.x, ev.y, false);
+                    true
+                } else {
+                    false
+                }
+            })
         }
     }
 }

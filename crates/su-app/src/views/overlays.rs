@@ -1,10 +1,13 @@
 use mirui::prelude::*;
+use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::CoreCmd;
 
-use crate::bridge::{CoreBus, accept_suggest_candidate};
-use crate::models::{ActiveEditor, AppState, LinkSuggest};
+use crate::bridge::{CoreBus, accept_suggest_candidate, flush_and_exit_editor, open_page};
+use crate::models::{
+    ActiveEditor, AppState, LinkSuggest, PageContextMenu, PendingDangerAction, Route,
+};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, DANGER_BTN, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
@@ -344,6 +347,328 @@ pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
                         ]
                     }
                 }
+        }
+    }
+}
+
+/// Anchored right-click context menu for sidebar and page directory items.
+#[compose]
+pub fn page_context_menu_popover(
+    menu: PageContextMenu,
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    nav: model!(NavigationPath<Route>),
+) -> Entity {
+    let page_name = menu.page_name.clone();
+    let meta = state.find_page_meta(&page_name);
+    let is_pinned = meta.as_ref().is_some_and(|(_, pinned, _, _, _)| *pinned);
+    let can_delete = meta.is_some();
+
+    let open_name = page_name.clone();
+    let pin_name = page_name.clone();
+    let recent_name = page_name.clone();
+    let manage_name = page_name.clone();
+    let delete_name = page_name.clone();
+
+    let popover = Popover::new(AnchorTarget::Point(Point {
+        x: menu.anchor_x,
+        y: menu.anchor_y,
+    }))
+    .with_placement(Placement::BottomStart)
+    .with_offset(Fixed::from_int(2))
+    .with_dismiss(DismissPolicy::ConsumeOutsideClick);
+
+    ui! {
+        Column (
+            id: "su_page_context_menu",
+            width: 196,
+            padding: (6, 6),
+            gap: 2,
+            bg_color: tokens::CANVAS,
+            border: (ColorToken::Outline, 1),
+            border_radius: 9
+        ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
+            state.close_page_context_menu();
+        } {
+            Button (
+                width: Dimension::FULL,
+                height: 30,
+                padding: (8, 4),
+                justify: JustifyContent::FlexStart,
+                align: AlignItems::Center,
+                border_radius: 6,
+                size: ButtonSize::Custom,
+                normal_color: tokens::CANVAS,
+                pressed_color: tokens::CARD_BG
+            ) [PointerFocus::Preserve] on Tap {
+                state.close_page_context_menu();
+                open_page(&bus, &nav, &editor, &suggest, open_name.clone());
+            } {
+                Row (gap: 8, align: AlignItems::Center) {
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(Lucide::FileText, ColorToken::OnSurfaceVariant)
+                    ]
+                    Text (
+                        "打开页面",
+                        font_size: 12,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                }
+            }
+
+            if can_delete {
+                Button (
+                    width: Dimension::FULL,
+                    height: 30,
+                    padding: (8, 4),
+                    justify: JustifyContent::FlexStart,
+                    align: AlignItems::Center,
+                    border_radius: 6,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::CARD_BG
+                ) [PointerFocus::Preserve] on Tap {
+                    state.close_page_context_menu();
+                    if let Some((page_id, pinned, aliases, _, _)) = state.find_page_meta(&pin_name) {
+                        bus.send(CoreCmd::UpdatePageMeta {
+                            page_id,
+                            pinned: !pinned,
+                            aliases,
+                        });
+                    }
+                } {
+                    Row (gap: 8, align: AlignItems::Center) {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(
+                                Lucide::Star,
+                                if is_pinned {
+                                    ThemedColor::from(ColorToken::Tertiary)
+                                } else {
+                                    ThemedColor::from(ColorToken::OnSurfaceVariant)
+                                },
+                            )
+                        ]
+                        Text (
+                            if is_pinned { "取消置顶" } else { "置顶页面" },
+                            font_size: 12,
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+                }
+            }
+
+            if menu.from_recent {
+                Button (
+                    width: Dimension::FULL,
+                    height: 30,
+                    padding: (8, 4),
+                    justify: JustifyContent::FlexStart,
+                    align: AlignItems::Center,
+                    border_radius: 6,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::CARD_BG
+                ) [PointerFocus::Preserve] on Tap {
+                    state.close_page_context_menu();
+                    state.remove_recent_page(&recent_name);
+                } {
+                    Row (gap: 8, align: AlignItems::Center) {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::X, ColorToken::OnSurfaceVariant)
+                        ]
+                        Text (
+                            "从最近访问移除",
+                            font_size: 12,
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+                }
+            }
+
+            if can_delete {
+                Button (
+                    width: Dimension::FULL,
+                    height: 30,
+                    padding: (8, 4),
+                    justify: JustifyContent::FlexStart,
+                    align: AlignItems::Center,
+                    border_radius: 6,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::CARD_BG
+                ) [PointerFocus::Preserve] on Tap {
+                    state.close_page_context_menu();
+                    state.open_page_settings_for(&manage_name);
+                    open_page(&bus, &nav, &editor, &suggest, manage_name.clone());
+                } {
+                    Row (gap: 8, align: AlignItems::Center) {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Settings, ColorToken::OnSurfaceVariant)
+                        ]
+                        Text (
+                            "页面管理与重命名",
+                            font_size: 12,
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+                }
+            }
+
+            if can_delete {
+                Divider (color: tokens::HAIRLINE)
+            }
+
+            if can_delete {
+                Button (
+                    width: Dimension::FULL,
+                    height: 30,
+                    padding: (8, 4),
+                    justify: JustifyContent::FlexStart,
+                    align: AlignItems::Center,
+                    border_radius: 6,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::CARD_BG
+                ) [PointerFocus::Preserve] on Tap {
+                    state.request_delete_page(&delete_name);
+                } {
+                    Row (gap: 8, align: AlignItems::Center) {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Trash2, ColorToken::Error)
+                        ]
+                        Text (
+                            "删除页面",
+                            font_size: 12,
+                            text_color: ColorToken::Error,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Confirmation dialog for permanent workspace / page deletions (`DeletePage`, `ClearAllData`).
+#[compose]
+pub fn danger_confirm_modal(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+) -> Entity {
+    ui! {
+        View (
+            style: [StylePreset::OVERLAY, StylePreset::CENTER],
+            bg_color: Color::rgba(15, 20, 28, 128)
+        ) {
+            Column (
+                id: "su_danger_dialog",
+                width: 440,
+                padding: (22, 20),
+                gap: 14,
+                bg_color: tokens::CANVAS,
+                border: (ColorToken::Outline, 1),
+                border_radius: 12
+            ) {
+                Text (
+                    text: ${
+                        match state.pending_danger() {
+                            Some(PendingDangerAction::DeletePage { page_name, .. }) => {
+                                format!("删除页面「{page_name}」")
+                            }
+                            Some(PendingDangerAction::ClearAllData { .. }) => {
+                                "清空全部笔记数据".to_string()
+                            }
+                            None => String::new(),
+                        }
+                    },
+                    font_size: 18,
+                    text_color: ColorToken::OnSurface,
+                    paragraph: ParagraphStyle::label_start()
+                )
+
+                Text (
+                    text: ${
+                        match state.pending_danger() {
+                            Some(PendingDangerAction::DeletePage {
+                                page_name,
+                                block_count,
+                                backlink_count,
+                                ..
+                            }) => match (block_count, backlink_count) {
+                                (0, 0) => format!("确认删除空白页面「{page_name}」？"),
+                                (b, 0) => format!("将删除页面「{page_name}」及其中 {b} 条正文内容。"),
+                                (0, l) => format!(
+                                    "将删除页面「{page_name}」，并把其他页面中指向此页面的 {l} 处引用转为普通文字。"
+                                ),
+                                (b, l) => format!(
+                                    "将删除页面「{page_name}」及其中 {b} 条正文，并把其他页面中指向此页面的 {l} 处引用转为普通文字。"
+                                ),
+                            },
+                            Some(PendingDangerAction::ClearAllData { page_count }) => format!(
+                                "将清空当前工作区中的全部 {page_count} 个页面、笔记块、反向链接与历史记录，还原为空白工作区以便正式开始记录。"
+                            ),
+                            None => String::new(),
+                        }
+                    },
+                    width: Dimension::FULL,
+                    font_size: 14,
+                    text_color: ColorToken::OnSurface,
+                    paragraph: BODY_PARAGRAPH
+                )
+
+                Text (
+                    text: ${
+                        match state.pending_danger() {
+                            Some(PendingDangerAction::ClearAllData { .. }) => {
+                                "此操作立即生效；如需留存现有笔记，建议先点击「立即导出」备份 Markdown。"
+                            }
+                            _ => "此操作将直接生效，删除后原页面内容会从工作区移除。",
+                        }
+                    },
+                    width: Dimension::FULL,
+                    font_size: 12,
+                    text_color: tokens::TEXT_FAINT,
+                    paragraph: BODY_PARAGRAPH
+                )
+
+                Row (width: Dimension::FULL, justify: JustifyContent::FlexEnd, gap: 8) {
+                    Button (text: "取消", style: SUBTLE_BTN) on Tap {
+                        state.clear_pending_danger();
+                    }
+                    Button (
+                        text: ${
+                            match state.pending_danger() {
+                                Some(PendingDangerAction::ClearAllData { .. }) => "确认清空",
+                                _ => "确认删除",
+                            }
+                        },
+                        style: DANGER_BTN
+                    ) on Tap {
+                        if let Some(action) = state.pending_danger() {
+                            state.clear_pending_danger();
+                            match action {
+                                PendingDangerAction::DeletePage { page_id, .. } => {
+                                    flush_and_exit_editor(&bus, &editor, &suggest);
+                                    bus.send(CoreCmd::DeletePage { page_id });
+                                }
+                                PendingDangerAction::ClearAllData { .. } => {
+                                    editor.exit_inline_edit();
+                                    suggest.close();
+                                    bus.send(CoreCmd::ClearAllData);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
