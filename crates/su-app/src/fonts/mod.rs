@@ -1,7 +1,11 @@
+mod catalog;
+mod choice;
+
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
 use ab_glyph::{Font as AbFont, FontVec, PxScale, ScaleFont};
@@ -11,6 +15,10 @@ use mirui::render::font::{
     GlyphId, GlyphSurface, RasterGlyph,
 };
 use mirui::types::Fixed;
+
+use catalog::FontFileFace;
+pub use catalog::system_font_families;
+pub use choice::{FontChoice, FontRole};
 
 struct CachedGlyph {
     samples: Box<[u8]>,
@@ -38,6 +46,10 @@ pub struct SystemFontProvider {
 
 impl SystemFontProvider {
     pub fn from_file(path: &str, face_index: u32, face_id_raw: u64) -> Option<Self> {
+        Self::from_path(Path::new(path), face_index, face_id_raw)
+    }
+
+    pub fn from_path(path: &Path, face_index: u32, face_id_raw: u64) -> Option<Self> {
         let bytes = fs::read(path).ok()?;
         let font = FontVec::try_from_vec_and_index(bytes, face_index).ok()?;
         let upem = font.units_per_em().unwrap_or(1000.0).max(1.0);
@@ -202,37 +214,13 @@ fn load_first_available(
 pub const FONT_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.bold"));
 pub const FONT_BOLD_CJK: FontToken = FontToken::Custom(Cow::Borrowed("su.bold_cjk"));
 pub const FONT_ITALIC: FontToken = FontToken::Custom(Cow::Borrowed("su.italic"));
+pub const FONT_BODY_CJK: FontToken = FontToken::custom("su.body_cjk");
+pub const FONT_HEADING_CJK: FontToken = FontToken::custom("su.heading_cjk");
 
-pub const FONT_PRESET_SANS: u8 = 0;
-pub const FONT_PRESET_SERIF: u8 = 1;
-pub const FONT_PRESET_MONO: u8 = 2;
-pub const DEFAULT_FONT_PRESET: u8 = FONT_PRESET_SANS;
-
+/// Marks a MirUI node whose font stack changes with the corresponding preference.
+#[mirui::component]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FontPresetMeta {
-    pub id: u8,
-    pub label: &'static str,
-    pub subtitle: &'static str,
-}
-
-/// Curated editorial font presets shared by Settings UI, persistence, and runtime typography.
-pub const FONT_PRESETS: [FontPresetMeta; 3] = [
-    FontPresetMeta {
-        id: FONT_PRESET_SANS,
-        label: "无衬线",
-        subtitle: "现代清晰，适合日常记录",
-    },
-    FontPresetMeta {
-        id: FONT_PRESET_SERIF,
-        label: "衬线",
-        subtitle: "书卷阅读感，适合长文沉淀",
-    },
-    FontPresetMeta {
-        id: FONT_PRESET_MONO,
-        label: "等宽",
-        subtitle: "冷静克制，适合技术与大纲",
-    },
-];
+pub struct FontHost(pub FontRole);
 
 const TOKEN_SANS_REGULAR: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.regular"));
 const TOKEN_SANS_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.bold"));
@@ -250,18 +238,6 @@ const TOKEN_SERIF_CJK_BOLD: FontToken =
 const TOKEN_MONO_REGULAR: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.regular"));
 const TOKEN_MONO_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.bold"));
 const TOKEN_MONO_ITALIC: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.italic"));
-
-const SANS_BODY_FALLBACKS: &[FontToken] = &[TOKEN_SANS_CJK, FontToken::FALLBACK];
-const SANS_HEADING_FALLBACKS: &[FontToken] = &[TOKEN_SANS_CJK_BOLD, TOKEN_SANS_CJK, FontToken::FALLBACK];
-const SERIF_BODY_FALLBACKS: &[FontToken] = &[TOKEN_SERIF_CJK, TOKEN_SANS_CJK, FontToken::FALLBACK];
-const SERIF_HEADING_FALLBACKS: &[FontToken] = &[
-    TOKEN_SERIF_CJK_BOLD,
-    TOKEN_SERIF_CJK,
-    TOKEN_SANS_CJK_BOLD,
-    FontToken::FALLBACK,
-];
-const MONO_BODY_FALLBACKS: &[FontToken] = &[TOKEN_SANS_CJK, FontToken::FALLBACK];
-const MONO_HEADING_FALLBACKS: &[FontToken] = &[TOKEN_SANS_CJK_BOLD, TOKEN_SANS_CJK, FontToken::FALLBACK];
 
 const SANS_LATIN_CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/HelveticaNeue.ttc", 0),
@@ -389,95 +365,122 @@ const MONO_ITALIC_CANDIDATES: &[(&str, u32)] = &[
     ("C:\\Windows\\Fonts\\consolai.ttf", 0),
 ];
 
-pub fn clamp_font_preset(preset: u8) -> u8 {
-    preset.min((FONT_PRESETS.len() - 1) as u8)
+struct FaceTokens {
+    regular: FontToken,
+    bold: FontToken,
+    italic: FontToken,
+    cjk: FontToken,
+    cjk_bold: FontToken,
 }
 
-/// Inherited body `FontStack` for the chosen preset (used on root `app_shell` and Settings preview cards).
-pub fn body_font_stack(preset: u8) -> FontStack {
-    match clamp_font_preset(preset) {
-        FONT_PRESET_SERIF => {
-            FontStack::new(TOKEN_SERIF_REGULAR).with_fallbacks(Cow::Borrowed(SERIF_BODY_FALLBACKS))
+impl FontChoice {
+    fn tokens(self) -> FaceTokens {
+        match self {
+            Self::Sans => FaceTokens {
+                regular: TOKEN_SANS_REGULAR,
+                bold: TOKEN_SANS_BOLD,
+                italic: TOKEN_SANS_ITALIC,
+                cjk: TOKEN_SANS_CJK,
+                cjk_bold: TOKEN_SANS_CJK_BOLD,
+            },
+            Self::Serif => FaceTokens {
+                regular: TOKEN_SERIF_REGULAR,
+                bold: TOKEN_SERIF_BOLD,
+                italic: TOKEN_SERIF_ITALIC,
+                cjk: TOKEN_SERIF_CJK,
+                cjk_bold: TOKEN_SERIF_CJK_BOLD,
+            },
+            Self::Mono => FaceTokens {
+                regular: TOKEN_MONO_REGULAR,
+                bold: TOKEN_MONO_BOLD,
+                italic: TOKEN_MONO_ITALIC,
+                ..Self::Sans.tokens()
+            },
+            Self::System(family) => FaceTokens {
+                regular: custom_token(&family.regular),
+                bold: custom_token(family.bold.as_ref().unwrap_or(&family.regular)),
+                italic: custom_token(family.italic.as_ref().unwrap_or(&family.regular)),
+                ..Self::Sans.tokens()
+            },
         }
-        FONT_PRESET_MONO => {
-            FontStack::new(TOKEN_MONO_REGULAR).with_fallbacks(Cow::Borrowed(MONO_BODY_FALLBACKS))
+    }
+
+    /// Missing glyphs use this selection's own fallback, independent of the other roles.
+    pub fn stack(self, role: FontRole) -> FontStack {
+        let faces = self.tokens();
+        if role == FontRole::Heading {
+            FontStack::new(faces.bold)
+                .with_fallbacks(vec![faces.cjk_bold, faces.cjk, TOKEN_SANS_BOLD])
+        } else {
+            FontStack::new(faces.regular).with_fallbacks(vec![faces.cjk, TOKEN_SANS_REGULAR])
         }
-        _ => FontStack::new(TOKEN_SANS_REGULAR).with_fallbacks(Cow::Borrowed(SANS_BODY_FALLBACKS)),
+    }
+
+    /// Load only the faces used by this role. Rich text and native text use the same faces.
+    pub fn activate(self, manager: &FontManager, role: FontRole) {
+        if let Self::System(family) = self {
+            let regular = &family.regular;
+            let bold = family.bold.as_ref().unwrap_or(regular);
+            let italic = family.italic.as_ref().unwrap_or(regular);
+            let register = |face: &FontFileFace| {
+                let token = custom_token(face);
+                if manager.resident(token.cache_key()).is_none()
+                    && let Some(provider) = SystemFontProvider::from_path(
+                        &face.path, face.face_index, custom_face_id(face),
+                    )
+                {
+                    manager.add_resident(token, Font::from_provider(
+                        family.name.clone(), 16, Rc::new(provider),
+                    ));
+                }
+            };
+            match role {
+                FontRole::Ui => register(regular),
+                FontRole::Heading => register(bold),
+                FontRole::Body => {
+                    register(regular);
+                    register(bold);
+                    register(italic);
+                }
+            }
+        }
+
+        let bind = |alias: FontToken, source: FontToken| {
+            let font = manager.resolve(source.cache_key());
+            manager.add_static(alias, font.as_ref().clone());
+        };
+        let faces = self.tokens();
+        match role {
+            FontRole::Ui => {}
+            FontRole::Heading => {
+                bind(FontToken::Heading, faces.bold);
+                bind(FONT_HEADING_CJK, faces.cjk_bold);
+            }
+            FontRole::Body => {
+                bind(FontToken::Default, faces.regular);
+                bind(FONT_BOLD, faces.bold);
+                bind(FONT_ITALIC, faces.italic);
+                bind(FONT_BODY_CJK, faces.cjk);
+                bind(FONT_BOLD_CJK, faces.cjk_bold);
+            }
+        }
     }
 }
 
-/// True-bold heading `FontStack` for daily journal titles and page headings in the chosen preset.
-pub fn heading_font_stack(preset: u8) -> FontStack {
-    match clamp_font_preset(preset) {
-        FONT_PRESET_SERIF => {
-            FontStack::new(TOKEN_SERIF_BOLD).with_fallbacks(Cow::Borrowed(SERIF_HEADING_FALLBACKS))
-        }
-        FONT_PRESET_MONO => {
-            FontStack::new(TOKEN_MONO_BOLD).with_fallbacks(Cow::Borrowed(MONO_HEADING_FALLBACKS))
-        }
-        _ => FontStack::new(TOKEN_SANS_BOLD).with_fallbacks(Cow::Borrowed(SANS_HEADING_FALLBACKS)),
-    }
+fn custom_token(face: &FontFileFace) -> FontToken {
+    FontToken::dynamic(format!("su.custom.{:x}", custom_face_id(face)))
 }
 
-fn preset_tokens(preset: u8) -> (FontToken, FontToken, FontToken, FontToken, FontToken) {
-    match clamp_font_preset(preset) {
-        FONT_PRESET_SERIF => (
-            TOKEN_SERIF_REGULAR,
-            TOKEN_SERIF_BOLD,
-            TOKEN_SERIF_ITALIC,
-            TOKEN_SERIF_CJK,
-            TOKEN_SERIF_CJK_BOLD,
-        ),
-        FONT_PRESET_MONO => (
-            TOKEN_MONO_REGULAR,
-            TOKEN_MONO_BOLD,
-            TOKEN_MONO_ITALIC,
-            TOKEN_SANS_CJK,
-            TOKEN_SANS_CJK_BOLD,
-        ),
-        _ => (
-            TOKEN_SANS_REGULAR,
-            TOKEN_SANS_BOLD,
-            TOKEN_SANS_ITALIC,
-            TOKEN_SANS_CJK,
-            TOKEN_SANS_CJK_BOLD,
-        ),
+fn custom_face_id(face: &FontFileFace) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in face.path.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-}
-
-/// Switch active `FontToken::Default` / `FONT_BOLD` / `FONT_ITALIC` / `FontToken::FALLBACK` / `FONT_BOLD_CJK`
-/// registrations to match `preset`. Returns `true` when the active preset changed.
-pub fn sync_active_font_preset(manager: &FontManager, preset: u8) -> bool {
-    let (reg_tok, bold_tok, italic_tok, cjk_tok, cjk_bold_tok) = preset_tokens(preset);
-    let target_reg = manager.resolve(reg_tok.cache_key()).as_ref().clone();
-    let current_default_id = manager
-        .resolve(FontToken::Default.cache_key())
-        .provider()
-        .face_id();
-    let target_cjk = manager.resolve(cjk_tok.cache_key()).as_ref().clone();
-    let current_fallback_id = manager
-        .resolve(FontToken::FALLBACK.cache_key())
-        .provider()
-        .face_id();
-
-    if current_default_id == target_reg.provider().face_id()
-        && current_fallback_id == target_cjk.provider().face_id()
-    {
-        return false;
-    }
-
-    let target_bold = manager.resolve(bold_tok.cache_key()).as_ref().clone();
-    let target_italic = manager.resolve(italic_tok.cache_key()).as_ref().clone();
-    let target_cjk_bold = manager.resolve(cjk_bold_tok.cache_key()).as_ref().clone();
-
-    manager.set_fallback(target_reg.clone());
-    manager.add_static(FontToken::Default, target_reg);
-    manager.add_static(FontToken::Heading, target_bold.clone());
-    manager.add_static(FONT_BOLD, target_bold);
-    manager.add_static(FONT_ITALIC, target_italic);
-    manager.add_static(FontToken::FALLBACK, target_cjk);
-    manager.add_static(FONT_BOLD_CJK, target_cjk_bold);
-    true
+    hash ^= u64::from(face.face_index);
+    hash = hash.wrapping_mul(0x0100_0000_01b3);
+    // Keep custom face IDs in a disjoint namespace from built-in preset IDs (0x5355_xxxx).
+    (hash & 0x0000_FFFF_FFFF_FFFF) | 0x5356_0000_0000_0000
 }
 
 /// Build a `FontManager` with explicit static Latin + CJK fallback stack across macOS / Linux / Windows
@@ -503,18 +506,12 @@ pub fn build_font_manager() -> FontManager {
 
     let manager = FontManager::new(MaxSize::Unbound, sans_latin.clone());
 
-    // Default active tokens (Sans preset)
-    manager.add_static(FontToken::Default, sans_latin.clone());
-    manager.add_static(FontToken::Heading, sans_latin_bold.clone());
     manager.add_static(FontToken::Mono, mono_code);
-    manager.add_static(FONT_BOLD, sans_latin_bold.clone());
-    manager.add_static(FONT_ITALIC, sans_latin_italic.clone());
     if let Some(cjk) = sans_cjk.clone() {
         manager.add_static(FontToken::FALLBACK, cjk.clone());
         manager.add_static(TOKEN_SANS_CJK, cjk);
     }
     if let Some(cjk_bold) = sans_cjk_bold.clone() {
-        manager.add_static(FONT_BOLD_CJK, cjk_bold.clone());
         manager.add_static(TOKEN_SANS_CJK_BOLD, cjk_bold);
     }
 
@@ -564,5 +561,8 @@ pub fn build_font_manager() -> FontManager {
             .or(Some(sans_latin))
     });
 
+    for role in FontRole::ALL {
+        FontChoice::default().activate(&manager, role);
+    }
     manager
 }

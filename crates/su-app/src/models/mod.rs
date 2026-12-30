@@ -12,8 +12,11 @@ pub use items::{
     SidebarPageEntry, compose_subpage_name, page_leaf_heading, page_parent_breadcrumbs,
     relative_subpage_label,
 };
+#[cfg(test)]
+pub use prefs::DEFAULT_BODY_FONT_SIZE;
 pub use prefs::{
-    JOURNAL_DAYS_PRESETS, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs, UiPrefsHandle,
+    JOURNAL_DAYS_PRESETS, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs,
+    UiPrefsHandle,
 };
 pub use state::{AppState, AppStateHandle};
 pub use trigger::{completion_replace_end, detect_trigger, format_completion};

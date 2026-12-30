@@ -7,11 +7,12 @@ use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
-use mirui::ui::widgets::recipes::ToastTone;
+use mirui::ui::widgets::recipes::{PickerFilter, ToastTone};
 
+use crate::fonts::{FontChoice, FontRole, system_font_families};
 use crate::models::items::{
-    CalendarDayItem, OnThisDayItem, PageContextMenu, PageContextSource, PageRowItem,
-    PendingDangerAction, SearchHitItem, SidebarPageEntry,
+    CalendarDayItem, FontOptionItem, OnThisDayItem, PageContextMenu, PageContextSource,
+    PageRowItem, PendingDangerAction, SearchHitItem, SidebarPageEntry,
 };
 
 const MAX_RECENT_PAGES: usize = 8;
@@ -74,6 +75,13 @@ pub struct AppState {
     pub recent_refactors: Vec<RefactorLogEntry>,
     #[observe]
     pub settings_tab: u8,
+    #[observe]
+    pub font_picker_target: Option<(FontRole, Entity)>,
+    pub font_picker_items: model!(owned ModelList<FontOptionItem>),
+    #[observe]
+    pub font_picker_items_len: usize,
+    pub font_search_doc: model!(owned TextDocument),
+    pub last_font_search_revision: u64,
 
     pub page_aliases_doc: model!(owned TextDocument),
     pub rename_input_doc: model!(owned TextDocument),
@@ -120,6 +128,9 @@ impl Default for AppState {
         let mut subpage_input_doc = TextDocument::new();
         let _ = subpage_input_doc.set_capacity(256);
         subpage_input_doc.enable_history(HistoryLimits::EDITOR_DEFAULT);
+        let mut font_search_doc = TextDocument::new();
+        let _ = font_search_doc.set_capacity(256);
+        font_search_doc.enable_history(HistoryLimits::EDITOR_DEFAULT);
 
         Self {
             journal_days: Vec::new(),
@@ -152,6 +163,11 @@ impl Default for AppState {
             recent_pages: Vec::new(),
             recent_refactors: Vec::new(),
             settings_tab: 0,
+            font_picker_target: None,
+            font_picker_items: ModelList::new().into(),
+            font_picker_items_len: 0,
+            font_search_doc: font_search_doc.into(),
+            last_font_search_revision: 0,
             page_aliases_doc: page_aliases_doc.into(),
             rename_input_doc: rename_input_doc.into(),
             cascade_children: true,
@@ -453,6 +469,49 @@ impl AppState {
 
     pub fn set_settings_tab(&mut self, tab: u8) {
         self.settings_tab = tab.min(3);
+        if self.settings_tab != 0 {
+            self.font_picker_target = None;
+        }
+    }
+
+    pub fn toggle_font_picker(&mut self, role: FontRole, anchor: Entity) {
+        if self.font_picker_target.is_some_and(|(cur, _)| cur == role) {
+            self.font_picker_target = None;
+        } else {
+            let _ = self.font_search_doc.set_text("");
+            self.last_font_search_revision = self.font_search_doc.revision();
+            self.rebuild_font_picker_items("");
+            self.font_picker_target = Some((role, anchor));
+        }
+    }
+
+    pub fn close_font_picker(&mut self) {
+        self.font_picker_target = None;
+    }
+
+    pub fn last_font_search_revision(&self) -> u64 {
+        self.last_font_search_revision
+    }
+
+    pub fn sync_font_search_query(&mut self, rev: u64) {
+        self.last_font_search_revision = rev;
+        let query = self.font_search_doc.read(|s| s.trim().to_string());
+        self.rebuild_font_picker_items(&query);
+    }
+
+    fn rebuild_font_picker_items(&mut self, query: &str) {
+        let choices: Vec<_> = FontChoice::PRESETS
+            .into_iter()
+            .chain(system_font_families().iter().map(FontChoice::System))
+            .collect();
+        let mut picker = PickerFilter::with_capacity(choices.len());
+        picker.filter(query, choices.iter().map(|choice| choice.label()));
+        let models = picker
+            .matches()
+            .iter()
+            .map(|&(index, _)| FontOptionItem { choice: choices[index] })
+            .collect();
+        self.font_picker_items_len = replace_model_list(&mut self.font_picker_items, models);
     }
 
     pub fn apply_search_results(&mut self, request_id: u64, hits: Vec<SearchHit>) {

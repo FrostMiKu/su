@@ -7,6 +7,7 @@ use mirui::ui::widgets::{Placeholder, TextEditing};
 use su_core::model::{Block, CoreCmd};
 
 use crate::bridge::{CoreBus, InlineBlockEditor, flush_and_exit_editor};
+use crate::fonts::{FontHost, FontRole};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::views::markdown::markdown_blocks_view;
 use crate::widgets::block_editor::handle::{BLOCK_DRAG_GROUP, block_grip_handle};
@@ -54,8 +55,10 @@ pub fn block_row(
                         border_radius: 0,
                         focus_border_color: Color::rgba(0, 0, 0, 0),
                         cursor_color: ColorToken::Primary,
+                        font_stack: prefs.body_font_family().stack(FontRole::Body),
                         font_size: ${ prefs.body_font_size() }
                     ) [
+                        FontHost(FontRole::Body),
                         InlineBlockEditor(block_id),
                         TextEditing::new(editor.edit_draft()),
                         TextInputCaret::new(),

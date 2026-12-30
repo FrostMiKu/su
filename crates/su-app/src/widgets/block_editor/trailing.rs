@@ -3,6 +3,7 @@ use mirui::ui::widgets::ParagraphStyle;
 use su_core::model::Block;
 
 use crate::bridge::{CoreBus, activate_trailing_node};
+use crate::fonts::{FontHost, FontRole};
 use crate::models::{ActiveEditor, ActiveEditorRef, AppState, LinkSuggest, UiPrefs};
 use crate::theme::tokens;
 
@@ -82,10 +83,11 @@ pub fn trailing_node(
             Text (
                 CONTINUE_WRITING_PLACEHOLDER,
                 width: Dimension::FULL,
+                font_stack: prefs.body_font_family().stack(FontRole::Body),
                 font_size: ${ prefs.body_font_size() },
                 text_color: tokens::TEXT_FAINT,
                 paragraph: ParagraphStyle::label_start()
-            )
+            ) [FontHost(FontRole::Body)]
         } on Tap {
             activate_trailing_node(
                 &bus,

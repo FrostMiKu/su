@@ -1,6 +1,6 @@
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
-use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::render::font::{Font, FontManager};
 use mirui::ui::widgets::{TextEditing, TextInput};
 
 use crate::bridge::InlineBlockEditor;
@@ -40,7 +40,7 @@ pub fn inline_block_selection_render(
 
     let typography = paint.typography();
     let primary = manager.resolve(typography.font_stack.primary().cache_key());
-    let fallback = manager.resolve(FontToken::FALLBACK.cache_key());
+    let fallback = manager.resolve(crate::fonts::FONT_BODY_CJK.cache_key());
     let ppem = primary.ppem_for(typography.font_size);
     let metrics = primary.metrics(ppem);
     let line_height = metrics.line_height;

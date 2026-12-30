@@ -4,7 +4,7 @@ use mirui::render::text_style::GlyphStyle;
 use mirui::text::{FlowPoint, PositionedGlyph};
 use su_core::model::{InlineStyle, RichSpan};
 
-use crate::fonts::{FONT_BOLD, FONT_BOLD_CJK, FONT_ITALIC};
+use crate::fonts::{FONT_BOLD, FONT_BOLD_CJK, FONT_BODY_CJK, FONT_HEADING_CJK, FONT_ITALIC};
 use crate::theme::tokens;
 
 /// Semantic action triggered when tapping an interactive inline span inside `RichParagraph`.
@@ -58,6 +58,8 @@ pub(crate) struct RichLayout {
     pub font_size: u16,
     pub default_face_id: FontFaceId,
     pub fallback_face_id: FontFaceId,
+    pub heading_face_id: FontFaceId,
+    pub heading_cjk_face_id: FontFaceId,
     pub line_height: Fixed,
     pub height: Fixed,
     pub pills: Vec<InlinePill>,
@@ -156,17 +158,25 @@ fn resolve_char_font(
 
     let candidates: &[FontToken] = if style.code {
         &[FontToken::Mono, FontToken::FALLBACK, FontToken::Default]
+    } else if base_bold {
+        &[
+            FontToken::Heading,
+            FONT_HEADING_CJK,
+            FontToken::FALLBACK,
+            FontToken::Default,
+        ]
     } else if bold {
         &[
             FONT_BOLD,
             FONT_BOLD_CJK,
+            FONT_BODY_CJK,
             FontToken::FALLBACK,
             FontToken::Default,
         ]
     } else if style.italic {
-        &[FONT_ITALIC, FontToken::FALLBACK, FontToken::Default]
+        &[FONT_ITALIC, FONT_BODY_CJK, FontToken::FALLBACK, FontToken::Default]
     } else {
-        &[FontToken::Default, FontToken::FALLBACK]
+        &[FontToken::Default, FONT_BODY_CJK, FontToken::FALLBACK]
     };
 
     for token in candidates {
@@ -352,7 +362,7 @@ pub(crate) fn layout_rich_spans(
     max_width: Fixed,
 ) -> RichLayout {
     let base_font = manager.resolve(if base_bold {
-        FONT_BOLD.cache_key()
+        FontToken::Heading.cache_key()
     } else {
         FontToken::Default.cache_key()
     });
@@ -573,7 +583,15 @@ pub(crate) fn layout_rich_spans(
         .provider()
         .face_id();
     let fallback_face_id = manager
-        .resolve(FontToken::FALLBACK.cache_key())
+        .resolve(FONT_BODY_CJK.cache_key())
+        .provider()
+        .face_id();
+    let heading_face_id = manager
+        .resolve(FontToken::Heading.cache_key())
+        .provider()
+        .face_id();
+    let heading_cjk_face_id = manager
+        .resolve(FONT_HEADING_CJK.cache_key())
         .provider()
         .face_id();
 
@@ -582,6 +600,8 @@ pub(crate) fn layout_rich_spans(
         font_size,
         default_face_id,
         fallback_face_id,
+        heading_face_id,
+        heading_cjk_face_id,
         line_height,
         height: total_height,
         pills,

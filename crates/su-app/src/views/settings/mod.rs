@@ -1,5 +1,6 @@
 mod appearance;
 mod data;
+mod font_picker;
 mod shortcuts;
 mod workspace;
 
@@ -12,6 +13,7 @@ use crate::models::{AppState, UiPrefs};
 use crate::theme::tokens;
 use crate::views::settings::appearance::appearance_settings_tab;
 use crate::views::settings::data::data_settings_tab;
+pub use font_picker::font_picker_popover;
 use crate::views::settings::shortcuts::shortcuts_settings_tab;
 use crate::views::settings::workspace::workspace_settings_tab;
 
@@ -130,7 +132,7 @@ pub fn settings_page(
                         padding: (0, 6),
                         visible: ${ state.settings_tab() == 0 }
                     ) [Scrollbar::vertical()] {
-                        appearance_settings_tab(prefs.clone())
+                        appearance_settings_tab(state.clone(), prefs.clone())
                     }
 
                     Scroll (

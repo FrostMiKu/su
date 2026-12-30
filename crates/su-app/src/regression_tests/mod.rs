@@ -5,6 +5,7 @@ mod markdown_blocks;
 mod rework;
 mod sidebar_and_settings;
 mod split_and_save;
+mod typography;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -176,6 +177,7 @@ impl HeadlessHarness {
         app.add_plugin(KeyboardFocusPlugin::new());
         app.add_resource(WorkerResource { handle: worker });
         app.add_resource(ScrollSnapState::default());
+        app.add_resource(crate::bridge::AppliedFonts::default());
 
         let bus = app.add_model(CoreBus::new(bus_tx, paths)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
@@ -713,11 +715,13 @@ fn font_size_slider_restyles_existing_rich_paragraphs_reactively() {
         })
         .collect();
     assert!(
-        before_sizes.iter().any(|(_, sz, _)| *sz == 15),
-        "initial journal reading text should be laid out at 15px"
+        before_sizes
+            .iter()
+            .any(|(_, sz, _)| *sz == crate::models::DEFAULT_BODY_FONT_SIZE),
+        "initial journal reading text should be laid out at default body font size (16px)"
     );
 
-    // Move font size slider from 15 to 20 without remounting blocks
+    // Move font size slider from default 16px to 20px without remounting blocks
     h.prefs.set_body_font_size(20);
     h.app.try_step().expect("propagate reactive font_size");
     h.app.render().expect("re-layout and paint at 20px");
@@ -727,12 +731,21 @@ fn font_size_slider_restyles_existing_rich_paragraphs_reactively() {
     let after_fb = h.fb.borrow().clone();
     assert_ne!(
         before_fb, after_fb,
-        "rendered pixels must update when font size moves from 15 to 20"
+        "rendered pixels must update when font size moves from 16 to 20"
     );
 
+    let viewport_h = Fixed::from_int((TEST_H / 2) as i32);
     let mut grew_count = 0usize;
     for (target_ent, old_size, old_h) in &before_sizes {
-        if *old_size == 15 {
+        if *old_size == crate::models::DEFAULT_BODY_FONT_SIZE {
+            // Skip paragraphs pushed below the Scroll viewport after font growth (culled by renderer).
+            let still_visible = h
+                .app
+                .rect_of(*target_ent)
+                .is_some_and(|r| r.y < viewport_h && r.y + r.h > Fixed::ZERO);
+            if !still_visible {
+                continue;
+            }
             let updated = h
                 .app
                 .world

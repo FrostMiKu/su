@@ -1,9 +1,9 @@
 use mirui::prelude::*;
 
-use crate::fonts::{DEFAULT_FONT_PRESET, clamp_font_preset};
+use crate::fonts::{FontChoice, FontRole};
 
 pub const DEFAULT_SIDEBAR_RATIO_PERMILLE: u16 = 210;
-pub const DEFAULT_BODY_FONT_SIZE: u16 = 15;
+pub const DEFAULT_BODY_FONT_SIZE: u16 = 16;
 pub const MIN_BODY_FONT_SIZE: u16 = 12;
 pub const MAX_BODY_FONT_SIZE: u16 = 20;
 pub const DEFAULT_CONTENT_WIDTH_MODE: u8 = 1;
@@ -16,14 +16,20 @@ pub const CONTENT_WIDTH_PRESETS: [i32; 3] = [640, 720, 840];
 pub const JOURNAL_DAYS_PRESETS: [u16; 3] = [7, 14, 30];
 
 /// Lightweight UI preferences persisted via `mirui::core::persistence::PersistencePlugin`.
-#[model(persistence(key = "su_ui_prefs_v4"))]
+#[model(persistence(key = "su_ui_prefs_v5"))]
 pub struct UiPrefs {
     #[persist]
     #[observe]
     pub dark_mode: bool,
     #[persist]
     #[observe]
-    pub font_preset: u8,
+    pub ui_font_family: FontChoice,
+    #[persist]
+    #[observe]
+    pub heading_font_family: FontChoice,
+    #[persist]
+    #[observe]
+    pub body_font_family: FontChoice,
     #[persist]
     #[observe]
     pub body_font_size: u16,
@@ -57,7 +63,9 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             dark_mode: false,
-            font_preset: DEFAULT_FONT_PRESET,
+            ui_font_family: FontChoice::default(),
+            heading_font_family: FontChoice::default(),
+            body_font_family: FontChoice::default(),
             body_font_size: DEFAULT_BODY_FONT_SIZE,
             sidebar_open: true,
             sidebar_ratio_permille: DEFAULT_SIDEBAR_RATIO_PERMILLE,
@@ -81,8 +89,12 @@ impl UiPrefs {
         self.dark_mode = dark;
     }
 
-    pub fn set_font_preset(&mut self, preset: u8) {
-        self.font_preset = clamp_font_preset(preset);
+    pub fn set_font_for(&mut self, role: FontRole, choice: FontChoice) {
+        match role {
+            FontRole::Ui => self.ui_font_family = choice,
+            FontRole::Heading => self.heading_font_family = choice,
+            FontRole::Body => self.body_font_family = choice,
+        }
     }
 
     pub fn set_body_font_size(&mut self, size: u16) {
@@ -150,8 +162,20 @@ impl UiPrefs {
     }
 
     pub fn reset_typography_defaults(&mut self) {
-        self.font_preset = DEFAULT_FONT_PRESET;
+        for role in FontRole::ALL {
+            self.set_font_for(role, FontChoice::default());
+        }
         self.body_font_size = DEFAULT_BODY_FONT_SIZE;
         self.content_width_mode = DEFAULT_CONTENT_WIDTH_MODE;
+    }
+}
+
+impl UiPrefsHandle {
+    pub fn font_for(&self, role: FontRole) -> FontChoice {
+        match role {
+            FontRole::Ui => self.ui_font_family(),
+            FontRole::Heading => self.heading_font_family(),
+            FontRole::Body => self.body_font_family(),
+        }
     }
 }

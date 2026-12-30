@@ -1,25 +1,38 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::slider::ValueChanged as SliderValueChanged;
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Slider};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Slider, TextOverflow};
 use su_core::model::MarkdownBlock;
 use su_core::parser::parse_markdown_blocks;
 
-use crate::fonts::{FONT_PRESETS, FontPresetMeta, body_font_stack};
-use crate::models::{MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs};
+use crate::fonts::{FontHost, FontRole};
+use crate::models::{AppState, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs};
 use crate::theme::{dusk_dark_theme, paper_light_theme, tokens};
 use crate::views::rich_text::RichParagraph;
 use crate::views::settings::{setting_label_pair, settings_card_header};
 use crate::views::styles::{SETTINGS_CARD, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
+#[event]
+fn on_font_trigger_tap(node: entity!(), role: FontRole, state: model!(AppState)) {
+    state.toggle_font_picker(role, node);
+}
+
+const TYPOGRAPHY_PREVIEW_HEADING: &str = "## 今日记录与排版预览";
 const TYPOGRAPHY_PREVIEW_SAMPLE: &str =
     "上午推进了 [[项目/产品发布|发布计划]] 的初稿评审，继续处理 #TODO 中的待办事项。";
 
 /// Appearance & Typography tab:
-/// Visual theme cards (`素笺` / `夜砚`), body font size slider with live rich-text preview,
-/// and reading/writing canvas width selector.
+/// Visual theme cards (`素笺` / `夜砚`), independent font pickers,
+/// body font size slider with live rich-text preview, and canvas width selector.
 #[compose]
-pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
+pub fn appearance_settings_tab(state: model!(AppState), prefs: model!(UiPrefs)) -> Entity {
+    let preview_heading_spans = parse_markdown_blocks(TYPOGRAPHY_PREVIEW_HEADING)
+        .into_iter()
+        .find_map(|block| match block {
+            MarkdownBlock::Heading { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .unwrap_or_default();
     let preview_spans = parse_markdown_blocks(TYPOGRAPHY_PREVIEW_SAMPLE)
         .into_iter()
         .find_map(|block| match block {
@@ -56,17 +69,18 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     width: Dimension::FULL,
                     gap: 12,
                     justify: JustifyContent::SpaceBetween,
+                    shrink: 0,
                     align: AlignItems::Center
                 ) {
                     Column (grow: 1.0, gap: 3, shrink: 1) {
                         Text (
-                            "阅读与写作排版",
+                            "字体与排版",
                             font_size: 15,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label_start()
                         )
                         Text (
-                            "即时调整字体风格、正文大小与内容栏宽",
+                            "为界面、标题和正文分别选择预设或系统字体",
                             font_size: 12,
                             text_color: tokens::TEXT_FAINT,
                             paragraph: ParagraphStyle::label_start()
@@ -92,15 +106,8 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     }
                 }
 
-                // Font Family Preset Selector
-                Column (width: Dimension::FULL, gap: 10, shrink: 0) [PointerFocus::Preserve] {
-                    setting_label_pair("字体风格", "切换全局界面的阅读与写作字体")
-
-                    Row (width: Dimension::FULL, gap: 10) {
-                        font_choice_card(FONT_PRESETS[0], prefs.clone())
-                        font_choice_card(FONT_PRESETS[1], prefs.clone())
-                        font_choice_card(FONT_PRESETS[2], prefs.clone())
-                    }
+                walk FontRole::ALL with role {
+                    font_role_picker_row(role, state.clone(), prefs.clone())
                 }
 
                 Divider (color: tokens::HAIRLINE)
@@ -110,6 +117,7 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     width: Dimension::FULL,
                     gap: 14,
                     justify: JustifyContent::SpaceBetween,
+                    shrink: 0,
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
                     setting_label_pair("正文大小", "作用于日记与所有页面的阅读和编辑")
@@ -185,7 +193,7 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     }
                 }
 
-                // Live Rich-Text Typography Preview
+                // Live Rich-Text Typography Preview (Heading font + Body font)
                 Column (
                     width: Dimension::FULL,
                     padding: (14, 12),
@@ -203,7 +211,20 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     )
                     View (
                         width: Dimension::FULL,
-                        height: 36,
+                        height: 28,
+                        shrink: 0,
+                        font_size: ${ prefs.body_font_size().saturating_add(4) }
+                    ) [RichParagraph::new(
+                        preview_heading_spans,
+                        prefs.body_font_size().saturating_add(4),
+                        true,
+                        false,
+                        false,
+                    )]
+                    View (
+                        width: Dimension::FULL,
+                        height: 40,
+                        shrink: 0,
                         font_size: ${ prefs.body_font_size() }
                     ) [RichParagraph::new(preview_spans, prefs.body_font_size(), false, false, false)]
                 }
@@ -215,6 +236,7 @@ pub fn appearance_settings_tab(prefs: model!(UiPrefs)) -> Entity {
                     width: Dimension::FULL,
                     gap: 14,
                     justify: JustifyContent::SpaceBetween,
+                    shrink: 0,
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
                     setting_label_pair("内容宽度", "控制正文阅读与写作区域的最大栏宽")
@@ -338,6 +360,7 @@ fn theme_choice_card(
                 Row (
                     width: Dimension::FULL,
                     justify: JustifyContent::SpaceBetween,
+                    shrink: 0,
                     align: AlignItems::Center
                 ) {
                     Column (gap: 2) {
@@ -394,85 +417,59 @@ fn theme_choice_card(
 }
 
 #[compose]
-fn font_choice_card(preset: FontPresetMeta, prefs: model!(UiPrefs)) -> Entity {
-    let preset_id = preset.id;
+fn font_role_picker_row(
+    role: FontRole,
+    state: model!(AppState),
+    prefs: model!(UiPrefs),
+) -> Entity {
     ui! {
-        Button (
-            grow: 1.0,
-            padding: (12, 10),
-            justify: JustifyContent::FlexStart,
-            align: AlignItems::Stretch,
-            border_radius: 9,
-            size: ButtonSize::Custom,
-            normal_color: tokens::CANVAS,
-            pressed_color: tokens::NAV_ACTIVE,
-            border_color: ${
-                if prefs.font_preset() == preset_id {
-                    ThemedColor::Token(ColorToken::Primary)
-                } else {
-                    ThemedColor::Token(tokens::HAIRLINE)
-                }
-            },
-            border_width: ${
-                if prefs.font_preset() == preset_id {
-                    Fixed::from_int(2)
-                } else {
-                    Fixed::from_int(1)
-                }
-            }
-        ) on Tap {
-            prefs.set_font_preset(preset_id);
-        } {
-            Column (width: Dimension::FULL, gap: 6) {
+        Row (
+            width: Dimension::FULL,
+            gap: 14,
+            shrink: 0,
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Center
+        ) [PointerFocus::Preserve] {
+            setting_label_pair(role.label(), role.description())
+
+            Button (
+                width: 240,
+                height: 34,
+                padding: (10, 4),
+                border_radius: 7,
+                size: ButtonSize::Custom,
+                normal_color: tokens::CANVAS,
+                pressed_color: tokens::NAV_ACTIVE,
+                border: (tokens::HAIRLINE, 1)
+            ) {
                 Row (
                     width: Dimension::FULL,
                     justify: JustifyContent::SpaceBetween,
-                    align: AlignItems::Center
+                    shrink: 0,
+                    align: AlignItems::Center,
+                    gap: 6
                 ) {
                     Text (
+                        text: ${ prefs.font_for(role).label().to_owned() },
+                        grow: 1.0,
+                        font_size: 12,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                            .with_overflow(TextOverflow::Ellipsis)
+                    )
+                    Text (
                         "Aa 溯",
-                        font_stack: body_font_stack(preset_id),
-                        font_size: 18,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                    if ${ prefs.font_preset() == preset_id } {
-                        View (
-                            frame: (18, 18),
-                            justify: JustifyContent::Center,
-                            align: AlignItems::Center,
-                            bg_color: ColorToken::Primary,
-                            border_radius: 9,
-                            shrink: 0
-                        ) {
-                            View (frame: 10, shrink: 0) [
-                                LucideIcon::new(Lucide::Check, ColorToken::OnPrimary).with_stroke(2.4)
-                            ]
-                        }
-                    } else {
-                        View (
-                            frame: (18, 18),
-                            border: (tokens::HAIRLINE, 1),
-                            border_radius: 9,
-                            shrink: 0
-                        )
-                    }
+                        font_stack: prefs.font_for(role).stack(role),
+                        font_size: 14,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        paragraph: ParagraphStyle::label(),
+                        shrink: 0
+                    ) [FontHost(role)]
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(Lucide::ChevronDown, tokens::TEXT_FAINT)
+                    ]
                 }
-                Column (gap: 2) {
-                    Text (
-                        preset.label,
-                        font_size: 13,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                    Text (
-                        preset.subtitle,
-                        font_size: 11,
-                        text_color: tokens::TEXT_FAINT,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                }
-            }
+            } on Tap(on_font_trigger_tap::callback(role, state.clone()))
         }
     }
 }

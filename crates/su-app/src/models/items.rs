@@ -285,3 +285,14 @@ impl CalendarDayItem {
         self.page_name.clone()
     }
 }
+
+/// A single selectable preset or installed family in the font picker.
+#[model]
+#[derive(Clone)]
+pub struct FontOptionItem {
+    #[observe]
+    pub choice: crate::fonts::FontChoice,
+}
+
+#[model]
+impl FontOptionItem {}

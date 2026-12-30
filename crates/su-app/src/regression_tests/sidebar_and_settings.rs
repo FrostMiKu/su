@@ -103,33 +103,8 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
         "su-paper"
     );
 
-    // Font preset switching updates FontManager live and resets with typography defaults
-    let default_face = |h: &HeadlessHarness| {
-        h.app
-            .world
-            .resource::<mirui::render::font::FontManager>()
-            .unwrap()
-            .resolve(mirui::render::font::FontToken::Default.cache_key())
-            .provider()
-            .face_id()
-    };
-    let sans_face = default_face(&h);
-    h.prefs.set_font_preset(crate::fonts::FONT_PRESET_SERIF);
-    h.app.try_step().expect("apply serif font preset");
-    h.app.render().expect("render with serif font");
-    let serif_face = default_face(&h);
-    assert_eq!(h.prefs.font_preset(), crate::fonts::FONT_PRESET_SERIF);
-    assert_ne!(serif_face, sans_face, "switching to Serif must update active font face");
-
-    h.prefs.set_font_preset(crate::fonts::FONT_PRESET_MONO);
-    h.app.try_step().expect("apply mono font preset");
-    h.app.render().expect("render with mono font");
-    let mono_face = default_face(&h);
-    assert_eq!(h.prefs.font_preset(), crate::fonts::FONT_PRESET_MONO);
-    assert_ne!(mono_face, sans_face, "switching to Mono must update active font face");
-    assert_ne!(mono_face, serif_face, "Mono and Serif must use distinct font faces");
-
-    // Body font size stepping clamps to valid bounds
+    // Body font size defaults to 16px and clamps to valid bounds
+    assert_eq!(h.prefs.body_font_size(), 16);
     h.prefs.set_body_font_size(20);
     h.prefs.step_body_font_size(5);
     assert_eq!(h.prefs.body_font_size(), 20);
@@ -144,9 +119,7 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
     assert_eq!(h.prefs.content_max_width(), 840);
     h.prefs.reset_typography_defaults();
     h.app.try_step().expect("reset typography defaults");
-    assert_eq!(h.prefs.font_preset(), crate::fonts::DEFAULT_FONT_PRESET);
-    assert_eq!(default_face(&h), sans_face);
-    assert_eq!(h.prefs.body_font_size(), 15);
+    assert_eq!(h.prefs.body_font_size(), 16);
     assert_eq!(h.prefs.content_max_width(), 720);
 
     // Sidebar ratio clamps and resets to default 21%

@@ -235,7 +235,15 @@ pub fn rich_paragraph_render(
         .provider()
         .face_id();
     let current_fallback_face = manager
-        .resolve(FontToken::FALLBACK.cache_key())
+        .resolve(crate::fonts::FONT_BODY_CJK.cache_key())
+        .provider()
+        .face_id();
+    let current_heading_face = manager
+        .resolve(FontToken::Heading.cache_key())
+        .provider()
+        .face_id();
+    let current_heading_cjk_face = manager
+        .resolve(crate::fonts::FONT_HEADING_CJK.cache_key())
         .provider()
         .face_id();
     let needs_layout = state.layout.as_ref().is_none_or(|l| {
@@ -243,6 +251,8 @@ pub fn rich_paragraph_render(
             || l.font_size != effective_font_size
             || l.default_face_id != current_default_face
             || l.fallback_face_id != current_fallback_face
+            || l.heading_face_id != current_heading_face
+            || l.heading_cjk_face_id != current_heading_cjk_face
     });
     if needs_layout {
         let laid = layout_rich_spans(
