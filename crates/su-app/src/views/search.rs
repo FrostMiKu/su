@@ -1,4 +1,4 @@
-use mirui::input::event::input::{PointerButton, PointerDown};
+use mirui::input::event::input::{Key, PhysicalKey, PointerButton, PointerDown};
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::lazy_list::CreateCell;
@@ -11,13 +11,54 @@ use mirui::ui::widgets::{
 use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, open_page};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, PageContextSource, Route, UiPrefs};
+use crate::models::{
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    NavPathRef, PageContextSource, Route, UiPrefs,
+};
 use crate::theme::tokens;
-use crate::views::styles::{PANEL_CARD, PRIMARY_BTN, TWO_LINE_SNIPPET};
+use crate::views::styles::{PRIMARY_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
-/// Global full-text search view across all pages and blocks.
+fn submit_new_page_input(
+    bus: &CoreBusRef,
+    state: &AppStateRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    nav: &NavPathRef,
+) {
+    let name = state.new_page_input().read(|s| s.trim().to_string());
+    if name.is_empty() {
+        return;
+    }
+    let _ = state.new_page_input().set_text("");
+    bus.send(CoreCmd::CreatePage {
+        page_name: name.clone(),
+    });
+    open_page(bus, nav, editor, suggest, name);
+}
+
+#[event]
+fn on_new_page_input_key(
+    ev: event!(Key),
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    nav: model!(NavigationPath<Route>),
+) -> bool {
+    if !ev.pressed {
+        return false;
+    }
+    let mods = ev.modifiers.unwrap_or_default();
+    if mods == Default::default() && matches!(ev.physical, Some(PhysicalKey::Enter | PhysicalKey::NumpadEnter)) {
+        submit_new_page_input(bus, state, editor, suggest, nav);
+        return true;
+    }
+    false
+}
+
+/// Global full-text search view across all journal entries and standalone pages.
 #[compose]
 pub fn search_page(
     bus: model!(CoreBus),
@@ -32,7 +73,7 @@ pub fn search_page(
             grow: 1.0,
             width: Dimension::FULL,
             align: AlignItems::Center,
-            padding: (32, 16),
+            padding: (36, 20),
             bg_color: tokens::CANVAS
         ) {
             Column (
@@ -41,37 +82,127 @@ pub fn search_page(
                 grow: 1.0,
                 gap: 16
             ) {
-                Column (width: Dimension::FULL, gap: 6, shrink: 0) {
+                // Header
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center,
+                    shrink: 0
+                ) {
                     Text (
                         "搜索",
                         font_size: 24,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
                     )
-                    Divider (color: tokens::HAIRLINE)
+                    if ${ state.search_hits_len() > 0 } {
+                        View (
+                            padding: (10, 3),
+                            bg_color: tokens::CARD_BG,
+                            border: (tokens::HAIRLINE, 1),
+                            border_radius: 12,
+                            shrink: 0
+                        ) {
+                            Text (
+                                text: ${ format!("{} 条结果", state.search_hits_len()) },
+                                font: FontToken::Mono,
+                                font_size: 11,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                paragraph: ParagraphStyle::label()
+                            )
+                        }
+                    }
                 }
 
-                TextInput (
-                    height: 40,
+                // Search bar
+                Row (
                     width: Dimension::FULL,
-                    padding: (12, 8),
-                    bg_color: tokens::CARD_BG,
+                    height: 44,
+                    padding: (14, 4),
+                    gap: 10,
+                    align: AlignItems::Center,
+                    bg_color: tokens::INPUT_BG,
                     border: (tokens::HAIRLINE, 1),
-                    border_radius: 9,
-                    font_size: 15
-                ) [
-                    TextEditing::new(state.search_query()),
-                    TextInputCaret::new(),
-                    Placeholder::new("输入关键词搜索页面与笔记块…"),
-                ] on Key(on_single_line_key::callback(state.search_query()))
+                    border_radius: 10,
+                    shrink: 0
+                ) {
+                    View (frame: 15, shrink: 0) [
+                        LucideIcon::new(Lucide::Search, ColorToken::OnSurfaceVariant)
+                    ]
+                    TextInput (
+                        grow: 1.0,
+                        height: 32,
+                        padding: (2, 4),
+                        bg_color: tokens::INPUT_BG,
+                        font_size: 15
+                    ) [
+                        TextEditing::new(state.search_query()),
+                        TextInputCaret::new(),
+                        Placeholder::new("搜索页面标题、别名或正文内容…"),
+                    ] on Key(on_single_line_key::callback(state.search_query()))
 
+                    if ${
+                        let _ = state.search_query().revision();
+                        state.search_query().read(|s| !s.is_empty())
+                    } {
+                        Button (
+                            frame: (24, 24),
+                            border_radius: 6,
+                            size: ButtonSize::Custom,
+                            justify: JustifyContent::Center,
+                            align: AlignItems::Center,
+                            normal_color: tokens::INPUT_BG,
+                            pressed_color: tokens::NAV_ACTIVE
+                        ) [PointerFocus::Preserve] on Tap {
+                            let _ = state.search_query().set_text("");
+                        } {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::X, tokens::TEXT_FAINT)
+                            ]
+                        }
+                    }
+                }
+
+                // Results list or calm empty state
                 if ${ state.search_hits_len() == 0 } {
-                    View (style: PANEL_CARD) {
+                    Column (
+                        width: Dimension::FULL,
+                        padding: (32, 44),
+                        gap: 8,
+                        align: AlignItems::Center,
+                        bg_color: tokens::CARD_BG,
+                        border: (tokens::HAIRLINE, 1),
+                        border_radius: 10,
+                        shrink: 0
+                    ) {
+                        View (frame: 20, shrink: 0) [
+                            LucideIcon::new(Lucide::Search, tokens::TEXT_FAINT)
+                        ]
                         Text (
-                            "输入关键词即可即时检索所有页面与笔记块。",
+                            text: ${
+                                let _ = state.search_query().revision();
+                                if state.search_query().read(|s| !s.trim().is_empty()) {
+                                    "未找到匹配的内容"
+                                } else {
+                                    "输入关键词即时检索工作区"
+                                }
+                            },
                             font_size: 14,
-                            text_color: ColorToken::OnSurfaceVariant,
-                            paragraph: ParagraphStyle::label_start()
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label()
+                        )
+                        Text (
+                            text: ${
+                                let _ = state.search_query().revision();
+                                if state.search_query().read(|s| !s.trim().is_empty()) {
+                                    "试试精简关键词或换个相近表述"
+                                } else {
+                                    "支持检索所有日记、主题页面、别名与双链正文"
+                                }
+                            },
+                            font_size: 12,
+                            text_color: tokens::TEXT_FAINT,
+                            paragraph: ParagraphStyle::label()
                         )
                     }
                 } else {
@@ -79,18 +210,17 @@ pub fn search_page(
                         items: state.search_hits(),
                         width: Dimension::FULL,
                         grow: 1.0,
-                        bg_color: tokens::CANVAS,
-                        item_extent: Fixed::from_int(86)
+                        item_extent: Fixed::from_int(82)
                     ) [
                         ListSelection::single(),
-                        Scrollbar::vertical(),
+                        Scrollbar::vertical().with_track_color(None),
                     ] on ListSelection::Activated(|ev: event!(ListActivated)| {
                         if let Some(hit) = state.search_hits().get(ev.index as usize) {
                             open_page(&bus, &nav, &editor, &suggest, hit.page_name());
                         }
                     }) on CreateCell(|ev: event!(CreateCell)| {
                         ui! {
-                            search_hit_card(
+                            search_hit_row(
                                 bus.clone(),
                                 ev.item.clone(),
                                 state.clone(),
@@ -107,7 +237,7 @@ pub fn search_page(
 }
 
 #[compose]
-fn search_hit_card(
+fn search_hit_row(
     bus: model!(CoreBus),
     cell: model!(ListItem),
     state: model!(AppState),
@@ -116,37 +246,81 @@ fn search_hit_card(
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
-        View (
+        Column (
             width: Dimension::FULL,
-            height: 78,
-            padding: (14, 10),
-            bg_color: tokens::CARD_BG,
-            border: (tokens::HAIRLINE, 1),
-            border_radius: 9
-        ) on Tap {
-            if let Some(hit) = cell.id().and_then(|id| state.search_hits().get_by_id(id)) {
-                open_page(&bus, &nav, &editor, &suggest, hit.page_name());
-            }
-        } {
-            Column (width: Dimension::FULL, gap: 4) {
-                Text (
-                    text: ${
-                        cell.id()
-                            .and_then(|id| state.search_hits().get_by_id(id))
-                            .map(|h| h.meta_label())
-                            .unwrap_or_default()
-                    },
+            height: 82,
+            bg_color: tokens::CANVAS
+        ) {
+            Column (
+                width: Dimension::FULL,
+                grow: 1.0,
+                padding: (10, 10),
+                gap: 6,
+                justify: JustifyContent::Center,
+                bg_color: tokens::CANVAS,
+                border_radius: 7
+            ) on Tap {
+                if let Some(hit) = cell.id().and_then(|id| state.search_hits().get_by_id(id)) {
+                    open_page(&bus, &nav, &editor, &suggest, hit.page_name());
+                }
+            } {
+                Row (
                     width: Dimension::FULL,
-                    font_size: 11,
-                    font: FontToken::Mono,
-                    text_color: ColorToken::Primary,
-                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
-                )
+                    gap: 8,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) {
+                    Row (width: Dimension::Auto, grow: 1, gap: 6, align: AlignItems::Center) {
+                        LucideIcon (
+                            frame: 13,
+                            shrink: 0,
+                            icon: ${
+                                if cell
+                                    .id()
+                                    .and_then(|id| state.search_hits().get_by_id(id))
+                                    .is_some_and(|h| h.is_journal_day())
+                                {
+                                    Lucide::Calendar
+                                } else {
+                                    Lucide::FileText
+                                }
+                            },
+                            color: ThemedColor::from(ColorToken::Primary)
+                        )
+                        Text (
+                            text: ${
+                                cell.id()
+                                    .and_then(|id| state.search_hits().get_by_id(id))
+                                    .map(|h| h.display_page())
+                                    .unwrap_or_default()
+                            },
+                            width: Dimension::Auto,
+                            grow: 1,
+                            font_size: 12,
+                            text_color: ColorToken::Primary,
+                            paragraph: ParagraphStyle::label_start()
+                                .with_overflow(TextOverflow::Ellipsis)
+                        )
+                    }
+                    Text (
+                        text: ${
+                            cell.id()
+                                .and_then(|id| state.search_hits().get_by_id(id))
+                                .map(|h| h.time_label())
+                                .unwrap_or_default()
+                        },
+                        shrink: 0,
+                        font: FontToken::Mono,
+                        font_size: 11,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_end()
+                    )
+                }
                 Text (
                     text: ${
                         cell.id()
                             .and_then(|id| state.search_hits().get_by_id(id))
-                            .map(|h| h.snippet())
+                            .map(|h| h.clean_snippet())
                             .unwrap_or_default()
                     },
                     width: Dimension::FULL,
@@ -155,11 +329,12 @@ fn search_hit_card(
                     paragraph: TWO_LINE_SNIPPET
                 )
             }
+            View (width: Dimension::FULL, height: 1, bg_color: tokens::HAIRLINE, shrink: 0)
         }
     }
 }
 
-/// Complete unified Page directory with inline "New / Open Page" creator.
+/// Complete unified Page directory with inline "New / Open Page" bar and clean tabular list.
 #[compose]
 pub fn all_pages_page(
     bus: model!(CoreBus),
@@ -174,85 +349,187 @@ pub fn all_pages_page(
             grow: 1.0,
             width: Dimension::FULL,
             align: AlignItems::Center,
-            padding: (32, 16),
+            padding: (36, 20),
             bg_color: tokens::CANVAS
         ) {
             Column (
                 width: Dimension::FULL,
                 max_width: ${ Dimension::px(prefs.content_max_width()) },
                 grow: 1.0,
-                gap: 14
+                gap: 16
             ) {
-                Column (width: Dimension::FULL, gap: 6, shrink: 0) {
-                    Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                        Text (
-                            "全部页面",
-                            font_size: 24,
-                            text_color: ColorToken::OnSurface,
-                            paragraph: ParagraphStyle::label_start()
-                        )
-                        Text (
-                            text: ${ format!("共 {} 个页面", state.all_pages_len()) },
-                            font_size: 12,
-                            text_color: tokens::TEXT_FAINT,
-                            paragraph: ParagraphStyle::label_end()
-                        )
-                    }
-                    Divider (color: tokens::HAIRLINE)
-                }
-
-                // Quick Create / Open any standalone Page
-                Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center, shrink: 0) {
-                    TextInput (
-                        grow: 1.0,
-                        height: 36,
-                        padding: (12, 6),
+                // Header
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center,
+                    shrink: 0
+                ) {
+                    Text (
+                        "全部页面",
+                        font_size: 24,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    View (
+                        padding: (10, 3),
                         bg_color: tokens::CARD_BG,
                         border: (tokens::HAIRLINE, 1),
-                        border_radius: 8,
+                        border_radius: 12,
+                        shrink: 0
+                    ) {
+                        Text (
+                            text: ${ format!("共 {} 个页面", state.all_pages_len()) },
+                            font: FontToken::Mono,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            paragraph: ParagraphStyle::label()
+                        )
+                    }
+                }
+
+                // Sleek unified quick-create / open bar
+                Row (
+                    width: Dimension::FULL,
+                    height: 42,
+                    padding: (12, 4),
+                    gap: 8,
+                    align: AlignItems::Center,
+                    bg_color: tokens::INPUT_BG,
+                    border: (tokens::HAIRLINE, 1),
+                    border_radius: 10,
+                    shrink: 0
+                ) {
+                    View (frame: 14, shrink: 0) [
+                        LucideIcon::new(Lucide::Plus, tokens::TEXT_FAINT)
+                    ]
+                    TextInput (
+                        grow: 1.0,
+                        height: 30,
+                        padding: (2, 4),
+                        bg_color: tokens::INPUT_BG,
                         font_size: 14
                     ) [
                         TextEditing::new(state.new_page_input()),
                         TextInputCaret::new(),
-                        Placeholder::new("输入页面名称以新建或打开（如：读书清单、2026-12-31）…"),
-                    ] on Key(on_single_line_key::callback(state.new_page_input()))
-                    Button (text: "新建 / 打开", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
-                        let name = state.new_page_input().read(|s| s.trim().to_string());
-                        if !name.is_empty() {
-                            let _ = state.new_page_input().set_text("");
-                            bus.send(CoreCmd::CreatePage {
-                                page_name: name.clone(),
-                            });
-                            open_page(&bus, &nav, &editor, &suggest, name);
-                        }
+                        Placeholder::new("输入页面名以新建或打开（如：项目/名称、2026-12-31）…"),
+                    ] on Key(on_new_page_input_key::callback(
+                        bus.clone(),
+                        state.clone(),
+                        editor.clone(),
+                        suggest.clone(),
+                        nav.clone(),
+                    ))
+                    Button (
+                        text: "新建 / 打开",
+                        style: PRIMARY_BTN,
+                        height: 28,
+                        size: ButtonSize::Compact
+                    ) on Tap {
+                        submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
                     }
                 }
 
-                LazyList (
-                    items: state.all_pages(),
-                    width: Dimension::FULL,
-                    grow: 1.0,
-                    bg_color: tokens::CANVAS,
-                    item_extent: Fixed::from_int(44)
-                ) [
-                    ListSelection::single(),
-                    Scrollbar::vertical(),
-                ] on ListSelection::Activated(|ev: event!(ListActivated)| {
-                    if let Some(p) = state.all_pages().get(ev.index as usize) {
-                        open_page(&bus, &nav, &editor, &suggest, p.page_name());
-                    }
-                }) on CreateCell(|ev: event!(CreateCell)| {
-                    ui! {
-                        page_directory_row(
-                            bus.clone(),
-                            ev.item.clone(),
-                            state.clone(),
-                            editor.clone(),
-                            suggest.clone(),
-                            nav.clone(),
+                // Clean hairline-separated directory table
+                if ${ state.all_pages_len() == 0 } {
+                    Column (
+                        width: Dimension::FULL,
+                        padding: (32, 44),
+                        gap: 8,
+                        align: AlignItems::Center,
+                        bg_color: tokens::CARD_BG,
+                        border: (tokens::HAIRLINE, 1),
+                        border_radius: 10,
+                        shrink: 0
+                    ) {
+                        View (frame: 20, shrink: 0) [
+                            LucideIcon::new(Lucide::Files, tokens::TEXT_FAINT)
+                        ]
+                        Text (
+                            "工作区尚无页面",
+                            font_size: 14,
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label()
+                        )
+                        Text (
+                            "在上方输入页面名直接创建，或返回日记写下第一条记录",
+                            font_size: 12,
+                            text_color: tokens::TEXT_FAINT,
+                            paragraph: ParagraphStyle::label()
                         )
                     }
-                })
+                } else {
+                    Column (
+                        width: Dimension::FULL,
+                        grow: 1.0,
+                        bg_color: tokens::CANVAS
+                    ) {
+                        // Quiet editorial column header (right padding accounts for 6px scrollbar gutter)
+                        Row (
+                            width: Dimension::FULL,
+                            height: 28,
+                            padding: Padding {
+                                top: Dimension::px(0),
+                                right: Dimension::px(14),
+                                bottom: Dimension::px(0),
+                                left: Dimension::px(8),
+                            },
+                            gap: 12,
+                            align: AlignItems::Center,
+                            shrink: 0
+                        ) {
+                            Text (
+                                "页面",
+                                grow: 1,
+                                font_size: 11,
+                                text_color: tokens::TEXT_FAINT,
+                                paragraph: ParagraphStyle::label_start()
+                            )
+                            Text (
+                                "正文",
+                                width: 52,
+                                shrink: 0,
+                                font_size: 11,
+                                text_color: tokens::TEXT_FAINT,
+                                paragraph: ParagraphStyle::label_end()
+                            )
+                            Text (
+                                "反链",
+                                width: 52,
+                                shrink: 0,
+                                font_size: 11,
+                                text_color: tokens::TEXT_FAINT,
+                                paragraph: ParagraphStyle::label_end()
+                            )
+                        }
+                        Divider (color: tokens::HAIRLINE)
+
+                        LazyList (
+                            items: state.all_pages(),
+                            width: Dimension::FULL,
+                            grow: 1.0,
+                            item_extent: Fixed::from_int(46)
+                        ) [
+                            ListSelection::single(),
+                            Scrollbar::vertical().with_track_color(None),
+                        ] on ListSelection::Activated(|ev: event!(ListActivated)| {
+                            if let Some(p) = state.all_pages().get(ev.index as usize) {
+                                open_page(&bus, &nav, &editor, &suggest, p.page_name());
+                            }
+                        }) on CreateCell(|ev: event!(CreateCell)| {
+                            ui! {
+                                page_directory_row(
+                                    bus.clone(),
+                                    ev.item.clone(),
+                                    state.clone(),
+                                    editor.clone(),
+                                    suggest.clone(),
+                                    nav.clone(),
+                                )
+                            }
+                        })
+                    }
+                }
             }
         }
     }
@@ -268,114 +545,188 @@ fn page_directory_row(
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
-        Row (
+        Column (
             width: Dimension::FULL,
-            height: 38,
-            padding: (12, 4),
-            gap: 10,
-            align: AlignItems::Center,
-            bg_color: ${
-                let is_ctx = cell
-                    .id()
-                    .and_then(|id| state.all_pages().get_by_id(id))
-                    .is_some_and(|p| {
-                        state
-                            .page_context_menu()
-                            .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
-                    });
-                if is_ctx {
-                    ThemedColor::Token(tokens::LINK_BG)
-                } else {
-                    ThemedColor::Token(tokens::CARD_BG)
-                }
-            },
-            border_color: ${
-                let is_ctx = cell
-                    .id()
-                    .and_then(|id| state.all_pages().get_by_id(id))
-                    .is_some_and(|p| {
-                        state
-                            .page_context_menu()
-                            .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
-                    });
-                if is_ctx {
-                    ThemedColor::Token(ColorToken::Primary)
-                } else {
-                    ThemedColor::Token(tokens::HAIRLINE)
-                }
-            },
-            border_width: 1,
-            border_radius: 8
+            height: 46,
+            bg_color: tokens::CANVAS
         ) {
-            Row (width: Dimension::Auto, grow: 1, gap: 8, align: AlignItems::Center) {
-                LucideIcon (
-                    frame: 13,
-                    shrink: 0,
-                    icon: ${
-                        match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
-                            Some(p) if p.pinned() => Lucide::Star,
-                            Some(p) if p.journal_day().is_some() => Lucide::Calendar,
-                            _ => Lucide::FileText,
+            Row (
+                width: Dimension::FULL,
+                grow: 1.0,
+                padding: (7, 0),
+                gap: 12,
+                align: AlignItems::Center,
+                border_radius: 6,
+                bg_color: ${
+                    let is_ctx = cell
+                        .id()
+                        .and_then(|id| state.all_pages().get_by_id(id))
+                        .is_some_and(|p| {
+                            state
+                                .page_context_menu()
+                                .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
+                        });
+                    if is_ctx {
+                        ThemedColor::Token(tokens::LINK_BG)
+                    } else {
+                        ThemedColor::Token(tokens::CANVAS)
+                    }
+                },
+                border_color: ${
+                    let is_ctx = cell
+                        .id()
+                        .and_then(|id| state.all_pages().get_by_id(id))
+                        .is_some_and(|p| {
+                            state
+                                .page_context_menu()
+                                .is_some_and(|m| m.targets(PageContextSource::AllPages, &p.page_name()))
+                        });
+                    if is_ctx {
+                        ThemedColor::Token(ColorToken::Primary)
+                    } else {
+                        ThemedColor::from(Color::rgba(0, 0, 0, 0))
+                    }
+                },
+                border_width: 1
+            ) {
+                Row (width: Dimension::Auto, grow: 1, gap: 9, align: AlignItems::Center) {
+                    LucideIcon (
+                        frame: 14,
+                        shrink: 0,
+                        icon: ${
+                            match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                                Some(p) if p.pinned() => Lucide::Star,
+                                Some(p) if p.journal_day().is_some() => Lucide::Calendar,
+                                _ => Lucide::FileText,
+                            }
+                        },
+                        color: ${
+                            match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                                Some(p) if p.pinned() => ThemedColor::from(ColorToken::Tertiary),
+                                Some(p) if p.journal_day().is_some() => {
+                                    ThemedColor::from(ColorToken::Primary)
+                                }
+                                _ => ThemedColor::from(tokens::TEXT_FAINT),
+                            }
                         }
+                    )
+                    Row (width: Dimension::Auto, grow: 1, gap: 0, align: AlignItems::Center) {
+                        Text (
+                            text: ${
+                                cell.id()
+                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .map(|p| p.page_name())
+                                    .unwrap_or_default()
+                            },
+                            shrink: 1,
+                            font_size: 13,
+                            text_color: ${
+                                let is_ctx = cell
+                                    .id()
+                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .is_some_and(|p| {
+                                        state.page_context_menu().is_some_and(|m| {
+                                            m.targets(PageContextSource::AllPages, &p.page_name())
+                                        })
+                                    });
+                                if is_ctx {
+                                    ColorToken::Primary
+                                } else {
+                                    ColorToken::OnSurface
+                                }
+                            },
+                            paragraph: ParagraphStyle::label_start()
+                                .with_overflow(TextOverflow::Ellipsis)
+                        )
+                        Text (
+                            text: ${
+                                cell.id()
+                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .map(|p| p.alias_suffix())
+                                    .unwrap_or_default()
+                            },
+                            shrink: 1,
+                            font_size: 11,
+                            text_color: tokens::TEXT_FAINT,
+                            paragraph: ParagraphStyle::label_start()
+                                .with_overflow(TextOverflow::Ellipsis)
+                        )
+                    }
+                }
+                Text (
+                    text: ${
+                        cell.id()
+                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .map(|p| {
+                                let n = p.block_count();
+                                if n > 0 { n.to_string() } else { "—".to_string() }
+                            })
+                            .unwrap_or_default()
                     },
-                    color: ${
+                    width: 52,
+                    shrink: 0,
+                    font: FontToken::Mono,
+                    font_size: 12,
+                    text_color: ${
                         if cell
                             .id()
                             .and_then(|id| state.all_pages().get_by_id(id))
-                            .is_some_and(|p| p.pinned())
+                            .is_some_and(|p| p.block_count() > 0)
                         {
-                            ThemedColor::from(ColorToken::Tertiary)
+                            ColorToken::OnSurfaceVariant
                         } else {
-                            ThemedColor::from(tokens::TEXT_FAINT)
+                            tokens::TEXT_FAINT
                         }
-                    }
+                    },
+                    paragraph: ParagraphStyle::label_end()
                 )
                 Text (
                     text: ${
                         cell.id()
                             .and_then(|id| state.all_pages().get_by_id(id))
-                            .map(|p| p.page_name())
+                            .map(|p| {
+                                let n = p.backlink_count();
+                                if n > 0 { n.to_string() } else { "—".to_string() }
+                            })
                             .unwrap_or_default()
                     },
-                    width: Dimension::Auto,
-                    grow: 1,
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
+                    width: 52,
+                    shrink: 0,
+                    font: FontToken::Mono,
+                    font_size: 12,
+                    text_color: ${
+                        if cell
+                            .id()
+                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .is_some_and(|p| p.backlink_count() > 0)
+                        {
+                            ColorToken::Primary
+                        } else {
+                            tokens::TEXT_FAINT
+                        }
+                    },
+                    paragraph: ParagraphStyle::label_end()
                 )
-            }
-            Text (
-                text: ${
-                    cell.id()
-                        .and_then(|id| state.all_pages().get_by_id(id))
-                        .map(|p| format!("{} 块 · {} 反链", p.block_count(), p.backlink_count()))
-                        .unwrap_or_default()
-                },
-                width: 112,
-                shrink: 0,
-                font: FontToken::Mono,
-                font_size: 11,
-                text_color: tokens::TEXT_FAINT,
-                paragraph: ParagraphStyle::label_end().with_overflow(TextOverflow::Ellipsis)
-            )
-        } on Tap {
-            if let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
-                open_page(&bus, &nav, &editor, &suggest, p.page_name());
-            }
-        } on PointerDown(|ev: event!(PointerDown)| {
-            if ev.button == PointerButton::Secondary
-                && let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id))
-            {
-                state.open_page_context_menu(
-                    p.page_name(),
-                    ev.x,
-                    ev.y,
-                    PageContextSource::AllPages,
-                );
-                true
-            } else {
-                false
-            }
-        })
+            } on Tap {
+                if let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                    open_page(&bus, &nav, &editor, &suggest, p.page_name());
+                }
+            } on PointerDown(|ev: event!(PointerDown)| {
+                if ev.button == PointerButton::Secondary
+                    && let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id))
+                {
+                    state.open_page_context_menu(
+                        p.page_name(),
+                        ev.x,
+                        ev.y,
+                        PageContextSource::AllPages,
+                    );
+                    true
+                } else {
+                    false
+                }
+            })
+            View (width: Dimension::FULL, height: 1, bg_color: tokens::HAIRLINE, shrink: 0)
+        }
     }
 }

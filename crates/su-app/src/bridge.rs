@@ -360,7 +360,7 @@ pub(crate) fn apply_core_event(
         CoreEvent::DemoDataSeeded { block_count } => {
             state.show_toast(
                 ToastTone::Info,
-                format!("已载入 {block_count} 条示例笔记"),
+                format!("已载入 {block_count} 条入门示例"),
                 None,
                 3500,
             );

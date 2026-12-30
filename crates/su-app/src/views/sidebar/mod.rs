@@ -59,7 +59,7 @@ pub fn sidebar_panel(
                         )
                     }
                     Text (
-                        "溯",
+                        "Su",
                         font_size: 14,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()

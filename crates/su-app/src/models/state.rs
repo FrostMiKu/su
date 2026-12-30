@@ -30,6 +30,9 @@ pub struct AppState {
     pub missing_page_name: Option<String>,
     #[observe]
     pub page_settings_open: bool,
+    #[observe]
+    pub subpage_creator_open: bool,
+    pub subpage_input_doc: model!(owned TextDocument),
 
     pub search_hits: model!(owned ModelList<SearchHitItem>),
     #[observe]
@@ -79,6 +82,7 @@ pub struct AppState {
     #[observe]
     pub pending_danger: Option<PendingDangerAction>,
     pending_open_page_settings_for: Option<String>,
+    pending_open_subpage_creator_for: Option<String>,
 
     #[observe]
     pub toast_visible: bool,
@@ -105,6 +109,9 @@ impl Default for AppState {
         let mut rename_input_doc = TextDocument::new();
         let _ = rename_input_doc.set_capacity(512);
         rename_input_doc.enable_history(HistoryLimits::EDITOR_DEFAULT);
+        let mut subpage_input_doc = TextDocument::new();
+        let _ = subpage_input_doc.set_capacity(256);
+        subpage_input_doc.enable_history(HistoryLimits::EDITOR_DEFAULT);
 
         Self {
             journal_days: Vec::new(),
@@ -112,6 +119,8 @@ impl Default for AppState {
             active_page: None,
             missing_page_name: None,
             page_settings_open: false,
+            subpage_creator_open: false,
+            subpage_input_doc: subpage_input_doc.into(),
             search_hits: ModelList::new().into(),
             search_hits_len: 0,
             search_query: search_query.into(),
@@ -140,6 +149,7 @@ impl Default for AppState {
             context_menu_seq: 0,
             pending_danger: None,
             pending_open_page_settings_for: None,
+            pending_open_subpage_creator_for: None,
             toast_visible: false,
             toast_message: String::new(),
             toast_tone: ToastTone::Info,
@@ -314,6 +324,7 @@ impl AppState {
         if !view.has_page_record() {
             self.active_page = None;
             self.page_settings_open = false;
+            self.subpage_creator_open = false;
             self.missing_page_name = Some(expected.trim().to_string());
             return;
         }
@@ -327,6 +338,17 @@ impl AppState {
             self.page_settings_open = true;
         } else if !same_page {
             self.page_settings_open = false;
+        }
+        let want_subpage = self
+            .pending_open_subpage_creator_for
+            .as_deref()
+            .is_some_and(|name| name == view.page.name);
+        if want_subpage {
+            self.pending_open_subpage_creator_for = None;
+            let _ = self.subpage_input_doc.set_text("");
+            self.subpage_creator_open = true;
+        } else if !same_page {
+            self.subpage_creator_open = false;
         }
         self.missing_page_name = None;
         let aliases_csv = view.page.aliases.join(", ");
@@ -352,6 +374,7 @@ impl AppState {
         if self.active_page.is_some() && !matches_current {
             self.active_page = None;
             self.page_settings_open = false;
+            self.subpage_creator_open = false;
         }
         if self.missing_page_name.as_deref() != expected_trimmed {
             self.missing_page_name = None;
@@ -362,10 +385,22 @@ impl AppState {
         self.active_page = None;
         self.missing_page_name = None;
         self.page_settings_open = false;
+        self.subpage_creator_open = false;
     }
 
     pub fn toggle_page_settings(&mut self) {
         self.page_settings_open = !self.page_settings_open;
+    }
+
+    pub fn toggle_subpage_creator(&mut self) {
+        self.subpage_creator_open = !self.subpage_creator_open;
+        if self.subpage_creator_open {
+            let _ = self.subpage_input_doc.set_text("");
+        }
+    }
+
+    pub fn close_subpage_creator(&mut self) {
+        self.subpage_creator_open = false;
     }
 
     pub fn set_settings_tab(&mut self, tab: u8) {
@@ -564,6 +599,21 @@ impl AppState {
         }
     }
 
+    pub fn open_subpage_creator_for(&mut self, page_name: &str) {
+        let trimmed = page_name.trim().to_string();
+        let _ = self.subpage_input_doc.set_text("");
+        if self
+            .active_page
+            .as_ref()
+            .is_some_and(|v| v.page.name == trimmed)
+        {
+            self.subpage_creator_open = true;
+            self.pending_open_subpage_creator_for = None;
+        } else {
+            self.pending_open_subpage_creator_for = Some(trimmed);
+        }
+    }
+
     pub fn remove_recent_page(&mut self, page_name: &str) {
         self.recent_pages.retain(|entry| entry.page_name != page_name);
     }
@@ -629,6 +679,7 @@ impl AppState {
         {
             self.active_page = None;
             self.page_settings_open = false;
+            self.subpage_creator_open = false;
         }
         if self.missing_page_name.as_deref() == Some(page_name) {
             self.missing_page_name = None;
@@ -642,6 +693,7 @@ impl AppState {
         self.active_page = None;
         self.missing_page_name = None;
         self.page_settings_open = false;
+        self.subpage_creator_open = false;
         self.recent_pages.clear();
         self.pinned_pages.clear();
         self.recent_refactors.clear();

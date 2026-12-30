@@ -367,7 +367,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         while (state.total_journal_blocks() == 0
             || state.all_pages_len() == 0
-            || state.on_this_day_len() == 0)
+            || state.pinned_pages().is_empty())
             && Instant::now() < deadline
         {
             app.try_step().expect("app step renders cleanly");
@@ -376,14 +376,36 @@ mod tests {
         assert!(state.journal_days().len() >= 3, "journal stream should load multiple days");
         assert!(
             !state.journal_days()[0].backlinks.is_empty(),
-            "today's journal page should show incoming backlinks from yesterday"
+            "today's journal page should show incoming schedule reminder backlink from yesterday"
         );
         assert!(state.all_pages_len() > 0, "all pages index should populate");
-        assert!(state.on_this_day_len() > 0, "on_this_day should populate");
+        assert!(
+            state.pinned_pages().len() >= 2,
+            "tutorial workspace should pin 快速上手 and TODO"
+        );
 
         // Regression test: real pointer click in the middle of a RichParagraph must place
         // the caret near the clicked character (neither 0 nor end of string).
+        // Capture pristine Journal screenshots before interactive click/edit assertions mutate block 0.
         app.try_step().expect("layout before pointer click");
+        if std::env::var_os("SU_SNAPSHOT_JOURNAL").is_some()
+            || std::env::var_os("SU_SNAPSHOT_JOURNAL_DARK").is_some()
+        {
+            state.dismiss_toast();
+            app.try_step().expect("settle pristine journal");
+            app.render().expect("render pristine journal");
+            if let Ok(path) = std::env::var("SU_SNAPSHOT_JOURNAL") {
+                let _ = std::fs::write(path, &*fb.borrow());
+            }
+            if let Ok(path) = std::env::var("SU_SNAPSHOT_JOURNAL_DARK") {
+                prefs.toggle_theme();
+                app.try_step().expect("apply dark theme for journal snapshot");
+                app.render().expect("render dark journal");
+                let _ = std::fs::write(path, &*fb.borrow());
+                prefs.toggle_theme();
+                app.try_step().expect("restore light theme after journal snapshot");
+            }
+        }
         app.render().expect("paint RichParagraph so last_screen_origin is recorded");
         let first_blk_raw = state.journal_days()[0].blocks[0].clone();
         // Locate the first rendered RichParagraph's exact logical screen origin
@@ -416,16 +438,17 @@ mod tests {
         // Regression test: clicking the trailing empty block line below today's blocks
         // must actually create and focus a new empty block.
         let before_count = state.journal_days()[0].blocks.len();
-        let last_today_origin = app
+        let today_trailing_rect = app
             .world
-            .query::<crate::views::rich_text::RichParagraph>()
+            .query::<mirui::ui::widgets::Text>()
             .iter()
-            .map(|(_, r)| r.screen_origin())
-            .filter(|p| p.y > Fixed::ZERO && p.y < Fixed::from_int(440))
-            .max_by_key(|p| p.y.to_bits())
-            .expect("today's last block rendered");
-        let ghost_x = last_today_origin.x + Fixed::from_int(40);
-        let ghost_y = last_today_origin.y + Fixed::from_int(32);
+            .filter(|(_, t)| t.resolve(None).as_ref() == "继续写作…")
+            .filter_map(|(ent, _)| app.rect_of(ent))
+            .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+            .min_by_key(|r| r.y.to_bits())
+            .expect("today's trailing continuation line rendered");
+        let ghost_x = today_trailing_rect.x + Fixed::from_int(40);
+        let ghost_y = today_trailing_rect.y + today_trailing_rect.h / 2;
         mouse_click(&mut app, ghost_x, ghost_y);
         let ghost_deadline = Instant::now() + Duration::from_secs(3);
         while (state.journal_days()[0].blocks.len() <= before_count
@@ -581,23 +604,20 @@ mod tests {
         app.try_step().expect("dismiss toast step renders cleanly");
         app.render().expect("initial Journal render succeeds");
         assert!(app.last_text_layout_failure().is_none());
-        if let Ok(path) = std::env::var("SU_SNAPSHOT_JOURNAL") {
-            let _ = std::fs::write(path, &*fb.borrow());
-        }
 
-        // Open unified Page view for standalone page "老王" (has both own blocks and backlinks)
+        // Open unified Page view for standalone page "TODO" (pinned, has both own blocks and backlinks)
         bus.send(CoreCmd::LoadPage {
-            page_name: "老王".to_string(),
+            page_name: "TODO".to_string(),
         });
-        let _ = nav.push(Route::Page("老王".to_string()));
+        let _ = nav.push(Route::Page("TODO".to_string()));
         let deadline = Instant::now() + Duration::from_secs(3);
         while state.active_page().is_none() && Instant::now() < deadline {
             app.try_step().expect("page step renders cleanly");
             std::thread::sleep(Duration::from_millis(10));
         }
-        let wang = state.active_page().expect("page loaded");
-        assert!(!wang.blocks.is_empty(), "standalone page should have own blocks");
-        assert!(!wang.backlinks.is_empty(), "standalone page should have backlinks");
+        let todo_page = state.active_page().expect("page loaded");
+        assert!(!todo_page.blocks.is_empty(), "standalone page should have own blocks");
+        assert!(!todo_page.backlinks.is_empty(), "standalone page should have backlinks");
         app.render().expect("standalone page render succeeds");
         if let Ok(path) = std::env::var("SU_SNAPSHOT_PAGE") {
             let _ = std::fs::write(path, &*fb.borrow());
@@ -605,13 +625,25 @@ mod tests {
 
         // Exercise Search & AllPages routes + dark theme switch
         let _ = nav.push(Route::Search);
-        let _ = state.search_query().set_text("架构");
-        app.try_step().expect("search step renders cleanly");
+        let _ = state.search_query().set_text("日程提醒");
+        let search_deadline = Instant::now() + Duration::from_secs(3);
+        while state.search_hits_len() == 0 && Instant::now() < search_deadline {
+            app.try_step().expect("search step renders cleanly");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.try_step().expect("layout search results");
         app.render().expect("search render succeeds");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_SEARCH") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
 
         let _ = nav.push(Route::AllPages);
         app.try_step().expect("all pages step renders cleanly");
+        app.try_step().expect("hydrate all pages cells");
         app.render().expect("all pages render succeeds");
+        if let Ok(path) = std::env::var("SU_SNAPSHOT_ALL_PAGES") {
+            let _ = std::fs::write(path, &*fb.borrow());
+        }
 
         let _ = nav.push(Route::Settings);
         app.try_step().expect("mount settings route");

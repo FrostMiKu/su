@@ -130,7 +130,7 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
     // Search returns only new user content, never old demo notes
     worker.send(CoreCmd::SearchBlocks {
         request_id: 1,
-        query: "瓦尔登湖".to_string(),
+        query: "日程提醒".to_string(),
         limit: 10,
     });
     let mut old_hits = None;
@@ -148,4 +148,48 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
 
     // Keep today_journal_day import exercised
     let _ = today_journal_day();
+}
+
+#[test]
+fn tutorial_seed_data_demonstrates_todo_project_hub_and_past_to_today_reminder() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    let seeded_blocks = storage.seed_demo_data().unwrap();
+    assert!(seeded_blocks >= 15);
+
+    // 1. Pinned TODO page aggregates #TODO tasks from multiple days and projects via backlinks
+    let todo = storage.load_page_view("TODO").unwrap();
+    assert!(todo.page.pinned);
+    assert!(todo.page.aliases.contains(&"待办".to_string()));
+    assert!(!todo.blocks.is_empty());
+    assert!(
+        todo.backlinks.len() >= 4,
+        "TODO should collect backlinks across days and projects, got {}",
+        todo.backlinks.len()
+    );
+
+    // 2. Past journal links to today's journal page for schedule reminders
+    let today_name = su_core::model::format_journal_day(today_journal_day());
+    let today_view = storage.load_page_view(&today_name).unwrap();
+    assert!(
+        today_view
+            .backlinks
+            .iter()
+            .any(|b| b.content.contains("日程提醒")),
+        "today's page should receive the schedule reminder backlink written in yesterday's journal"
+    );
+
+    // 3. Sub-path project page aggregates under parent page `项目` and resolves alias `发布计划`
+    let project_parent = storage.load_page_view("项目").unwrap();
+    assert!(
+        project_parent
+            .child_pages
+            .iter()
+            .any(|c| c.name == "项目/产品发布")
+    );
+    let via_alias = storage.load_page_view("发布计划").unwrap();
+    assert_eq!(via_alias.page.name, "项目/产品发布");
+
+    // 4. `阅读清单` demonstrates unlinked mention discovery
+    let reading = storage.load_page_view("阅读清单").unwrap();
+    assert!(!reading.unlinked_mentions.is_empty());
 }

@@ -12,7 +12,7 @@ use crate::views::styles::{SETTINGS_CARD, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 const TYPOGRAPHY_PREVIEW_SAMPLE: &str =
-    "上午和 [[老王]] 梳理了本周计划，保持 #专注/日常 的写作节奏。";
+    "上午推进了 [[项目/产品发布|发布计划]] 的初稿评审，继续处理 #TODO 中的待办事项。";
 
 /// Appearance & Typography tab:
 /// Visual theme cards (`素笺` / `夜砚`), body font size slider with live rich-text preview,

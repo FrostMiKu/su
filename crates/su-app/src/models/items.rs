@@ -1,5 +1,59 @@
 use mirui::prelude::*;
-use su_core::model::{Page, format_journal_day, format_time_hm};
+use su_core::model::{Page, format_journal_day, format_page_heading, format_time_hm};
+
+/// Breadcrumb ancestor entries `(segment_label, full_ancestor_page_name)` for a hierarchical page.
+///
+/// For `"工作/研发/架构"` returns `[("工作", "工作"), ("研发", "工作/研发")]`.
+/// Flat pages and journal date pages return an empty vector.
+pub fn page_parent_breadcrumbs(page_name: &str) -> Vec<(String, String)> {
+    let mut segments: Vec<&str> = page_name.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.len() <= 1 {
+        return Vec::new();
+    }
+    segments.pop();
+    let mut acc = String::new();
+    let mut out = Vec::with_capacity(segments.len());
+    for seg in segments {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        out.push((seg.to_string(), acc.clone()));
+    }
+    out
+}
+
+/// Display heading for the leaf segment of a page (date pages keep formatted journal headings;
+/// hierarchical pages show their leaf segment below the clickable parent breadcrumb).
+pub fn page_leaf_heading(page_name: &str, journal_day: Option<i32>) -> String {
+    if journal_day.is_some() {
+        return format_page_heading(page_name, journal_day);
+    }
+    page_name
+        .rsplit('/')
+        .find(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| page_name.to_string())
+}
+
+/// Compose a canonical child page name under `parent_name`, stripping outer whitespace and `/`.
+pub fn compose_subpage_name(parent_name: &str, raw_child: &str) -> Option<String> {
+    let parent = parent_name.trim().trim_matches('/');
+    let child = raw_child.trim().trim_matches('/');
+    if parent.is_empty() || child.is_empty() {
+        return None;
+    }
+    Some(format!("{parent}/{child}"))
+}
+
+/// Relative display label for `child_name` listed under `parent_name`.
+pub fn relative_subpage_label<'a>(parent_name: &str, child_name: &'a str) -> &'a str {
+    child_name
+        .strip_prefix(parent_name)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(child_name)
+}
 
 /// Prepared navigation stack depth shared across runtime and tests.
 pub const NAV_PATH_CAPACITY: usize = 4096;
@@ -90,13 +144,65 @@ impl SearchHitItem {
         self.page_name.clone()
     }
 
-    pub fn meta_label(&self) -> String {
-        let page_label = match self.page_journal_day {
+    pub fn is_journal_day(&self) -> bool {
+        self.page_journal_day.is_some()
+    }
+
+    pub fn display_page(&self) -> String {
+        match self.page_journal_day {
             Some(day) => format_journal_day(day),
             None => self.page_name.clone(),
-        };
-        format!("{page_label}  {}", format_time_hm(self.created_at))
+        }
     }
+
+    pub fn time_label(&self) -> String {
+        format_time_hm(self.created_at)
+    }
+
+    /// Clean prose preview for search hit rows (unwraps `[[target|display]]`, `[[target]]`,
+    /// leading heading hashes, and raw task checkboxes).
+    pub fn clean_snippet(&self) -> String {
+        clean_search_snippet(&self.snippet)
+    }
+}
+
+fn clean_search_snippet(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .trim_start_matches('#')
+        .trim_start()
+        .strip_prefix("- [ ] ")
+        .or_else(|| trimmed.strip_prefix("- [x] "))
+        .or_else(|| trimmed.strip_prefix("- [X] "))
+        .or_else(|| trimmed.strip_prefix("> "))
+        .unwrap_or_else(|| {
+            if trimmed.starts_with('#') && trimmed.trim_start_matches('#').starts_with(' ') {
+                trimmed.trim_start_matches('#').trim_start()
+            } else {
+                trimmed
+            }
+        });
+
+    let mut out = String::with_capacity(stripped.len());
+    let mut rest = stripped;
+    while let Some(open) = rest.find("[[") {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 2..];
+        if let Some(close) = after_open.find("]]") {
+            let inner = &after_open[..close];
+            let display = inner
+                .split_once('|')
+                .map(|(_, d)| d.trim())
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| inner.trim());
+            out.push_str(display);
+            rest = &after_open[close + 2..];
+        } else {
+            rest = after_open;
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace("~~", "")
 }
 
 /// Fixed-height row item for the unified Page directory & sidebar day links (`LazyList`).
@@ -137,6 +243,14 @@ impl PageRowItem {
 
     pub fn aliases(&self) -> Vec<String> {
         self.aliases.clone()
+    }
+
+    pub fn alias_suffix(&self) -> String {
+        if self.aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", self.aliases.join("、"))
+        }
     }
 }
 

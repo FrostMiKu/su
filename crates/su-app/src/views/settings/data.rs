@@ -85,7 +85,7 @@ pub fn data_settings_tab(
 
             // Card 3: Local Storage & Sample Notes
             Column (style: SETTINGS_CARD, gap: 14) {
-                settings_card_header("本地存储与示例", "你的全部笔记始终保存在当前设备中")
+                settings_card_header("本地存储与入门示例", "你的全部笔记始终保存在当前设备中")
 
                 path_display_row("数据目录", data_dir_display)
 
@@ -98,8 +98,8 @@ pub fn data_settings_tab(
                     align: AlignItems::Center
                 ) [PointerFocus::Preserve] {
                     setting_label_pair(
-                        "载入示例笔记",
-                        "添加一组包含双链、多级标签与往年今日的示例笔记用于体验"
+                        "载入入门示例",
+                        "创建一组包含 #TODO 项目管理、跨日期日程提醒与使用技巧的交互式教程笔记"
                     )
                     Button (
                         text: "载入示例",
@@ -120,7 +120,7 @@ pub fn data_settings_tab(
                 ) [PointerFocus::Preserve] {
                     setting_label_pair(
                         "清空全部数据",
-                        "清空示例笔记与当前工作区中的全部页面和正文块，回到空白状态正式开始记录"
+                        "清空入门示例与当前工作区中的全部页面和正文块，回到空白状态正式开始记录"
                     )
                     Button (
                         text: "清空全部数据",

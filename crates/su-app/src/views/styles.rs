@@ -79,19 +79,6 @@ pub const DANGER_BTN: StylePreset<Button> = style!(
     shrink: 0
 );
 
-/// Delicate Hashtag capsule pill (soft botanical jade tint).
-pub const HASHTAG_PILL: StylePreset<Button> = style!(
-    height: 24,
-    padding: (9, 2),
-    border_radius: 12,
-    font_size: 12,
-    normal_color: ThemedColor::Token(tokens::TAG_BG),
-    pressed_color: ColorToken::Secondary,
-    text_color: ColorToken::Secondary,
-    pressed_text_color: ColorToken::OnSecondary,
-    shrink: 0
-);
-
 /// Quiet section heading inside page and settings views.
 pub const SECTION_LABEL: StylePreset<Text> = style!(
     font_size: 11,

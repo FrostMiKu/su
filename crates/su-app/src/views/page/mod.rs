@@ -2,17 +2,21 @@ mod panels;
 
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
-use su_core::model::{CoreCmd, PageViewData, format_page_heading};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar, TextOverflow};
+use su_core::model::{CoreCmd, PageViewData};
 
 use crate::bridge::{CoreBus, navigate_back, open_page};
-use crate::models::{ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs};
+use crate::models::{
+    ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs, page_leaf_heading,
+    page_parent_breadcrumbs, relative_subpage_label,
+};
 use crate::theme::tokens;
 use crate::views::page::panels::{
-    page_aliases_panel, page_refactor_panel, parse_aliases_csv, unlinked_mentions_panel,
+    page_aliases_panel, page_refactor_panel, parse_aliases_csv, subpage_creator_panel,
+    unlinked_mentions_panel,
 };
 use crate::views::styles::{
-    BODY_PARAGRAPH, GHOST_BTN, HASHTAG_PILL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
+    BODY_PARAGRAPH, GHOST_BTN, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
 use crate::widgets::block_editor::{
     block_row, trailing_hit_area, trailing_node, trailing_node_slot,
@@ -40,17 +44,22 @@ pub fn page_detail_view(
     nav: model!(NavigationPath<Route>),
     requested_name: String,
 ) -> Entity {
+    let crumbs_vis_req = requested_name.clone();
+    let crumbs_req = requested_name.clone();
     let title_req = requested_name.clone();
     let count_req = requested_name.clone();
     let pin_tap_req = requested_name.clone();
     let pin_icon_req = requested_name.clone();
     let pin_text_req = requested_name.clone();
+    let subpage_btn_req = requested_name.clone();
+    let subpage_panel_req = requested_name.clone();
     let manage_btn_req = requested_name.clone();
     let settings_req = requested_name.clone();
     let blocks_req = requested_name.clone();
     let ghost_req = requested_name.clone();
     let hit_area_req = requested_name.clone();
     let children_vis_req = requested_name.clone();
+    let children_count_req = requested_name.clone();
     let children_req = requested_name.clone();
     let bl_vis_req = requested_name.clone();
     let bl_count_req = requested_name.clone();
@@ -78,11 +87,52 @@ pub fn page_detail_view(
                 Column (width: Dimension::FULL, gap: 8, shrink: 0) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
                         Column (gap: 2, shrink: 1) {
+                            if ${
+                                let name = active_page_for(&state, &crumbs_vis_req)
+                                    .map(|d| d.page.name)
+                                    .unwrap_or_else(|| crumbs_vis_req.clone());
+                                !page_parent_breadcrumbs(&name).is_empty()
+                            } {
+                                Row (gap: 2, align: AlignItems::Center, wrap: FlexWrap::Wrap) [PointerFocus::Preserve] {
+                                    walk ${
+                                        let name = active_page_for(&state, &crumbs_req)
+                                            .map(|d| d.page.name)
+                                            .unwrap_or_else(|| crumbs_req.clone());
+                                        page_parent_breadcrumbs(&name)
+                                    } with crumb by crumb.1.clone() {
+                                        Row (gap: 2, align: AlignItems::Center, shrink: 0) {
+                                            Button (
+                                                height: 22,
+                                                padding: (5, 1),
+                                                border_radius: 5,
+                                                size: ButtonSize::Custom,
+                                                normal_color: tokens::CANVAS,
+                                                pressed_color: tokens::NAV_ACTIVE
+                                            ) on Tap {
+                                                open_page(&bus, &nav, &editor, &suggest, crumb.1.clone());
+                                            } {
+                                                Text (
+                                                    crumb.0.clone(),
+                                                    font_size: 12,
+                                                    text_color: ColorToken::Primary,
+                                                    paragraph: ParagraphStyle::label_start()
+                                                )
+                                            }
+                                            Text (
+                                                "/",
+                                                font_size: 12,
+                                                text_color: tokens::TEXT_FAINT,
+                                                paragraph: ParagraphStyle::label_start()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text (
                                 text: ${
                                     active_page_for(&state, &title_req)
-                                        .map(|d| format_page_heading(&d.page.name, d.page.journal_day))
-                                        .unwrap_or_else(|| title_req.clone())
+                                        .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
+                                        .unwrap_or_else(|| page_leaf_heading(&title_req, None))
                                 },
                                 font_size: 24,
                                 text_color: ColorToken::OnSurface,
@@ -154,6 +204,27 @@ pub fn page_detail_view(
                                     }
                                 }
 
+                                if ${ active_page_for(&state, &subpage_btn_req).is_some() } {
+                                    Button (
+                                        style: GHOST_BTN,
+                                        size: ButtonSize::Compact
+                                    ) on Tap {
+                                        state.toggle_subpage_creator();
+                                    } {
+                                        Row (gap: 4, align: AlignItems::Center) {
+                                            View (frame: 12, shrink: 0) [
+                                                LucideIcon::new(Lucide::Plus, ColorToken::OnSurfaceVariant)
+                                            ]
+                                            Text (
+                                                "子页面",
+                                                font_size: 12,
+                                                text_color: ColorToken::OnSurfaceVariant,
+                                                paragraph: ParagraphStyle::label_start()
+                                            )
+                                        }
+                                    }
+                                }
+
                                 if ${ active_page_for(&state, &manage_btn_req).is_some_and(|d| d.page.id > 0) } {
                                     Button (
                                         text: ${
@@ -197,7 +268,18 @@ pub fn page_detail_view(
                     }
                 } else {
                     Column (width: Dimension::FULL, gap: 20, shrink: 0) {
-                        // Collapsible Page Management (Aliases + Global Rename / Merge / Delete Links)
+                    // Inline Sub-page Creator
+                    if ${ state.subpage_creator_open() && active_page_for(&state, &subpage_panel_req).is_some() } {
+                        subpage_creator_panel(
+                            bus.clone(),
+                            state.clone(),
+                            editor.clone(),
+                            suggest.clone(),
+                            nav.clone(),
+                        )
+                    }
+
+                    // Collapsible Page Management (Aliases + Global Rename / Merge / Delete Links)
                     if ${ state.page_settings_open() && active_page_for(&state, &settings_req).is_some_and(|d| d.page.id > 0) } {
                         Column (width: Dimension::FULL, gap: 12, shrink: 0) {
                             page_aliases_panel(bus.clone(), state.clone())
@@ -261,23 +343,64 @@ pub fn page_detail_view(
                         }
                     }
 
-                    // Sub-path pages (e.g. 工作/架构 under 工作)
+                    // Sub-path pages (e.g. 项目/产品发布 under 项目)
                     if ${ active_page_for(&state, &children_vis_req).is_some_and(|d| !d.child_pages.is_empty()) } {
-                        Column (style: PANEL_CARD, gap: 8) {
-                            Text ("子层级页面", style: SECTION_LABEL)
-                            Row (width: Dimension::FULL, wrap: FlexWrap::Wrap, gap: 6) {
+                        Column (style: PANEL_CARD, gap: 10) {
+                            Row (
+                                width: Dimension::FULL,
+                                justify: JustifyContent::SpaceBetween,
+                                align: AlignItems::Center
+                            ) [PointerFocus::Preserve] {
+                                Text (
+                                    text: ${
+                                        let count = active_page_for(&state, &children_count_req)
+                                            .map(|d| d.child_pages.len())
+                                            .unwrap_or(0);
+                                        format!("子层级页面 · {count}")
+                                    },
+                                    style: SECTION_LABEL
+                                )
+                                Button (
+                                    style: GHOST_BTN,
+                                    height: 24,
+                                    padding: (7, 2),
+                                    size: ButtonSize::Compact
+                                ) on Tap {
+                                    state.toggle_subpage_creator();
+                                } {
+                                    Row (gap: 4, align: AlignItems::Center) {
+                                        View (frame: 11, shrink: 0) [
+                                            LucideIcon::new(Lucide::Plus, ColorToken::OnSurfaceVariant)
+                                        ]
+                                        Text (
+                                            "新建",
+                                            font_size: 11,
+                                            text_color: ColorToken::OnSurfaceVariant,
+                                            paragraph: ParagraphStyle::label_start()
+                                        )
+                                    }
+                                }
+                            }
+                            Column (width: Dimension::FULL, gap: 6, shrink: 0) {
                                 walk ${
                                     active_page_for(&state, &children_req)
-                                        .map(|d| d.child_pages)
+                                        .map(|d| {
+                                            let parent = d.page.name;
+                                            d.child_pages
+                                                .into_iter()
+                                                .map(|c| (parent.clone(), c))
+                                                .collect::<Vec<_>>()
+                                        })
                                         .unwrap_or_default()
-                                } with child {
-                                    Button (
-                                        text: format!("{} ({})", child.name, child.backlink_count),
-                                        style: HASHTAG_PILL,
-                                        size: ButtonSize::Compact
-                                    ) on Tap {
-                                        open_page(&bus, &nav, &editor, &suggest, child.name.clone());
-                                    }
+                                } with pair by pair.1.name.clone() {
+                                    child_page_row(
+                                        pair.0,
+                                        pair.1,
+                                        bus.clone(),
+                                        editor.clone(),
+                                        suggest.clone(),
+                                        nav.clone(),
+                                    )
                                 }
                             }
                         }
@@ -332,6 +455,71 @@ pub fn page_detail_view(
                 }
 
                 View (width: Dimension::FULL, height: 64, shrink: 0)
+            }
+        }
+    }
+}
+
+#[compose]
+fn child_page_row(
+    parent_name: String,
+    child: su_core::model::Page,
+    bus: model!(CoreBus),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    nav: model!(NavigationPath<Route>),
+) -> Entity {
+    let target_name = child.name.clone();
+    let label = relative_subpage_label(&parent_name, &child.name).to_string();
+    let meta_label = format!("{} 块 · {} 反链", child.block_count, child.backlink_count);
+    let icon = if child.pinned {
+        Lucide::Star
+    } else {
+        Lucide::FileText
+    };
+    let icon_color = if child.pinned {
+        ThemedColor::from(ColorToken::Tertiary)
+    } else {
+        ThemedColor::from(tokens::TEXT_FAINT)
+    };
+
+    ui! {
+        Button (
+            width: Dimension::FULL,
+            height: 34,
+            padding: (10, 4),
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Center,
+            border: (tokens::HAIRLINE, 1),
+            border_radius: 7,
+            size: ButtonSize::Custom,
+            normal_color: tokens::CANVAS,
+            pressed_color: tokens::NAV_ACTIVE
+        ) on Tap {
+            open_page(&bus, &nav, &editor, &suggest, target_name.clone());
+        } {
+            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                Row (width: Dimension::Auto, grow: 1, gap: 7, align: AlignItems::Center) {
+                    View (frame: 13, shrink: 0) [
+                        LucideIcon::new(icon, icon_color)
+                    ]
+                    Text (
+                        label,
+                        width: Dimension::Auto,
+                        grow: 1,
+                        font_size: 13,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                            .with_overflow(TextOverflow::Ellipsis)
+                    )
+                }
+                Text (
+                    meta_label,
+                    font: FontToken::Mono,
+                    font_size: 11,
+                    text_color: tokens::TEXT_FAINT,
+                    paragraph: ParagraphStyle::label_end()
+                )
             }
         }
     }

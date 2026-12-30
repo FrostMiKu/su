@@ -50,14 +50,14 @@ fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
 
     // Even when Settings is opened above a Page route that sits above an earlier Settings route,
     // mounting a second Settings page instance must succeed without widget ID collisions.
-    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "老王".to_string());
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "TODO".to_string());
     h.app.try_step().expect("push Page over Settings");
     open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Settings);
     h.app.try_step().expect("push second Settings above Page without id collision");
     assert_eq!(h.nav.top(), Some(Route::Settings));
 
     navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
-    assert_eq!(h.nav.top(), Some(Route::Page("老王".to_string())));
+    assert_eq!(h.nav.top(), Some(Route::Page("TODO".to_string())));
     navigate_home(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
     assert!(h.nav.is_empty(), "navigating home returns to Journal root");
 
@@ -160,16 +160,16 @@ fn logseq_sidebar_tracks_favorites_recent_visits_and_export() {
         "sidebar recent trail should populate on startup"
     );
 
-    // Visiting a page referenced via `#情绪/平静` promotes its canonical page name without `#`
-    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "情绪/平静".to_string());
+    // Visiting a page referenced via `#项目/产品发布` promotes its canonical page name without `#`
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "项目/产品发布".to_string());
     assert!(h.wait_until(Duration::from_secs(3), |h| {
         h.state
             .active_page()
-            .is_some_and(|p| p.page.name == "情绪/平静")
+            .is_some_and(|p| p.page.name == "项目/产品发布")
     }));
     assert_eq!(
         h.state.recent_pages().first().map(|e| e.page_name.as_str()),
-        Some("情绪/平静"),
+        Some("项目/产品发布"),
         "opening a page referenced by hashtag records its canonical page name"
     );
 
@@ -345,16 +345,16 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
     h.app.try_step().expect("settle initial layout");
     h.app.render().expect("render initial sidebar");
 
-    // Locate the pinned "老王" row inside the left sidebar (x < 210)
+    // Locate the pinned "TODO" row inside the left sidebar (x < 210)
     let pinned_rect = h
         .app
         .world
         .query::<mirui::ui::widgets::Text>()
         .iter()
-        .filter(|(_, t)| t.resolve(None).as_ref() == "老王")
+        .filter(|(_, t)| t.resolve(None).as_ref() == "TODO")
         .filter_map(|(ent, _)| h.app.rect_of(ent))
         .find(|r| r.x < Fixed::from_int(210))
-        .expect("pinned 老王 row visible in sidebar");
+        .expect("pinned TODO row visible in sidebar");
 
     let cx = pinned_rect.x + pinned_rect.w / 2;
     let cy = pinned_rect.y + pinned_rect.h / 2;
@@ -363,10 +363,10 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
     super::mouse_click(&mut h.app, cx, cy);
     assert!(
         h.wait_until(Duration::from_secs(5), |h| {
-            h.nav.top() == Some(Route::Page("老王".to_string()))
+            h.nav.top() == Some(Route::Page("TODO".to_string()))
                 && h.state
                     .active_page()
-                    .is_some_and(|p| p.page.name == "老王")
+                    .is_some_and(|p| p.page.name == "TODO")
         }),
         "left-clicking sidebar page row must open page"
     );
@@ -394,7 +394,7 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
         .state
         .page_context_menu()
         .expect("right-click must open sidebar page context menu");
-    assert_eq!(ctx_menu.page_name, "老王");
+    assert_eq!(ctx_menu.page_name, "TODO");
     assert_eq!(ctx_menu.source, crate::models::PageContextSource::SidebarPinned);
 
     // Context menu omits redundant "打开页面" action
@@ -447,12 +447,12 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
         matches!(
             h.state.pending_danger(),
             Some(crate::models::PendingDangerAction::DeletePage { ref page_name, .. })
-                if page_name == "老王"
+                if page_name == "TODO"
         ),
         "clicking 删除页面 must open confirmation dialog"
     );
 
-    // 4. Confirm deletion -> deletes page, pops deleted Route::Page("老王"), clears sidebar entry
+    // 4. Confirm deletion -> deletes page, pops deleted Route::Page("TODO"), clears sidebar entry
     let confirm_delete_rect = h
         .app
         .world
@@ -469,17 +469,17 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
     );
     assert!(
         h.wait_until(Duration::from_secs(5), |h| {
-            h.nav.top() != Some(Route::Page("老王".to_string()))
+            h.nav.top() != Some(Route::Page("TODO".to_string()))
                 && !h
                     .state
                     .pinned_pages()
                     .iter()
-                    .any(|p| p.page_name == "老王")
+                    .any(|p| p.page_name == "TODO")
                 && !h
                     .state
                     .recent_pages()
                     .iter()
-                    .any(|p| p.page_name == "老王")
+                    .any(|p| p.page_name == "TODO")
         }),
         "confirming DeletePage must remove page and leave deleted route"
     );
@@ -551,6 +551,189 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
                 && h.state.recent_pages().is_empty()
         }),
         "confirming ClearAllData must reset workspace to clean empty state"
+    );
+
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::prelude::*;
+    use mirui::surface::InputEvent;
+
+    let mut h = HeadlessHarness::new(true);
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state.all_pages_len() >= 5 && !h.state.pinned_pages().is_empty()
+    }));
+    h.state.dismiss_toast();
+
+    // 1. Opening a hierarchical page renders clickable parent breadcrumb ("项目") + leaf heading ("产品发布")
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "项目/产品发布".to_string());
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.state
+            .active_page()
+            .is_some_and(|p| p.page.name == "项目/产品发布")
+    }));
+    h.app.try_step().expect("layout child page with breadcrumb");
+    h.app.render().expect("render child page with breadcrumb");
+
+    let has_leaf_heading = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .any(|(ent, t)| {
+            t.resolve(None).as_ref() == "产品发布"
+                && h.app
+                    .rect_of(ent)
+                    .is_some_and(|r| r.x >= Fixed::from_int(210) && r.w > Fixed::ZERO)
+        });
+    assert!(has_leaf_heading, "child page heading should show leaf segment 产品发布");
+
+    let crumb_rect = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "项目")
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.x >= Fixed::from_int(210) && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        })
+        .min_by_key(|r| r.y.to_bits())
+        .expect("clickable 项目 parent breadcrumb rendered");
+
+    // 2. Clicking parent breadcrumb navigates directly to `项目`, showing `子层级页面 · 1`
+    super::mouse_click(
+        &mut h.app,
+        crumb_rect.x + crumb_rect.w / 2,
+        crumb_rect.y + crumb_rect.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.nav.top() == Some(Route::Page("项目".to_string()))
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.page.name == "项目" && p.child_pages.len() == 1)
+        }),
+        "clicking parent breadcrumb must open parent page 项目"
+    );
+    h.app.try_step().expect("layout parent page");
+
+    // 3. Clicking `子页面` button opens inline sub-page creator, creating `项目/用户调研`
+    let add_subpage_btn = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "子页面")
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.x >= Fixed::from_int(210) && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        })
+        .next()
+        .expect("子页面 action button rendered in page header");
+    super::mouse_click(
+        &mut h.app,
+        add_subpage_btn.x + add_subpage_btn.w / 2,
+        add_subpage_btn.y + add_subpage_btn.h / 2,
+    );
+    h.app.try_step().expect("open inline sub-page creator");
+    assert!(h.state.subpage_creator_open());
+
+    let _ = h.state.subpage_input_doc().set_text("用户调研");
+    h.app.try_step().expect("update subpage input text");
+
+    let create_btn = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "创建并打开")
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.x >= Fixed::from_int(210) && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        })
+        .next()
+        .expect("创建并打开 button rendered");
+    super::mouse_click(
+        &mut h.app,
+        create_btn.x + create_btn.w / 2,
+        create_btn.y + create_btn.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.nav.top() == Some(Route::Page("项目/用户调研".to_string()))
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.page.name == "项目/用户调研" && p.page.id > 0)
+        }),
+        "submitting sub-page creator must create and open 项目/用户调研"
+    );
+    assert!(!h.state.subpage_creator_open());
+
+    // 4. Right-clicking `TODO` in sidebar -> `新建子页面` navigates to `TODO` with creator open
+    let todo_sidebar = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "TODO")
+        .filter_map(|(ent, _)| h.app.rect_of(ent))
+        .find(|r| r.x < Fixed::from_int(210))
+        .expect("TODO pinned row visible in sidebar");
+    let sx = todo_sidebar.x + todo_sidebar.w / 2;
+    let sy = todo_sidebar.y + todo_sidebar.h / 2;
+    h.app.send_input(InputEvent::PointerDown {
+        x: sx,
+        y: sy,
+        button: PointerButton::Secondary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    h.app.try_step().expect("open sidebar context menu");
+    h.app.send_input(InputEvent::PointerUp {
+        x: sx,
+        y: sy,
+        button: PointerButton::Secondary,
+        kind: PointerKind::Mouse,
+        id: 0,
+    });
+    h.app.try_step().expect("release right click");
+
+    let ctx_new_sub = h
+        .app
+        .world
+        .query::<mirui::ui::widgets::Text>()
+        .iter()
+        .filter(|(_, t)| t.resolve(None).as_ref() == "新建子页面")
+        .filter_map(|(ent, _)| {
+            h.app
+                .rect_of(ent)
+                .filter(|r| r.x < Fixed::from_int(320) && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        })
+        .last()
+        .expect("新建子页面 context menu item rendered");
+    super::mouse_click(
+        &mut h.app,
+        ctx_new_sub.x + ctx_new_sub.w / 2,
+        ctx_new_sub.y + ctx_new_sub.h / 2,
+    );
+    assert!(
+        h.wait_until(Duration::from_secs(5), |h| {
+            h.nav.top() == Some(Route::Page("TODO".to_string()))
+                && h.state
+                    .active_page()
+                    .is_some_and(|p| p.page.name == "TODO")
+                && h.state.subpage_creator_open()
+        }),
+        "clicking 新建子页面 in context menu must open target page with inline creator expanded"
     );
 
     let tmp_dir = h.tmp_dir.clone();

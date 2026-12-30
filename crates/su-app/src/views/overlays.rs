@@ -366,6 +366,7 @@ pub fn page_context_menu_popover(
 
     let pin_name = page_name.clone();
     let recent_name = page_name.clone();
+    let subpage_name = page_name.clone();
     let manage_name = page_name.clone();
     let delete_name = page_name.clone();
 
@@ -451,6 +452,36 @@ pub fn page_context_menu_popover(
                         ]
                         Text (
                             "从最近访问移除",
+                            font_size: 12,
+                            text_color: ColorToken::OnSurface,
+                            paragraph: ParagraphStyle::label_start()
+                        )
+                    }
+                }
+            }
+
+            if can_delete {
+                Button (
+                    width: Dimension::FULL,
+                    height: 30,
+                    padding: (8, 4),
+                    justify: JustifyContent::FlexStart,
+                    align: AlignItems::Center,
+                    border_radius: 6,
+                    size: ButtonSize::Custom,
+                    normal_color: tokens::CANVAS,
+                    pressed_color: tokens::CARD_BG
+                ) [PointerFocus::Preserve] on Tap {
+                    state.close_page_context_menu();
+                    state.open_subpage_creator_for(&subpage_name);
+                    open_page(&bus, &nav, &editor, &suggest, subpage_name.clone());
+                } {
+                    Row (gap: 8, align: AlignItems::Center) {
+                        View (frame: 13, shrink: 0) [
+                            LucideIcon::new(Lucide::Plus, ColorToken::OnSurfaceVariant)
+                        ]
+                        Text (
+                            "新建子页面",
                             font_size: 12,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label_start()

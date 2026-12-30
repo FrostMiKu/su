@@ -315,14 +315,19 @@ fn backlink_cannot_merge_or_move_to_a_hidden_journal_neighbor() {
         h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
             >= 2)
     );
-    h.open_detail("跑步");
-    let first = h.state.journal_days()[0].blocks[0].clone();
-    assert!(h.state.active_page().unwrap().backlinks.contains(&first));
-    focus(&mut h, &first, first.content.len());
+    h.open_detail("快速上手");
+    let linked = h.state.journal_days()[0]
+        .blocks
+        .iter()
+        .find(|b| b.content.contains("快速上手"))
+        .expect("today's tutorial journal links to 快速上手")
+        .clone();
+    assert!(h.state.active_page().unwrap().backlinks.contains(&linked));
+    focus(&mut h, &linked, linked.content.len());
     press(&mut h, PhysicalKey::ArrowRight);
     press(&mut h, PhysicalKey::Delete);
-    assert_caret(&h, &first, first.content.len());
-    assert_eq!(h.editor.edit_draft_text(), first.content);
+    assert_caret(&h, &linked, linked.content.len());
+    assert_eq!(h.editor.edit_draft_text(), linked.content);
     assert!(!h.editor.has_unsaved_changes());
     let dir = h.tmp_dir.clone();
     drop(h);

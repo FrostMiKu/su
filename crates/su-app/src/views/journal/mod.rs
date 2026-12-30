@@ -66,12 +66,12 @@ pub fn journal_page(
                             paragraph: ParagraphStyle::label()
                         )
                         Text (
-                            "点击上方任意位置直接写作。使用 [[页面名]] 连接人物、主题或未来日期（如 [[2026-12-31]]），所有反向链接会自动汇总。",
+                            "点击上方直接开始记录。使用 [[页面名]] 或 #标签 连接待办、项目与未来日期，所有关联内容会自动汇总。",
                             font_size: 14,
                             text_color: ColorToken::OnSurfaceVariant,
                             paragraph: BODY_PARAGRAPH
                         )
-                        Button (text: "载入示例笔记体验完整功能", style: PRIMARY_BTN) on Tap {
+                        Button (text: "载入入门示例", style: PRIMARY_BTN) on Tap {
                             bus.send(CoreCmd::SeedDemoData);
                         }
                     }

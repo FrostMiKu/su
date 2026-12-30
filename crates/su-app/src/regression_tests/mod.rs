@@ -410,35 +410,35 @@ fn navigation_back_and_home_reload_expected_page_without_mixup() {
     let mut h = HeadlessHarness::new(true);
     assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
 
-    // Open 老王 -> verify loaded
-    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "老王".to_string());
+    // Open TODO -> verify loaded
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "TODO".to_string());
     assert!(h.wait_until(Duration::from_secs(3), |h| {
         h.state
             .active_page()
-            .is_some_and(|p| p.page.name == "老王")
+            .is_some_and(|p| p.page.name == "TODO")
     }));
 
-    // Enter 跑步 from 老王 -> verify loaded
-    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "跑步".to_string());
+    // Enter 阅读清单 from TODO -> verify loaded
+    open_page(&h.bus, &h.nav, &h.editor, &h.suggest, "阅读清单".to_string());
     assert!(h.wait_until(Duration::from_secs(3), |h| {
         h.state
             .active_page()
-            .is_some_and(|p| p.page.name == "跑步")
+            .is_some_and(|p| p.page.name == "阅读清单")
     }));
 
-    // Navigate back -> route becomes 老王, stale 跑步 body is cleared immediately, then 老王 loads
+    // Navigate back -> route becomes TODO, stale 阅读清单 body is cleared immediately, then TODO loads
     navigate_back(&h.bus, &h.state, &h.nav, &h.editor, &h.suggest, &h.prefs);
-    assert_eq!(h.nav.top(), Some(Route::Page("老王".to_string())));
+    assert_eq!(h.nav.top(), Some(Route::Page("TODO".to_string())));
     assert!(
         h.state
             .active_page()
-            .is_none_or(|p| p.page.name == "老王"),
-        "going back to 老王 must never keep 跑步 as active_page"
+            .is_none_or(|p| p.page.name == "TODO"),
+        "going back to TODO must never keep 阅读清单 as active_page"
     );
     assert!(h.wait_until(Duration::from_secs(3), |h| {
         h.state
             .active_page()
-            .is_some_and(|p| p.page.name == "老王")
+            .is_some_and(|p| p.page.name == "TODO")
     }));
 
     // Return home -> nav empty, active_page cleared, journal stream available
