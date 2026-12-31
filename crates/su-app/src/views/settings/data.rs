@@ -99,7 +99,7 @@ pub fn data_settings_tab(
                 ) [PointerFocus::Preserve] {
                     setting_label_pair(
                         "载入入门示例",
-                        "创建一组包含 #TODO 项目管理、跨日期日程提醒与使用技巧的交互式教程笔记"
+                        "跟着示例练习快捷命令、跨日期日程提醒和 #TODO 项目管理"
                     )
                     Button (
                         text: "载入示例",

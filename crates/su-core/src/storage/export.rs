@@ -80,10 +80,9 @@ impl SuStorage {
         Ok(file_count)
     }
 
-    /// Seed a user-facing interactive tutorial workspace demonstrating `#TODO` project
-    /// management, cross-date schedule reminders (past journal linking to today and today
-    /// linking to a future date), aliases, sub-path pages, nested lists, and unlinked mentions.
+    /// Seed the interactive guides and the journal and project pages they link to.
     pub fn seed_demo_data(&mut self) -> Result<(), RefactorError> {
+        const QUICK_COMMANDS: &str = "快捷命令";
         let today = today_journal_day();
         let yesterday = shift_journal_day(today, -1);
         let three_days_ago = shift_journal_day(today, -3);
@@ -105,7 +104,9 @@ impl SuStorage {
             (
                 today_name.clone(),
                 now - 3 * 3600 * 1000 + 10,
-                "在「溯」中，日记、主题与标签都是彼此相连的页面。点击 [[快速上手|使用指南]] 查看完整玩法，或点击任意段落直接编辑。".to_string(),
+                format!(
+                    "点击任意段落就能编辑。打开 [[快速上手|使用指南]] 了解日记、主题与标签如何相连，或到 [[{QUICK_COMMANDS}]] 试试用 `/周末` 给自己留个提醒。"
+                ),
             ),
             (
                 today_name.clone(),
@@ -211,7 +212,9 @@ impl SuStorage {
             (
                 "快速上手".to_string(),
                 now - 24 * 3600 * 1000 + 80,
-                "- 列表中按 **Tab** / **Shift+Tab** 调整缩进，有序列表会自动按层级重排编号\n- 在左侧边栏或「全部页面」中**右键**任意页面，可快速置顶、管理别名与重命名，或删除页面".to_string(),
+                format!(
+                    "- 到 [[{QUICK_COMMANDS}]] 跟着练习，用 `/周末` 选好还书日期，再用 `/待办` 加上复选框\n- 列表中按 **Tab** / **Shift+Tab** 调整缩进，有序列表会自动按层级重排编号\n- 在左侧边栏或「全部页面」中**右键**任意页面，可快速置顶、管理别名与重命名，或删除页面"
+                ),
             ),
             // Standalone TODO hub page (pinned)
             (
@@ -252,6 +255,11 @@ impl SuStorage {
 
         for (page_name, ts, content) in &tutorial_blocks {
             self.create_block_with_ts(page_name, content, *ts)?;
+        }
+
+        if self.load_page_view(QUICK_COMMANDS)?.blocks.is_empty() {
+            let guide = include_str!("demo/quick_commands.md").trim_end();
+            self.save_document(QUICK_COMMANDS, None, "", guide)?;
         }
 
         if let Some(page) = self.find_page_by_name("快速上手")? {

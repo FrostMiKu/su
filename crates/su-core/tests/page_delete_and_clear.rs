@@ -141,6 +141,17 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
 }
 
 #[test]
+fn loading_examples_preserves_existing_quick_commands_notes() {
+    let mut storage = SuStorage::open_in_memory().unwrap();
+    let page = "快捷命令";
+    let note = "我常用的命令是 `/周末`";
+    storage.create_block(page, note).unwrap();
+    storage.seed_demo_data().unwrap();
+    let guide = storage.load_page_view(page).unwrap();
+    assert_eq!(su_core::parser::page_source(&guide.blocks), note);
+}
+
+#[test]
 fn tutorial_seed_data_demonstrates_todo_project_hub_and_past_to_today_reminder() {
     let mut storage = SuStorage::open_in_memory().unwrap();
     storage.seed_demo_data().unwrap();

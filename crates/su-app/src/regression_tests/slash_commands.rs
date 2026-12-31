@@ -30,6 +30,46 @@ fn new_paragraph() -> HeadlessHarness {
 }
 
 #[test]
+fn demo_guide_turns_the_weekend_exercise_into_a_journal_reminder() {
+    use chrono::{Datelike, Days};
+
+    let mut h = HeadlessHarness::new(true);
+    let page = "快捷命令";
+    h.open_detail(page);
+    h.state.dismiss_toast();
+    let guide = h.state.active_page().unwrap();
+    for entry in ["快速上手", &today_page_name()] {
+        assert!(guide.backlinks.iter().any(|link| link.page_name == entry));
+    }
+    render(&mut h);
+    snapshot(&mut h, "quick-commands-guide");
+
+    let exercise = "去图书馆还书";
+    let source = page_source(&guide.blocks);
+    let start = source.find(exercise).expect("editable practice line");
+    h.focus_page(page, start + exercise.len());
+    h.type_text(" ");
+    h.type_text("/周末");
+    render(&mut h);
+    click_label(&mut h, "本周日");
+    h.focus_page(page, start);
+    h.type_text("/待办");
+    key(&mut h, Enter);
+
+    let today = crate::dates::today();
+    let sunday = today + Days::new(6 - u64::from(today.weekday().num_days_from_monday()));
+    h.open_detail(&sunday.to_string());
+    let journal = h.state.active_page().unwrap();
+    let task = format!("- [ ] {exercise} [[{sunday}]]");
+    assert!(
+        journal
+            .backlinks
+            .iter()
+            .any(|b| b.page_name == page && b.content == task)
+    );
+}
+
+#[test]
 fn keyboard_wraps_and_mouse_accepts_without_moving_focus() {
     let mut h = new_paragraph();
     let focused = h.app.focused();
