@@ -107,12 +107,8 @@ pub fn sync_graph(
                     scene.page(i).name,
                     scene.sim.neighbors[i].len()
                 )
-            } else if scene.nodes.is_empty() {
-                String::new()
-            } else if size.x < 540. {
-                "点击打开  ·  右键聚焦".to_string()
             } else {
-                "点击打开  ·  右键聚焦  ·  拖动平移  ·  滚轮缩放".to_string()
+                String::new()
             };
             if view.hint.with_untracked(|old| *old != hint) {
                 view.hint.set(hint);
