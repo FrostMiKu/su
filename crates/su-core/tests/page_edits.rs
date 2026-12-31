@@ -1,7 +1,75 @@
+use su_core::model::RefactorAction;
 use su_core::storage::SuStorage;
 
 fn edited(db: &SuStorage, name: &str) -> i64 {
     db.find_page_by_name(name).unwrap().unwrap().updated_at
+}
+
+#[test]
+fn child_pages_keep_direct_page_metadata_and_count_all_stored_descendants_for_rename() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    db.ensure_page("项目", true).unwrap();
+    db.ensure_page("项目/设计/草图", true).unwrap();
+    db.ensure_page("项目/设计/原型", true).unwrap();
+    db.ensure_page("项目/开发", true).unwrap();
+    let design = db.ensure_page("项目/设计", true).unwrap();
+    db.update_page_meta(design, true, &["设计稿".into()])
+        .unwrap();
+    db.create_block("来源", "[[项目/设计/草图]]").unwrap();
+    db.create_block("来源", "[[项目/设计]]").unwrap();
+    let root = db.load_page_view("项目").unwrap();
+    assert_eq!(root.descendant_count, 4);
+    assert_eq!(root.child_pages.len(), 2);
+    assert_eq!(
+        root.child_pages[0],
+        db.find_page_by_name("项目/设计").unwrap().unwrap()
+    );
+    assert_eq!(root.child_pages[1].name, "项目/开发");
+    assert_eq!(root.backlinks.len(), 2);
+    let preview = db
+        .preview_refactor(&RefactorAction::Rename {
+            page_id: root.page.id,
+            new_name: "计划".into(),
+            cascade_children: true,
+            keep_old_as_alias: false,
+        })
+        .unwrap();
+    assert_eq!(preview.affected_children.len(), root.descendant_count);
+
+    let design = db.load_page_view("设计稿").unwrap();
+    assert_eq!(design.child_pages.len(), 2);
+    assert_eq!(design.child_pages[0].name, "项目/设计/草图");
+    assert_eq!(design.child_pages[1].name, "项目/设计/原型");
+}
+
+#[test]
+fn virtual_children_group_deeper_pages_without_creating_records() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    db.create_block("来源", "[[项目/设计/草图]] [[项目/设计/原型/手机]]")
+        .unwrap();
+    db.create_block("另一个来源", "[[项目/设计/原型/手机]]")
+        .unwrap();
+    db.ensure_page("项目/设计/原型/桌面", true).unwrap();
+    let root = db.load_page_view("项目").unwrap();
+    assert_eq!(root.descendant_count, 3);
+    assert_eq!(root.child_pages.len(), 1);
+    let design = db.load_page_view("项目/设计").unwrap();
+    assert_eq!(root.child_pages[0], design.page);
+    assert_eq!(design.page.backlink_count, 2);
+    assert_eq!(design.child_pages.len(), 2);
+    let prototype = db.load_page_view("项目/设计/原型").unwrap();
+    assert_eq!(design.child_pages[0], prototype.page);
+    assert_eq!(design.child_pages[1].name, "项目/设计/草图");
+    assert_eq!(prototype.child_pages.len(), 2);
+    assert!(
+        db.load_page_view("项目/设计/草图")
+            .unwrap()
+            .child_pages
+            .is_empty()
+    );
+    for name in ["项目", "项目/设计", "项目/设计/原型"] {
+        assert!(db.find_page_by_name(name).unwrap().is_none());
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ pub use editor::{ActiveEditor, ActiveEditorHandle};
 pub use items::{
     GraphForces, NAV_PATH_CAPACITY, PageContextMenu, PageContextSource, PendingDangerAction, Route,
     SidebarPageEntry, ToolbarMenu, compose_subpage_name, page_leaf_heading,
-    page_parent_breadcrumbs, relative_subpage_label,
+    page_parent_breadcrumbs,
 };
 #[cfg(test)]
 pub use prefs::DEFAULT_BODY_FONT_SIZE;

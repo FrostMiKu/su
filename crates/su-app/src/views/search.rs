@@ -18,6 +18,7 @@ use crate::models::{
     NavPathRef, PageContextSource, Route, UiPrefs,
 };
 use crate::theme::tokens;
+use crate::views::page::page_icon;
 use crate::views::styles::{PRIMARY_BTN, SUBTLE_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
@@ -296,15 +297,10 @@ fn search_hit_row(
                             frame: 13,
                             shrink: 0,
                             icon: ${
-                                if cell
-                                    .id()
+                                cell.id()
                                     .and_then(|id| state.search_hits().get_by_id(id))
-                                    .is_some_and(|h| h.is_journal_day())
-                                {
-                                    Lucide::Calendar
-                                } else {
-                                    Lucide::FileText
-                                }
+                                    .map(|h| page_icon(&state, &h.page_name(), h.is_journal_day()))
+                                    .unwrap_or(Lucide::FileText)
                             },
                             color: ThemedColor::from(ColorToken::Primary)
                         )
@@ -717,8 +713,8 @@ fn page_directory_row(
                         icon: ${
                             match cell.id().and_then(|id| state.directory_pages().get_by_id(id)) {
                                 Some(p) if p.pinned() => Lucide::Star,
-                                Some(p) if p.journal_day().is_some() => Lucide::Calendar,
-                                _ => Lucide::FileText,
+                                Some(p) => page_icon(&state, &p.page_name(), p.journal_day().is_some()),
+                                None => Lucide::FileText,
                             }
                         },
                         color: ${

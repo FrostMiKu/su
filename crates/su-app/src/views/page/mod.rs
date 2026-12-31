@@ -12,7 +12,6 @@ use crate::fonts::{FontHost, FontRole};
 use crate::models::DocumentKey;
 use crate::models::{
     ActiveEditor, AppState, AppStateRef, EditorSuggestion, Route, UiPrefs, page_leaf_heading,
-    relative_subpage_label,
 };
 use crate::theme::tokens;
 use crate::views::page::backlinks::backlinks_section;
@@ -27,6 +26,16 @@ use su_core::parser::page_source;
 
 const TOP_INSET: i32 = 16;
 const TITLE_SIZE: i32 = 24;
+
+pub(super) fn page_icon(state: &AppStateRef, name: &str, is_journal_day: bool) -> Lucide {
+    if is_journal_day {
+        Lucide::Calendar
+    } else if state.parent_page_names().contains(name) {
+        Lucide::Files
+    } else {
+        Lucide::FileText
+    }
+}
 
 /// Fade in the compact title as the heading's baseline passes behind the toolbar.
 pub(crate) fn title_opacity(scrolled: Fixed) -> u8 {
@@ -143,7 +152,7 @@ pub fn page_detail_view(
                                         let count = active_page_for(&state, &children_count_req)
                                             .map(|d| d.child_pages.len())
                                             .unwrap_or(0);
-                                        format!("子层级页面 · {count}")
+                                        format!("子页面 · {count}")
                                     },
                                     style: SECTION_LABEL
                                 )
@@ -171,19 +180,13 @@ pub fn page_detail_view(
                             Column (width: Dimension::FULL, gap: 6, shrink: 0) {
                                 walk ${
                                     active_page_for(&state, &children_req)
-                                        .map(|d| {
-                                            let parent = d.page.name;
-                                            d.child_pages
-                                                .into_iter()
-                                                .map(|c| (parent.clone(), c))
-                                                .collect::<Vec<_>>()
-                                        })
+                                        .map(|d| d.child_pages)
                                         .unwrap_or_default()
-                                } with pair by (pair.1.name.clone(), pair.1.pinned, pair.1.backlink_count) {
+                                } with child by (child.name.clone(), child.pinned, child.backlink_count) {
                                     child_page_row(
-                                        pair.0,
-                                        pair.1,
+                                        child,
                                         bus.clone(),
+                                        state.clone(),
                                         editor.clone(),
                                         suggest.clone(),
                                         nav.clone(),
@@ -237,21 +240,16 @@ pub fn page_detail_view(
 
 #[compose]
 fn child_page_row(
-    parent_name: String,
     child: su_core::model::Page,
     bus: model!(CoreBus),
+    state: model!(AppState),
     editor: model!(ActiveEditor),
     suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let target_name = child.name.clone();
-    let label = relative_subpage_label(&parent_name, &child.name).to_string();
+    let label = page_leaf_heading(&child.name, child.journal_day);
     let meta_label = format!("{} 条反向链接", child.backlink_count);
-    let icon = if child.pinned {
-        Lucide::Star
-    } else {
-        Lucide::FileText
-    };
     let icon_color = if child.pinned {
         ThemedColor::from(ColorToken::Tertiary)
     } else {
@@ -275,9 +273,18 @@ fn child_page_row(
         } {
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                 Row (width: Dimension::Auto, grow: 1, gap: 7, align: AlignItems::Center) {
-                    View (frame: 13, shrink: 0) [
-                        LucideIcon::new(icon, icon_color)
-                    ]
+                    LucideIcon (
+                        frame: 13,
+                        shrink: 0,
+                        icon: ${
+                            if child.pinned {
+                                Lucide::Star
+                            } else {
+                                page_icon(&state, &child.name, child.journal_day.is_some())
+                            }
+                        },
+                        color: icon_color
+                    )
                     Text (
                         label,
                         width: Dimension::Auto,

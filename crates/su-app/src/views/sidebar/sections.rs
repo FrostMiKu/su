@@ -8,6 +8,7 @@ use crate::models::{
     ActiveEditor, AppState, EditorSuggestion, PageContextSource, Route, SidebarPageEntry, UiPrefs,
 };
 use crate::theme::tokens;
+use crate::views::page::page_icon;
 use crate::views::styles::SIDEBAR_ROW_BTN;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
@@ -199,17 +200,6 @@ fn sidebar_page_row(
     let icon_target = target_name.clone();
     let fg_target = target_name.clone();
 
-    let icon = match icon_mode {
-        SidebarEntryIcon::Star => Lucide::Star,
-        SidebarEntryIcon::Page => {
-            if entry.is_journal_day {
-                Lucide::Calendar
-            } else {
-                Lucide::FileText
-            }
-        }
-    };
-
     ui! {
         Button (
             style: SIDEBAR_ROW_BTN,
@@ -244,7 +234,14 @@ fn sidebar_page_row(
                 LucideIcon (
                     frame: 13,
                     shrink: 0,
-                    icon: icon,
+                    icon: ${
+                        match icon_mode {
+                            SidebarEntryIcon::Star => Lucide::Star,
+                            SidebarEntryIcon::Page => {
+                                page_icon(&state, &entry.page_name, entry.is_journal_day)
+                            }
+                        }
+                    },
                     color: ${
                         let ctx_active = state
                             .page_context_menu()
