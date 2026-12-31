@@ -259,6 +259,8 @@ impl HeadlessHarness {
         self.app.send_input(InputEvent::Key {
             code: match key {
                 PhysicalKey::Enter | PhysicalKey::NumpadEnter => mirui::input::event::input::KEY_RETURN,
+                PhysicalKey::ArrowLeft => mirui::input::event::input::KEY_LEFT,
+                PhysicalKey::ArrowRight => mirui::input::event::input::KEY_RIGHT,
                 _ => 0,
             },
             physical: Some(key),

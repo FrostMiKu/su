@@ -1,3 +1,4 @@
+use super::selection_position::SelectionAnchor;
 use super::{PageEditor, clipboard, drag::BlockPreview, input, keyboard, layout::Row};
 use crate::models::{Document, SelectionBar};
 use crate::theme::tokens;
@@ -34,7 +35,14 @@ pub fn sync_editors(
             commands.remove::<mirui::ui::InteractionFeedback>(node);
         }
         let mut doc = editor.session.borrow_mut();
-        let focused = focus.focused == Some(node);
+        if focus.focused.is_none() && editor.editor.requested_focus() == Some(node) {
+            commands.focus(node);
+        }
+        let editing_link = editor
+            .editor
+            .hyperlink_form()
+            .is_some_and(|bar| bar.node == node);
+        let focused = focus.focused == Some(node) || editing_link;
         let size = match style.font_size {
             FontSize::Pixels(s) => s,
             _ => 15,
@@ -97,7 +105,8 @@ pub fn sync_editors(
         while let Some(p) = parents.get(parent) {
             parent = p.0;
             if let Some(mut scroll) = scrolls.get(parent) {
-                if doc.reveal
+                if !editing_link
+                    && doc.reveal
                     && let Some(bounds) = rects.get(parent)
                 {
                     let top = bounds.0.y + Fixed::from_int(12);
@@ -119,7 +128,7 @@ pub fn sync_editors(
                 pos.y -= scroll.y;
             }
         }
-        let bar = layout
+        let anchor = layout
             .selection_bounds
             .filter(|_| {
                 doc.show_selection_bar
@@ -127,18 +136,20 @@ pub fn sync_editors(
                     && editor.editor.block_menu_target().is_none()
                     && !editor.suggest.open()
             })
-            .and_then(|mut bounds| {
-                bounds.x += pos.x - local_caret.x;
-                bounds.y += pos.y - local_caret.y;
-                Some(SelectionBar {
-                    node,
-                    generation: doc.generation,
-                    bounds: bounds.intersect(&viewport)?,
+            .and_then(|bounds| {
+                SelectionAnchor::new(
+                    SelectionBar {
+                        node,
+                        generation: doc.generation,
+                    },
+                    bounds,
+                    Point::new(pos.x - local_caret.x, pos.y - local_caret.y),
                     viewport,
-                })
+                    editing_link,
+                )
             });
-        if editor.editor.selection_bar() != bar {
-            editor.editor.set_selection_bar(bar);
+        if editor.editor.selection_anchor() != anchor {
+            editor.editor.set_selection_anchor(anchor);
         }
         if caret.rect != Some(pos) {
             caret.rect = Some(pos);

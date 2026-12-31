@@ -34,7 +34,7 @@ pub struct Row {
 
 pub enum Hit {
     Text(usize),
-    Link(String),
+    Link(RichAction),
     Task(usize),
     BlockSeparator,
     Append,
@@ -120,8 +120,7 @@ impl Cell {
             for hit in &l.hits {
                 let rect = hit.rect;
                 if x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h {
-                    let RichAction::OpenPage(page) = &hit.action;
-                    return Hit::Link(page.clone());
+                    return Hit::Link(hit.action.clone());
                 }
             }
         }

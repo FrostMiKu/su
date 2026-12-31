@@ -8,6 +8,7 @@ use mirui::types::Transform;
 /// Authentic Lucide (24x24 viewBox, round cap/join) stroke icon set for Su.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lucide {
+    Brackets,
     Bold,
     Italic,
     Strikethrough,
@@ -64,6 +65,17 @@ impl Lucide {
     /// Return a lazily-built, zero-allocation static `Path` in Lucide's 24x24 coordinate space.
     pub fn path(self) -> &'static Path {
         match self {
+            Self::Brackets => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for x in [3., 8.] {
+                        polyline(&mut p, &[(x + 2., 4.), (x, 4.), (x, 20.), (x + 2., 20.)]);
+                        polyline(&mut p, &[(22. - x, 4.), (24. - x, 4.), (24. - x, 20.), (22. - x, 20.)]);
+                    }
+                    p
+                })
+            }
             Self::Bold => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {

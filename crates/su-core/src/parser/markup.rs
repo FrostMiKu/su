@@ -1,3 +1,4 @@
+use super::Hyperlink;
 use crate::model::{InlineSpan, LinkStyle};
 use pulldown_cmark::{Event, Tag};
 use std::ops::Range;
@@ -31,6 +32,7 @@ pub struct InlineMarkup {
     pub kind: InlineKind,
     pub source: Range<usize>,
     pub content: Range<usize>,
+    pub hyperlink: Option<Box<Hyperlink>>,
 }
 
 impl InlineMarkup {
@@ -50,7 +52,19 @@ impl InlineMarkup {
                     inner.starts_with(' ') && inner.ends_with(' ') && !inner.trim().is_empty();
                 (InlineKind::Code, ticks + usize::from(padded))
             }
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => (InlineKind::MarkdownLink, 0),
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                return Some(Self::markdown_link(
+                    span.clone(),
+                    text,
+                    *link_type,
+                    dest_url,
+                ));
+            }
+            Event::Start(Tag::Image { .. }) => (InlineKind::MarkdownLink, 0),
             _ => return None,
         };
         let content = span.start + width..span.end.checked_sub(width)?;
@@ -58,6 +72,7 @@ impl InlineMarkup {
             kind,
             source: span.clone(),
             content,
+            hyperlink: None,
         })
     }
 
@@ -71,6 +86,7 @@ impl InlineMarkup {
             kind,
             source,
             content,
+            hyperlink: None,
         }
     }
 }

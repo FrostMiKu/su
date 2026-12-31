@@ -41,6 +41,7 @@ fn register_widgets<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     app.with_widget(rich_paragraph_render::view());
     app.with_widget(lucide_icon_render::view());
     app.with_widget(page_editor_render::view());
+    app.add_system(widgets::block_editor::selection_position::sync_selection_popovers::system());
     app.add_system(views::suggestion::sync_command_menu::system());
     app.with_widget(block_preview_render::view());
     app.with_widget(views::graph::graph_render::view());

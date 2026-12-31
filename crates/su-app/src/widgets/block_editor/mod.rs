@@ -10,6 +10,7 @@ mod keyboard;
 mod layout;
 mod markdown_edit;
 mod paint;
+pub(crate) mod selection_position;
 mod table;
 
 use crate::bridge::{CoreBus, expected_page_name, flush_and_exit_editor};
@@ -63,7 +64,7 @@ fn focus_changed(node: entity!(), ev: event!(FocusChanged), editors: query!(Page
     if ev.focused {
         e.editor
             .focus(node, e.session.clone(), expected_page_name(&e.nav));
-    } else if e.editor.focused_editor_entity() == Some(node) {
+    } else if e.editor.focused_editor_entity() == Some(node) && e.editor.hyperlink_form().is_none() {
         flush_and_exit_editor(&e.bus, &e.editor, &e.suggest);
     }
 }

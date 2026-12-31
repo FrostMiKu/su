@@ -1,41 +1,24 @@
 use super::toolbar::{ICON_BTN, toolbar_divider};
-use crate::models::{ActiveEditor, SelectionBar};
+use crate::models::{ActiveEditor, ActiveEditorRef, SelectionBar};
 use crate::theme::tokens;
+use crate::views::styles::{GHOST_BTN, PRIMARY_BTN};
 use crate::widgets::block_editor::format::{self, Formatting, Status, TOOLS, Tool};
+use crate::widgets::block_editor::on_single_line_key;
+use crate::widgets::block_editor::selection_position::{SelectionAnchor, SelectionPopover};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 use crate::window::ToolbarControl;
 use mirui::prelude::*;
-use mirui::ui::widgets::popover::{DismissPolicy, Placement, Popover};
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
+use mirui::ui::text_input::TextInputCaret;
+use mirui::ui::widgets::popover::{DismissPolicy, Popover};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Placeholder, TextEditing};
 use su_core::parser::InlineKind;
 
 const HEIGHT: i32 = 40;
-const GAP: i32 = 6;
-
-fn popover(bar: SelectionBar, width: i32) -> Popover {
-    let rect = bar.bounds;
-    let available = bar.viewport.y + bar.viewport.h - rect.y - rect.h;
-    let needed = Fixed::from_int(HEIGHT + GAP);
-    let below = rect.y - bar.viewport.y < needed && available >= needed;
-    let (y, placement) = if below {
-        (rect.y + rect.h, Placement::BottomCenter)
-    } else {
-        (rect.y, Placement::TopCenter)
-    };
-    let inset = Fixed::from_int(width / 2 + GAP).min(bar.viewport.w / 2);
-    let x = (rect.x + rect.w / 2).clamp(
-        bar.viewport.x + inset,
-        bar.viewport.x + bar.viewport.w - inset,
-    );
-    Popover::at_point(Point::new(x, y))
-        .with_placement(placement)
-        .with_offset(Fixed::from_int(GAP))
-        .with_flip(false)
-        .with_dismiss(DismissPolicy::PassThrough)
-}
+const FORM_WIDTH: i32 = 336;
 
 #[compose]
-pub(super) fn selection_toolbar(bar: SelectionBar, editor: model!(ActiveEditor)) -> Entity {
+pub(super) fn selection_toolbar(anchor: SelectionAnchor, editor: model!(ActiveEditor)) -> Entity {
+    let bar = anchor.bar;
     let tools = editor
         .active()
         .map(|session| {
@@ -50,14 +33,17 @@ pub(super) fn selection_toolbar(bar: SelectionBar, editor: model!(ActiveEditor))
         })
         .unwrap_or_default();
     let copy_only = tools.iter().all(|(_, status)| *status == Status::Disabled);
-    let width = if copy_only { 74 } else { 254 };
+    let width = if copy_only { 74 } else { 286 };
+    let popup = anchor
+        .popover(width, HEIGHT)
+        .with_dismiss(DismissPolicy::PassThrough);
     ui! {
         Row (
             width: width, height: HEIGHT, padding: 4,
             align: AlignItems::Center, justify: JustifyContent::SpaceBetween,
             bg_color: tokens::CANVAS, border_radius: 10,
             border: (ColorToken::Outline, 1)
-        ) [HitTarget, PointerFocus::Preserve, popover(bar, width)] on Popover::Dismissed {
+        ) [HitTarget, PointerFocus::Preserve, popup, SelectionPopover(editor.clone())] on Popover::Dismissed {
             editor.dismiss_selection_bar(bar);
         } {
             if !copy_only {
@@ -124,10 +110,14 @@ fn format_button(
                 ) [PointerFocus::Preserve, control] on Tap {
                     if editor.selection_bar() == Some(bar)
                         && let Some(session) = editor.active()
+                        && session.borrow().generation == bar.generation
                     {
-                        let mut doc = session.borrow_mut();
-                        if doc.generation == bar.generation {
-                            format::apply(&mut doc, tool.kind);
+                        if tool.kind == InlineKind::MarkdownLink {
+                            if let Some((url, _)) = format::selected_hyperlink(&session.borrow()) {
+                                editor.edit_hyperlink(bar, url);
+                            }
+                        } else {
+                            format::apply(&mut session.borrow_mut(), tool.kind);
                         }
                     }
                 } {
@@ -135,5 +125,69 @@ fn format_button(
                 }
             }
         }
+    }
+}
+
+fn submit(editor: &ActiveEditorRef, bar: SelectionBar, remove: bool) {
+    if editor.hyperlink_form() != Some(bar) {
+        return;
+    }
+    let Some(session) = editor.active() else {
+        return;
+    };
+    let mut doc = session.borrow_mut();
+    if doc.generation == bar.generation {
+        let url = (!remove).then(|| editor.hyperlink_input().read(|s| s.to_string()));
+        if !format::edit_hyperlink(&mut doc, url.as_deref()) {
+            editor.report_invalid_hyperlink();
+            return;
+        }
+    }
+    editor.close_hyperlink();
+}
+
+#[compose]
+pub(super) fn hyperlink_form(anchor: SelectionAnchor, editor: model!(ActiveEditor)) -> Entity {
+    let bar = anchor.bar;
+    let remove = editor
+        .active()
+        .and_then(|session| format::selected_hyperlink(&session.borrow()))
+        .is_some_and(|(_, can_remove)| can_remove);
+    let popup = anchor.popover(FORM_WIDTH, 116);
+    ui! {
+        Column (
+            width: FORM_WIDTH, padding: 10, gap: 7, bg_color: tokens::CANVAS,
+            border: (ColorToken::Outline, 1), border_radius: 10
+        ) [popup, SelectionPopover(editor.clone()), FocusScope::modal(), PointerFocus::Preserve] {
+            Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center) {
+                View (frame: 15) [LucideIcon::new(Lucide::Link, tokens::LINK_FG)]
+                Text ("超链接", font_size: 13, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+            }
+            TextInput (
+                width: Dimension::FULL, height: 30, padding: (8, 4), font_size: 13,
+                bg_color: tokens::INPUT_BG, border_radius: 6, border: (tokens::HAIRLINE, 1)
+            ) [
+                TextEditing::new(editor.hyperlink_input()), TextInputCaret::new(),
+                Placeholder::new("粘贴或输入链接地址"), InitialFocus,
+            ] on Key(on_single_line_key::callback(editor.hyperlink_input()))
+            on FocusChanged(|node: entity!(), ev: event!(FocusChanged), commands: commands!()| {
+                if ev.focused { commands.selection().select_all(node); }
+            })
+            on TextEditing::Submitted { submit(&editor, bar, false); }
+            if ${ editor.hyperlink_error() } {
+                Text ("请输入链接地址", font_size: 12, text_color: ColorToken::Error, paragraph: ParagraphStyle::label_start())
+            }
+            Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
+                if remove {
+                    Button (text: "移除链接", style: GHOST_BTN, size: ButtonSize::Compact)
+                        [PointerFocus::Preserve] on Tap { submit(&editor, bar, true); }
+                }
+                View (grow: 1)
+                Button (text: "取消", style: GHOST_BTN, size: ButtonSize::Compact)
+                    [PointerFocus::Preserve] on Tap { editor.close_hyperlink(); }
+                Button (text: "保存", style: PRIMARY_BTN, size: ButtonSize::Compact)
+                    [PointerFocus::Preserve] on Tap { submit(&editor, bar, false); }
+            }
+        } on Popover::Dismissed { editor.close_hyperlink(); }
     }
 }

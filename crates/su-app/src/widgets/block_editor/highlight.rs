@@ -3,7 +3,7 @@ use mirui::ui::widgets::{
     HighlightKind, HighlightSpan, LexState, SyntaxHighlighter, SyntaxLanguage,
 };
 use su_core::model::RichSpan;
-use su_core::parser::{LineMarker, MarkdownDocument, MarkdownLine, parse_inline_spans};
+use su_core::parser::{InlineKind, InlineMarkup, LineMarker, MarkdownDocument, MarkdownLine};
 
 fn language(info: &str) -> SyntaxLanguage {
     use SyntaxLanguage::*;
@@ -29,7 +29,8 @@ pub(super) struct CodeState {
 
 /// Scratch buffers are shared by all rebuilt rows in one layout pass.
 #[derive(Default)]
-pub(super) struct Highlighter {
+pub(super) struct Highlighter<'a> {
+    markup: &'a [InlineMarkup],
     pub state: CodeState,
     line: usize,
     fence_end: usize,
@@ -37,8 +38,9 @@ pub(super) struct Highlighter {
     kinds: Vec<HighlightKind>,
 }
 
-impl Highlighter {
-    pub fn begin(&mut self, index: usize, line: &MarkdownLine, doc: &MarkdownDocument) {
+impl<'a> Highlighter<'a> {
+    pub fn begin(&mut self, index: usize, line: &MarkdownLine, doc: &'a MarkdownDocument) {
+        self.markup = &doc.markup;
         self.line = index;
         if line.marker == Some(LineMarker::FenceStart) {
             let info = match line.text.spans.first() {
@@ -128,9 +130,35 @@ impl Highlighter {
         for span in &self.spans {
             self.kinds[start + span.start as usize..start + span.end as usize].fill(span.kind);
         }
-        if text.contains("[[") || text.contains('#') {
-            for link in parse_inline_spans(text) {
-                self.kinds[link.byte_start..link.byte_end].fill(Keyword);
+        // During IME composition the visible source may have different offsets.
+        let preview;
+        let (markup, offset) = if line.source.len() == text.len() {
+            (self.markup, line.source.start)
+        } else {
+            preview = MarkdownDocument::parse(text);
+            (preview.markup.as_slice(), 0)
+        };
+        for mark in markup
+            .iter()
+            .take_while(|m| m.source.start < offset + text.len())
+        {
+            let span = match mark.kind {
+                InlineKind::WikiLink | InlineKind::Hashtag => &mark.source,
+                InlineKind::MarkdownLink => {
+                    let Some(dest) = mark
+                        .hyperlink
+                        .as_ref()
+                        .and_then(|link| link.destination.as_ref())
+                    else {
+                        continue;
+                    };
+                    dest
+                }
+                _ => continue,
+            };
+            if span.end > offset && span.start < offset + text.len() {
+                self.kinds[span.start.saturating_sub(offset)..(span.end - offset).min(text.len())]
+                    .fill(Keyword);
             }
         }
     }

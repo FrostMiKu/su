@@ -12,6 +12,7 @@ use crate::theme::tokens;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RichAction {
     OpenPage(String),
+    OpenHyperlink(String),
 }
 
 #[derive(Clone, Debug)]
@@ -222,6 +223,17 @@ fn tokenize_into_atoms(spans: &[RichSpan], muted: bool, force_strike: bool) -> V
     let mut atoms = Vec::new();
     for span in spans {
         match span {
+            RichSpan::Hyperlink { url, display, style } => {
+                let mut style = *style;
+                style.strikethrough |= force_strike;
+                atoms.push(AtomKind::Text {
+                    text: display.clone(),
+                    style,
+                    color: if muted { ColorToken::OnSurfaceVariant } else { tokens::LINK_FG }.into(),
+                    bg: None,
+                    action: Some(RichAction::OpenHyperlink(url.clone())),
+                });
+            }
             RichSpan::WikiLink {
                 target,
                 display,
@@ -575,6 +587,15 @@ fn layout_atoms(
                         });
                     }
 
+                    if matches!(action, Some(RichAction::OpenHyperlink(_))) {
+                        let y = baseline_y + Fixed::from_int(2);
+                        decorations.push(InlineDecoration {
+                            p1: Point::new(text_start_x, y),
+                            p2: Point::new(text_start_x + seg_w, y),
+                            color,
+                            width: Fixed::ONE,
+                        });
+                    }
                     if style.strikethrough {
                         let strike_y = line_top + strike_offset;
                         decorations.push(InlineDecoration {

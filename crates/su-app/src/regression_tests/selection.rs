@@ -1,3 +1,5 @@
+mod hyperlinks;
+
 use super::{HeadlessHarness, PageEditor, click_tool, mouse_click, snapshot};
 use PhysicalKey::*;
 use mirui::input::event::input::{KeyModifiers, PointerButton, PointerKind};
@@ -45,7 +47,7 @@ fn point(h: &HeadlessHarness, line: usize, pos: usize) -> Point {
     let layout = h
         .app
         .world
-        .get::<PageEditor>(h.app.focused().unwrap())
+        .get::<PageEditor>(h.editor.focused_editor_entity().unwrap())
         .unwrap()
         .layout
         .borrow();
@@ -292,6 +294,16 @@ fn selecting_part_of_a_reference_preserves_the_target_and_offers_copy() {
     );
 }
 
+fn wheel(h: &mut HeadlessHarness, dy: i32) {
+    h.app.send_input(InputEvent::Wheel {
+        x: Fixed::from_int(680),
+        y: Fixed::from_int(275),
+        dx: Fixed::ZERO,
+        dy: Fixed::from_int(dy),
+    });
+    render(h);
+}
+
 #[test]
 fn selection_toolbar_tracks_scrolling_flips_and_hides_outside_the_document_viewport() {
     let mut h = HeadlessHarness::editing(&"一段可供划选的文字\n\n".repeat(42), 0);
@@ -299,15 +311,6 @@ fn selection_toolbar_tracks_scrolling_flips_and_hides_outside_the_document_viewp
     let top = point(&h, 0, 0);
     let before = popup(&h).unwrap();
     assert!(before.y + before.h < top.y);
-    let wheel = |h: &mut HeadlessHarness, dy| {
-        h.app.send_input(InputEvent::Wheel {
-            x: Fixed::from_int(518),
-            y: Fixed::from_int(275),
-            dx: Fixed::ZERO,
-            dy: Fixed::from_int(dy),
-        });
-        render(h);
-    };
     wheel(&mut h, -65);
     snapshot(&mut h, "selection-flipped");
     let after = point(&h, 0, 0);
@@ -319,7 +322,13 @@ fn selection_toolbar_tracks_scrolling_flips_and_hides_outside_the_document_viewp
     wheel(&mut h, -220);
     assert!(popup(&h).is_none());
     wheel(&mut h, 400);
-    assert!(popup(&h).is_some());
+    assert_eq!(popup(&h), Some(before));
+    click_tool(&mut h, "加粗");
+    assert!(
+        h.editor
+            .edit_draft_text()
+            .starts_with("**一段可供划选的文字**")
+    );
 }
 
 #[test]

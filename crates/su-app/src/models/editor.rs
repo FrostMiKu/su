@@ -1,5 +1,7 @@
 use super::{BlockAction, Document, DocumentKey, Session};
+use crate::widgets::block_editor::selection_position::SelectionAnchor;
 use mirui::prelude::*;
+use mirui::ui::widgets::TextDocument;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use su_core::model::{Block, CoreCmd};
 
@@ -9,12 +11,9 @@ pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 pub struct SelectionBar {
     pub node: Entity,
     pub generation: u64,
-    pub bounds: Rect,
-    pub viewport: Rect,
 }
 
 #[model]
-#[derive(Default)]
 pub struct ActiveEditor {
     sessions: RefCell<HashMap<DocumentKey, Session>>,
     active: Option<Session>,
@@ -23,7 +22,13 @@ pub struct ActiveEditor {
     #[observe]
     pub focused_editor_entity: Option<Entity>,
     #[observe]
-    pub selection_bar: Option<SelectionBar>,
+    pub selection_anchor: Option<SelectionAnchor>,
+    #[observe]
+    pub hyperlink_form: Option<SelectionBar>,
+    restore_focus: Option<Entity>,
+    pub hyperlink_input: model!(owned TextDocument),
+    #[observe]
+    pub hyperlink_error: bool,
     #[observe]
     pub block_menu_target: Option<(usize, DocumentKey)>,
     pub block_menu_anchor: Option<Entity>,
@@ -31,6 +36,27 @@ pub struct ActiveEditor {
     pub grips: HashMap<DocumentKey, Vec<i32>>,
     #[observe]
     pub hovered: Option<(DocumentKey, usize)>,
+}
+
+impl Default for ActiveEditor {
+    fn default() -> Self {
+        Self {
+            sessions: Default::default(),
+            active: None,
+            excerpt_target: None,
+            sequence: Default::default(),
+            focused_editor_entity: None,
+            selection_anchor: None,
+            hyperlink_form: None,
+            restore_focus: None,
+            hyperlink_input: TextDocument::new().into(),
+            hyperlink_error: false,
+            block_menu_target: None,
+            block_menu_anchor: None,
+            grips: Default::default(),
+            hovered: None,
+        }
+    }
 }
 
 #[model]
@@ -86,7 +112,9 @@ impl ActiveEditor {
     }
 
     pub fn focus(&mut self, node: Entity, doc: Session, target_page: Option<String>) {
-        self.selection_bar = None;
+        self.hyperlink_form = None;
+        self.restore_focus = None;
+        self.selection_anchor = None;
         self.excerpt_target = target_page.filter(|_| doc.borrow().key.excerpt.is_some());
         self.focused_editor_entity = Some(node);
         self.active = Some(doc);
@@ -104,7 +132,9 @@ impl ActiveEditor {
     }
 
     pub fn exit_inline_edit(&mut self) {
-        self.selection_bar = None;
+        self.hyperlink_form = None;
+        self.restore_focus = None;
+        self.selection_anchor = None;
         self.excerpt_target = None;
         if let Some(doc) = self.active.take() {
             let mut doc = doc.borrow_mut();
@@ -146,19 +176,54 @@ impl ActiveEditor {
             .unwrap_or_default()
     }
 
-    pub fn set_selection_bar(&mut self, bar: Option<SelectionBar>) {
-        self.selection_bar = bar;
+    pub fn selection_bar(&self) -> Option<SelectionBar> {
+        self.selection_anchor.map(|anchor| anchor.bar)
+    }
+
+    pub fn set_selection_anchor(&mut self, anchor: Option<SelectionAnchor>) {
+        self.selection_anchor = anchor;
+        if self.hyperlink_form.is_some() && self.hyperlink_form != self.selection_bar() {
+            self.close_hyperlink();
+        }
+    }
+
+    pub fn edit_hyperlink(&mut self, bar: SelectionBar, url: String) {
+        if self.selection_bar() != Some(bar) {
+            return;
+        }
+        self.hyperlink_input.disable_history();
+        let _ = self.hyperlink_input.set_capacity(8192.max(url.len()));
+        let _ = self.hyperlink_input.set_text(&url);
+        self.hyperlink_input
+            .enable_history(mirui::core::history::HistoryLimits::EDITOR_DEFAULT);
+        self.hyperlink_error = false;
+        self.hyperlink_form = Some(bar);
+    }
+
+    pub fn report_invalid_hyperlink(&mut self) {
+        self.hyperlink_error = true;
+    }
+
+    pub fn close_hyperlink(&mut self) {
+        // Wait for the modal focus scope to unmount before returning to the page.
+        if let Some(form) = self.hyperlink_form.take() {
+            self.restore_focus = Some(form.node);
+        }
+    }
+
+    pub fn requested_focus(&self) -> Option<Entity> {
+        self.restore_focus
     }
 
     pub fn dismiss_selection_bar(&mut self, bar: SelectionBar) {
-        if self.selection_bar == Some(bar) {
+        if self.selection_bar() == Some(bar) {
             if let Some(session) = &self.active {
                 let mut doc = session.borrow_mut();
                 if doc.generation == bar.generation {
                     doc.show_selection_bar = false;
                 }
             }
-            self.selection_bar = None;
+            self.selection_anchor = None;
         }
     }
 

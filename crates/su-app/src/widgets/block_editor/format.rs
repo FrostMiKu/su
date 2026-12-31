@@ -13,6 +13,9 @@ use su_core::parser::{
 
 use InlineKind::*;
 
+mod hyperlink;
+pub use hyperlink::{edit_hyperlink, selected_hyperlink};
+
 #[derive(Clone, Copy)]
 pub struct Tool {
     pub kind: InlineKind,
@@ -61,9 +64,15 @@ pub const TOOLS: &[Tool] = &[
         shortcut: shortcut!(KeyE, false, "E"),
     },
     Tool {
+        kind: MarkdownLink,
+        label: "超链接",
+        icon: Lucide::Link,
+        shortcut: None,
+    },
+    Tool {
         kind: WikiLink,
         label: "页面双链",
-        icon: Lucide::Link,
+        icon: Lucide::Brackets,
         shortcut: None,
     },
     Tool {
@@ -157,7 +166,7 @@ impl<'a> Part<'a> {
         let value = &source[self.body.clone()];
         match kind {
             Bold | Italic | Strike => true,
-            Code | WikiLink | Hashtag
+            Code | WikiLink | Hashtag | MarkdownLink
                 if self.rich
                     || self
                         .wraps
@@ -173,7 +182,11 @@ impl<'a> Part<'a> {
                     && is_valid_hashtag_left_boundary(source, self.body.start)
                     && !source[self.body.end..].starts_with(is_valid_tag_char)
             }
-            MarkdownLink => false,
+            MarkdownLink => {
+                !value.contains(['[', ']', '\n', '\r'])
+                    && !value.ends_with('\\')
+                    && !source[..self.body.start].ends_with(['!', '\\'])
+            }
         }
     }
 }
@@ -181,6 +194,7 @@ impl<'a> Part<'a> {
 pub struct Formatting<'a> {
     source: &'a str,
     parts: Vec<Part<'a>>,
+    link: Option<hyperlink::Target<'a>>,
 }
 
 impl<'a> Formatting<'a> {
@@ -215,10 +229,21 @@ impl<'a> Formatting<'a> {
                 }
             }
         }
-        Self { source, parts }
+        let link = hyperlink::Target::from_selection(source, syntax, range, &parts);
+        Self {
+            source,
+            parts,
+            link,
+        }
     }
 
     pub fn status(&self, kind: InlineKind) -> Status {
+        if kind == MarkdownLink {
+            return self
+                .link
+                .as_ref()
+                .map_or(Status::Disabled, |target| target.status());
+        }
         if self.parts.is_empty() || (matches!(kind, WikiLink | Hashtag) && self.parts.len() != 1) {
             return Status::Disabled;
         }
@@ -369,6 +394,12 @@ pub fn apply(doc: &mut Document, kind: InlineKind) -> bool {
         .buffer
         .read_str(|text| Formatting::new(text, &doc.syntax, selection.range()).toggle(kind));
     let Some(change) = change else { return false };
+    apply_change(doc, change);
+    true
+}
+
+fn apply_change(doc: &mut Document, change: Change) {
+    let selection = doc.selection;
     let range = change.selected;
     let next = if selection.cursor < selection.anchor {
         EditorCursor::new(range.end, range.start)
@@ -377,5 +408,4 @@ pub fn apply(doc: &mut Document, kind: InlineKind) -> bool {
     };
     doc.replace(change.range, &change.result, next, TextEditKind::Other);
     doc.suggestion_pending = false;
-    true
 }

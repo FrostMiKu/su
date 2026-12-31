@@ -1,5 +1,8 @@
 mod document;
+mod hyperlink;
 mod markup;
+use hyperlink::find_bare_url_ranges;
+pub use hyperlink::{Hyperlink, markdown_destination};
 
 pub use document::{
     BLOCK_BREAK, FencedCode, LineMarker, MarkdownDocument, MarkdownLine, RenderedText, page_source,
@@ -41,7 +44,11 @@ pub(crate) fn parse_inline_spans_from_runs(
 ) -> Vec<InlineSpan> {
     let mut spans = Vec::new();
     for run in text_runs {
-        scan_text_run(content, run.clone(), &mut spans);
+        scan_text_run(content, run.clone(), |link| {
+            if let Reference::Page(span) = link {
+                spans.push(span);
+            }
+        });
     }
     spans.sort_by_key(|s| s.byte_start);
     spans
@@ -92,109 +99,63 @@ pub(crate) fn collect_scannable_text_runs(content: &str) -> Vec<Range<usize>> {
     runs
 }
 
-/// Scan a contiguous raw text run for `[[WikiLink]]`, `[[WikiLink|Display]]`, and `#hashtag`.
-fn scan_text_run(full_content: &str, run: Range<usize>, out: &mut Vec<InlineSpan>) {
+enum Reference {
+    Page(InlineSpan),
+    BareUrl(Range<usize>),
+}
+
+impl Reference {
+    fn range(&self) -> Range<usize> {
+        match self {
+            Self::Page(span) => span.byte_start..span.byte_end,
+            Self::BareUrl(range) => range.clone(),
+        }
+    }
+}
+
+/// Share URL and page boundaries between rendering, indexing and editing.
+fn scan_text_run(full_content: &str, run: Range<usize>, mut emit: impl FnMut(Reference)) {
     let slice = &full_content[run.clone()];
-    let url_ranges = find_bare_url_ranges(slice);
+    let mut urls = find_bare_url_ranges(slice).into_iter().peekable();
 
     let bytes = slice.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
 
     while i < len {
-        if let Some(url_end) = url_ranges
-            .iter()
-            .find(|r| i >= r.start && i < r.end)
-            .map(|r| r.end)
-        {
-            i = url_end;
+        while urls.next_if(|url| url.end <= i).is_some() {}
+        if let Some(url) = urls.peek().filter(|r| r.contains(&i)) {
+            if i == url.start {
+                emit(Reference::BareUrl(run.start + i..run.start + url.end));
+            }
+            i = url.end;
             continue;
         }
 
         if i + 1 < len && bytes[i] == b'[' && bytes[i + 1] == b'[' {
             let abs_pos = run.start + i;
             let escaped = abs_pos > 0 && full_content.as_bytes()[abs_pos - 1] == b'\\';
-            if !escaped {
-                if let Some((span, consumed_end)) = parse_wikilink_at(slice, i, run.start) {
-                    out.push(span);
-                    i = consumed_end;
-                    continue;
-                }
+            if !escaped && let Some((span, consumed_end)) = parse_wikilink_at(slice, i, run.start) {
+                emit(Reference::Page(span));
+                i = consumed_end;
+                continue;
             }
         }
 
         if bytes[i] == b'#' {
             let abs_pos = run.start + i;
-            if is_valid_hashtag_left_boundary(full_content, abs_pos) {
-                if let Some((span, consumed_end)) = parse_hashtag_at(slice, i, run.start) {
-                    out.push(span);
-                    i = consumed_end;
-                    continue;
-                }
+            if is_valid_hashtag_left_boundary(full_content, abs_pos)
+                && let Some((span, consumed_end)) = parse_hashtag_at(slice, i, run.start)
+            {
+                emit(Reference::Page(span));
+                i = consumed_end;
+                continue;
             }
         }
 
         let ch = slice[i..].chars().next().unwrap();
         i += ch.len_utf8();
     }
-}
-
-/// Find bare `http://` or `https://` URL ranges inside a text slice.
-pub(crate) fn find_bare_url_ranges(slice: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut search_from = 0usize;
-
-    while search_from < slice.len() {
-        let rem = &slice[search_from..];
-        let next_http = rem.find("http://").map(|p| (p, 7));
-        let next_https = rem.find("https://").map(|p| (p, 8));
-        let found = match (next_http, next_https) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-
-        let Some((rel_start, scheme_len)) = found else {
-            break;
-        };
-
-        let start = search_from + rel_start;
-        let mut end = start + scheme_len;
-        for ch in slice[end..].chars() {
-            if ch.is_whitespace() || is_url_stopper(ch) {
-                break;
-            }
-            end += ch.len_utf8();
-        }
-        ranges.push(start..end);
-        search_from = end;
-    }
-
-    ranges
-}
-
-fn is_url_stopper(ch: char) -> bool {
-    matches!(
-        ch,
-        '<' | '>'
-            | '"'
-            | '\''
-            | ')'
-            | ']'
-            | '}'
-            | '，'
-            | '。'
-            | '！'
-            | '？'
-            | '；'
-            | '（'
-            | '）'
-            | '【'
-            | '】'
-            | '《'
-            | '》'
-    )
 }
 
 /// Toggle a Markdown task checkbox (`[ ]` <-> `[x]`) at `checkbox_byte` (the `[` byte offset).

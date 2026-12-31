@@ -38,16 +38,29 @@ pub struct AppliedFonts([FontChoice; FontRole::ALL.len()]);
 pub struct CoreBus {
     tx: Sender<CoreCmd>,
     paths: WorkspacePaths,
+    hyperlink_request: std::cell::Cell<Option<String>>,
 }
 
 impl CoreBus {
     pub fn new(tx: Sender<CoreCmd>, paths: WorkspacePaths) -> Self {
-        Self { tx, paths }
+        Self {
+            tx,
+            paths,
+            hyperlink_request: Default::default(),
+        }
     }
 }
 
 #[model]
 impl CoreBus {
+    pub fn open_hyperlink(&self, url: String) {
+        self.hyperlink_request.set(Some(url));
+    }
+
+    pub fn take_hyperlink_request(&self) -> Option<String> {
+        self.hyperlink_request.take()
+    }
+
     pub fn send(&self, cmd: CoreCmd) {
         let _ = self.tx.send(cmd);
     }
@@ -66,11 +79,17 @@ pub struct WorkerResource {
     pub handle: SuWorkerHandle,
 }
 
+type OpenTarget = dyn Fn(&str) -> std::io::Result<()>;
+
+/// Override the system opener when running in an embedded or headless host.
+pub struct LinkOpener(pub Box<OpenTarget>);
+
 /// Non-blocking per-frame bridge system (`#[system(order = Normal)]`).
 #[system(order = Normal)]
 #[allow(clippy::too_many_arguments)]
 pub fn bridge_tick(
     worker: res!(WorkerResource),
+    opener: res!(optional LinkOpener),
     delta: res!(DeltaTimeMs),
     theme: res!(Theme),
     fonts: res!(FontManager),
@@ -199,6 +218,15 @@ pub fn bridge_tick(
         state.sync_font_search_query(font_search_rev);
     }
 
+    if let Some(target) = bus.take_hyperlink_request() {
+        let result = match opener.as_deref() {
+            Some(opener) => (opener.0)(&target),
+            None => open::that_detached(&target),
+        };
+        if result.is_err() {
+            state.show_toast(ToastTone::Error, "系统无法打开此链接".into(), None, 4000);
+        }
+    }
     // Tick Toast countdown
     state.tick_toast(dt_ms);
 }
@@ -222,7 +250,7 @@ pub(crate) fn update_suggestions(
     // A slash inside a page name or hierarchical tag belongs to that query.
     let cursor = doc.selection.cursor;
     let link = doc.buffer.read_str(|text| detect_trigger(text, cursor))
-        .filter(|(_, start, _)| !doc.syntax.is_inline_code(*start));
+        .filter(|(_, start, _)| doc.syntax.allows_suggestions_at(*start));
     if let Some((mode, start, query)) = link {
         suggest.begin_query(mode, start, cursor, query.clone());
         bus.send(CoreCmd::QuerySuggest {

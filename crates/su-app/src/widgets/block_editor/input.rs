@@ -1,6 +1,7 @@
 use super::commands::SlashInput;
 use super::{PageEditor, code_block, layout::Hit};
 use crate::bridge::{open_page, update_suggestions};
+use crate::views::rich_text::RichAction;
 use mirui::input::event::input::TextCommitted;
 use mirui::prelude::*;
 use mirui::ui::text_input::{CompositionEnded, CompositionUpdated};
@@ -93,9 +94,14 @@ pub fn tap(
     if matches!(hit, Hit::BlockSeparator) {
         return true;
     }
-    if let Hit::Link(page) = hit {
-        commands.blur();
-        open_page(&e.bus, &e.nav, &e.editor, &e.suggest, page);
+    if let Hit::Link(action) = hit {
+        match action {
+            RichAction::OpenPage(page) => {
+                commands.blur();
+                open_page(&e.bus, &e.nav, &e.editor, &e.suggest, page);
+            }
+            RichAction::OpenHyperlink(url) => e.bus.open_hyperlink(url),
+        }
         return true;
     }
     if !matches!(hit, Hit::Task(_)) {

@@ -1,4 +1,7 @@
-use super::{InlineKind, InlineMarkup, MARKDOWN_OPTIONS, parse_inline_spans};
+use super::{
+    InlineKind, InlineMarkup, MARKDOWN_OPTIONS, Reference, collect_scannable_text_runs,
+    scan_text_run,
+};
 use crate::model::{Block, InlineSpan, InlineStyle, LinkStyle, RichSpan};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -133,24 +136,46 @@ impl RenderedText {
         }
     }
 
+    fn push_hyperlink(
+        &mut self,
+        display: &str,
+        range: Range<usize>,
+        style: InlineStyle,
+        url: &str,
+    ) {
+        self.locate(display, range);
+        self.spans.push(RichSpan::Hyperlink {
+            url: url.to_owned(),
+            display: display.to_owned(),
+            style,
+        });
+    }
+
     // pulldown-cmark may emit the brackets of a WikiLink as separate events.
     fn append_fragment(
         &mut self,
         raw: &str,
         range: Range<usize>,
         style: InlineStyle,
-        links: &[InlineSpan],
+        links: &[Reference],
     ) {
         let mut pos = range.start;
-        for link in &links[links.partition_point(|l| l.byte_end <= pos)..] {
-            if link.byte_start >= range.end {
+        for link in &links[links.partition_point(|l| l.range().end <= pos)..] {
+            let span = link.range();
+            if span.start >= range.end {
                 break;
             }
-            if link.byte_start >= pos {
-                self.push(&raw[pos..link.byte_start], pos..link.byte_start, style);
-                self.push_link(raw, link, style);
+            if span.start >= pos {
+                self.push(&raw[pos..span.start], pos..span.start, style);
+                match link {
+                    Reference::Page(link) => self.push_link(raw, link, style),
+                    Reference::BareUrl(_) => {
+                        let url = &raw[span.clone()];
+                        self.push_hyperlink(url, span.clone(), style, url);
+                    }
+                }
             }
-            pos = link.byte_end;
+            pos = span.end;
         }
         if pos < range.end {
             self.push(&raw[pos..range.end], pos..range.end, style);
@@ -173,7 +198,11 @@ impl MarkdownDocument {
                 }
             })
             .collect();
-        let links = parse_inline_spans(source);
+        let mut links = Vec::new();
+        for run in collect_scannable_text_runs(source) {
+            scan_text_run(source, run, |link| links.push(link));
+        }
+        let mut active_url = None;
         let mut blocks: Vec<Range<usize>> = Vec::new();
         let mut fences = Vec::new();
         let mut markup = Vec::new();
@@ -197,6 +226,13 @@ impl MarkdownDocument {
             }
             let code = matches!(event, Event::Code(_));
             if let Some(mark) = InlineMarkup::markdown(&event, source, &range) {
+                if matches!(event, Event::Start(Tag::Link { .. })) {
+                    active_url = mark
+                        .hyperlink
+                        .as_ref()
+                        .filter(|link| !link.url.trim().is_empty())
+                        .map(|link| link.url.clone());
+                }
                 markup.push(mark);
             }
             match event {
@@ -292,6 +328,7 @@ impl MarkdownDocument {
                         TagEnd::List(_) => {
                             lists.pop();
                         }
+                        TagEnd::Link => active_url = None,
                         TagEnd::Strong => style.bold = false,
                         TagEnd::Emphasis => style.italic = false,
                         TagEnd::Strikethrough => style.strikethrough = false,
@@ -324,7 +361,14 @@ impl MarkdownDocument {
                             &mut l.text
                         };
                         let original = &source[fragment.clone()];
-                        if code && last == index + 1 {
+                        if let Some(url) = &active_url {
+                            let label = if last == index + 1 {
+                                value.as_ref()
+                            } else {
+                                original
+                            };
+                            out.push_hyperlink(label, fragment, InlineStyle { code, ..style }, url);
+                        } else if code && last == index + 1 {
                             let offset =
                                 fragment.start + original.find(value.as_ref()).unwrap_or(0);
                             let span = if original.contains(value.as_ref()) {
@@ -378,11 +422,10 @@ impl MarkdownDocument {
             gap_start = block.end;
         }
         if !links.is_empty() {
-            markup.extend(
-                links
-                    .iter()
-                    .map(|link| InlineMarkup::reference(link, source)),
-            );
+            markup.extend(links.iter().map(|link| match link {
+                Reference::Page(page) => InlineMarkup::reference(page, source),
+                Reference::BareUrl(range) => InlineMarkup::bare_url(range.clone(), source),
+            }));
             markup.sort_by_key(|mark| mark.source.start);
         }
         Self {
@@ -393,14 +436,16 @@ impl MarkdownDocument {
         }
     }
 
-    pub fn is_inline_code(&self, byte: usize) -> bool {
-        // Inline code is opaque, so no other mark can start inside it.
-        let end = self
-            .markup
-            .partition_point(|mark| mark.source.start <= byte);
-        self.markup[..end]
-            .last()
-            .is_some_and(|mark| mark.kind == InlineKind::Code && mark.source.contains(&byte))
+    /// Page and command suggestions only apply to ordinary prose. Links can
+    /// contain nested emphasis, so also check enclosing marks.
+    pub fn allows_suggestions_at(&self, byte: usize) -> bool {
+        self.markup
+            .iter()
+            .take_while(|mark| mark.source.start <= byte)
+            .all(|mark| {
+                !matches!(mark.kind, InlineKind::Code | InlineKind::MarkdownLink)
+                    || byte >= mark.source.end
+            })
     }
 
     pub fn code_body(&self, fence: &FencedCode) -> &[MarkdownLine] {

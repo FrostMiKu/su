@@ -27,7 +27,7 @@ use crate::views::overlays::{
 };
 use crate::views::page::{page_detail_view, page_management_modal, subpage_creator_modal};
 use crate::views::search::{all_pages_page, search_page};
-use selection::selection_toolbar;
+use selection::{hyperlink_form, selection_toolbar};
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
 use crate::widgets::block_editor::{block_action_menu_popover, block_preview};
@@ -155,8 +155,15 @@ pub fn app_shell(
             walk ${ state.toolbar_menu().into_iter().collect::<Vec<_>>() } with popup by (popup.0, popup.1.id, popup.1.generation) {
                 toolbar_panel(popup.0, popup.1, state.clone())
             }
-            walk ${ editor.selection_bar().into_iter().collect::<Vec<_>>() } with bar by bar {
-                selection_toolbar(bar, editor.clone())
+            walk ${
+                let editing_link = editor.hyperlink_form().is_some();
+                editor.selection_anchor().map(|anchor| (anchor, editing_link)).into_iter().collect::<Vec<_>>()
+            } with entry by (entry.0.bar, entry.1) {
+                if entry.1 {
+                    hyperlink_form(entry.0, editor.clone())
+                } else {
+                    selection_toolbar(entry.0, editor.clone())
+                }
             }
             walk ${
                 let menu = suggest.menu();

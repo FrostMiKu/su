@@ -55,7 +55,7 @@ impl SlashQuery {
             || line.code
             || start < line.source.start
             || start >= end
-            || doc.syntax.is_inline_code(start)
+            || !doc.syntax.allows_suggestions_at(start)
         {
             return None;
         }

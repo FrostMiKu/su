@@ -149,6 +149,11 @@ pub enum RichSpan {
         text: String,
         style: InlineStyle,
     },
+    Hyperlink {
+        url: String,
+        display: String,
+        style: InlineStyle,
+    },
     WikiLink {
         target: String,
         display: String,
