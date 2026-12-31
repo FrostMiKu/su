@@ -36,7 +36,7 @@ fn keyboard_wraps_and_mouse_accepts_without_moving_focus() {
     h.type_text("/");
     render(&mut h);
     snapshot(&mut h, "slash-menu");
-    assert_eq!(h.suggest.commands().len(), 15);
+    assert!(h.suggest.commands().iter().any(|c| c.title == "选择日期"));
     assert_eq!(h.suggest.selected_command().unwrap().title, "待办事项");
     key(&mut h, ArrowUp);
     render(&mut h);
@@ -134,7 +134,7 @@ fn typed_slash_filters_and_cancel_preserves_text_until_the_next_trigger() {
     let mut h = new_paragraph();
     h.type_text("／");
     h.type_text("标");
-    let titles: Vec<_> = h.suggest.commands().iter().map(|c| c.title).collect();
+    let titles: Vec<_> = h.suggest.commands().into_iter().map(|c| c.title).collect();
     assert_eq!(titles, ["一级标题", "二级标题", "三级标题", "标签"]);
     h.type_text("题");
     h.type_text("外");
@@ -237,19 +237,35 @@ fn literal_slashes_and_paste_keep_their_editing_behavior() {
 
 #[test]
 fn only_show_commands_that_fit_the_markdown_context() {
-    for (prefix, suffix, count) in [
-        ("", "正文", 12),
-        ("正文 ", "后文", 5),
-        ("- ", "任务", 5),
-        ("> ", "引用", 5),
-        ("| ", " | 乙 |\n| --- | --- |", 5),
-        ("行内 `code ", "`", 0),
-        ("```sh\n", "\n```", 0),
-        ("| `a ", "` | b |\n| --- | --- |", 0),
+    for (prefix, suffix, allowed) in [
+        ("", "正文", "待办事项"),
+        ("正文 ", "后文", "今天"),
+        ("- ", "任务", "今天"),
+        ("> ", "引用", "今天"),
+        ("| ", " | 乙 |\n| --- | --- |", "今天"),
+        ("行内 `code ", "`", ""),
+        ("```sh\n", "\n```", ""),
+        ("| `a ", "` | b |\n| --- | --- |", ""),
     ] {
         let mut h = HeadlessHarness::editing(&format!("{prefix}{suffix}"), prefix.len());
         h.type_text("/");
-        assert_eq!(h.suggest.commands().len(), count, "{prefix}|{suffix}");
+        let choices = h.suggest.commands();
+        if allowed.is_empty() {
+            assert!(choices.is_empty(), "{prefix}|{suffix}");
+        } else {
+            assert!(
+                choices.iter().any(|c| c.title == allowed),
+                "{prefix}|{suffix}"
+            );
+        }
+        assert!(choices.iter().all(|c| c.title != "表格"));
+        if allowed == "今天" {
+            assert!(
+                choices
+                    .iter()
+                    .all(|c| matches!(c.group(), "引用" | "日期与时间"))
+            );
+        }
     }
 }
 

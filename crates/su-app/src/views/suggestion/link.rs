@@ -88,12 +88,12 @@ pub fn link_list(editor: model!(ActiveEditor), suggest: model!(EditorSuggestion)
 #[compose]
 fn suggest_candidate_row(
     idx: usize,
-    item: su_core::model::SuggestItem,
+    item: crate::models::LinkChoice,
     editor: model!(ActiveEditor),
     suggest: model!(EditorSuggestion),
 ) -> Entity {
     let alias_hint = item
-        .matched_alias
+        .alias
         .as_ref()
         .map(|a| format!(" ({a})"))
         .unwrap_or_default();
@@ -103,7 +103,7 @@ fn suggest_candidate_row(
         ""
     };
     let label = format!("{prefix}{}{alias_hint}", item.page_name);
-    let count_label = format!("{}", item.backlink_count);
+    let detail = item.detail;
     let target_name = item.page_name;
 
     ui! {
@@ -136,8 +136,7 @@ fn suggest_candidate_row(
                 paragraph: ParagraphStyle::label_start()
             )
             Text (
-                count_label,
-                font: FontToken::Mono,
+                detail,
                 font_size: 11,
                 text_color: ${
                     if idx == suggest.selected_idx() {

@@ -10,8 +10,11 @@ pub use commands::{
 
 /// Format YYYYMMDD integer for today in local timezone.
 pub fn today_journal_day() -> i32 {
-    let now = Local::now();
-    now.year() * 10000 + (now.month() as i32) * 100 + (now.day() as i32)
+    journal_day(Local::now().date_naive())
+}
+
+pub fn journal_day(date: NaiveDate) -> i32 {
+    date.year() * 10000 + date.month() as i32 * 100 + date.day() as i32
 }
 
 /// Offset a local calendar day, keeping the original day for out-of-range dates.
@@ -23,7 +26,7 @@ pub fn shift_journal_day(day: i32, delta_days: i64) -> i32 {
         && let Some(delta) = chrono::Duration::try_days(delta_days)
         && let Some(shifted) = date.checked_add_signed(delta)
     {
-        return shifted.year() * 10000 + (shifted.month() as i32) * 100 + (shifted.day() as i32);
+        return journal_day(shifted);
     }
     day
 }
@@ -53,7 +56,7 @@ pub fn parse_journal_day_name(name: &str) -> Option<i32> {
         return None;
     }
     let nd = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()?;
-    Some(nd.year() * 10000 + (nd.month() as i32) * 100 + (nd.day() as i32))
+    Some(journal_day(nd))
 }
 
 /// Format YYYYMMDD integer as a friendly Chinese date heading, e.g. `"2026年12月29日 · 星期二"`.
@@ -351,7 +354,7 @@ pub struct SearchHit {
 }
 
 /// Autocomplete mode for the inline suggestion popover.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SuggestMode {
     WikiLink,
     Hashtag,

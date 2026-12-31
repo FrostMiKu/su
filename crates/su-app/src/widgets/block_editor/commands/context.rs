@@ -69,7 +69,10 @@ impl SlashQuery {
                 return None;
             }
             let text = source.get(start..end)?.strip_prefix(SLASHES)?;
-            if !text.chars().all(char::is_alphanumeric) {
+            if !text
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '+' | '-' | '＋' | '－' | '−'))
+            {
                 return None;
             }
 

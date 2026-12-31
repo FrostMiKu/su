@@ -221,14 +221,15 @@ pub(crate) fn update_suggestions(
 
     // A slash inside a page name or hierarchical tag belongs to that query.
     let cursor = doc.selection.cursor;
-    let link = doc.buffer.read_str(|text| detect_trigger(text, cursor));
+    let link = doc.buffer.read_str(|text| detect_trigger(text, cursor))
+        .filter(|(_, start, _)| !doc.syntax.is_inline_code(*start));
     if let Some((mode, start, query)) = link {
         suggest.begin_query(mode, start, cursor, query.clone());
         bus.send(CoreCmd::QuerySuggest {
             request_id: suggest.latest_request_id(),
             mode,
             query,
-            limit: 8,
+            limit: crate::models::LINK_LIMIT,
         });
     } else {
         suggest.update_slash(doc, typed_slash);

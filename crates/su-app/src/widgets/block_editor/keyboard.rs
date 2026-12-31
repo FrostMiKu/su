@@ -4,6 +4,7 @@ use super::{
     markdown_edit::{EnterAction, resolve_enter, resolve_tab},
 };
 use crate::bridge::{accept_suggest_candidate, update_suggestions};
+use crate::dates;
 use crate::models::Document;
 use mirui::input::event::input::{
     KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
@@ -221,6 +222,31 @@ fn newline(doc: &mut Document, soft: bool) {
     }
 }
 
+fn calendar_key(editor: &PageEditor, key: PhysicalKey, mods: KeyModifiers) -> bool {
+    use PhysicalKey::*;
+    let Some(day) = editor.suggest.menu().calendar_date() else {
+        return false;
+    };
+    if mods.alt || (mods.shift && !matches!(key, PageUp | PageDown)) {
+        return false;
+    }
+    let next = match key {
+        ArrowLeft => dates::add_days(day, -1),
+        ArrowRight => dates::add_days(day, 1),
+        ArrowUp => dates::add_days(day, -7),
+        ArrowDown => dates::add_days(day, 7),
+        PageUp => dates::add_months(day, if mods.shift { -12 } else { -1 }),
+        PageDown => dates::add_months(day, if mods.shift { 12 } else { 1 }),
+        Home => Some(dates::today()),
+        Enter | Tab => return super::commands::select_date(&editor.editor, &editor.suggest, day),
+        _ => return false,
+    };
+    if let Some(next) = next {
+        editor.suggest.show_calendar(next);
+    }
+    true
+}
+
 #[event]
 pub fn key(
     node: entity!(),
@@ -296,6 +322,9 @@ pub fn key(
         update_suggestions(&e.bus, &e.suggest, &mut e.session.borrow_mut(), None);
     }
     if e.suggest.open() {
+        if calendar_key(e, k, mods) {
+            return true;
+        }
         match k {
             ArrowUp if mods == KeyModifiers::default() => {
                 e.suggest.move_up();

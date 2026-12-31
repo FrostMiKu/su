@@ -3,6 +3,7 @@ mod backlinks;
 mod block_boundaries;
 mod block_click;
 mod code_blocks;
+mod date_commands;
 mod graph;
 mod highlighting;
 mod markdown_blocks;

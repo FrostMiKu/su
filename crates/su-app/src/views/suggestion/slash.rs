@@ -13,7 +13,7 @@ const ROW_HEIGHT: i32 = 32;
 const MAX_HEIGHT: i32 = ROW_HEIGHT * 8 + GROUP_HEIGHT * 2;
 
 #[mirui::component]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct CommandRow(Command);
 
 #[mirui::component]
@@ -97,8 +97,8 @@ pub fn command_list(editor: model!(ActiveEditor), suggest: model!(EditorSuggesti
             height: ${ Dimension::px(list_height(suggest.commands())) }
         ) [list, Scrollbar::vertical(), PointerFocus::Preserve] {
             Column (width: Dimension::FULL, shrink: 0) [PointerFocus::Preserve] {
-                walk ${ rows(suggest.commands()) } with row by (row.0, row.1.title, row.2) {
-                    command_row(row.0, row.1, row.2, editor.clone(), suggest.clone())
+                walk ${ rows(suggest.commands()) } with row by row.clone() {
+                    command_row(row.0, row.1.clone(), row.2, editor.clone(), suggest.clone())
                 }
             }
         }
@@ -113,12 +113,16 @@ fn command_row(
     editor: model!(ActiveEditor),
     suggest: model!(EditorSuggestion),
 ) -> Entity {
+    let label = command.title.to_string();
+    let hint = command.hint();
+    let icon = command.icon;
+    let group = command.group();
     ui! {
-        Column (width: Dimension::FULL, shrink: 0) [PointerFocus::Preserve, CommandRow(command)] {
+        Column (width: Dimension::FULL, shrink: 0) [PointerFocus::Preserve, CommandRow(command.clone())] {
             if header {
                 Row (height: GROUP_HEIGHT, align: AlignItems::Center, padding: (9, 0)) {
                     Text (
-                        command.group(),
+                        group,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
@@ -135,24 +139,23 @@ fn command_row(
                 size: ButtonSize::Custom,
                 normal_color: ${ if suggest.selected_idx() == index { ColorToken::Primary } else { tokens::CANVAS } }
             ) [PointerFocus::Preserve] on Tap {
-                execute(&editor, &suggest, command);
+                execute(&editor, &suggest, command.clone());
             } {
                 LucideIcon (
                     frame: 16,
                     shrink: 0,
-                    icon: command.icon,
+                    icon: icon,
                     color: ${ ThemedColor::from(if suggest.selected_idx() == index { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant }) }
                 )
                 Text (
-                    command.title,
+                    label,
                     grow: 1,
                     font_size: 13,
                     text_color: ${ if suggest.selected_idx() == index { ColorToken::OnPrimary } else { ColorToken::OnSurface } },
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
-                    command.hint(),
-                    font: FontToken::Mono,
+                    hint,
                     font_size: 12,
                     text_color: ${ if suggest.selected_idx() == index { ColorToken::OnPrimary } else { tokens::TEXT_FAINT } },
                     paragraph: ParagraphStyle::label_end()

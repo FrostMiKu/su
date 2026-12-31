@@ -40,6 +40,8 @@ pub enum Lucide {
     Star,
     GripVertical,
     ChevronLeft,
+    ChevronsLeft,
+    ChevronsRight,
     Ellipsis,
     ListFilter,
     SlidersHorizontal,
@@ -411,6 +413,22 @@ impl Lucide {
                         }
                     }
                     p
+                })
+            }
+            Self::ChevronsLeft | Self::ChevronsRight => {
+                static PATHS: [OnceLock<Path>; 2] = [const { OnceLock::new() }; 2];
+                let right = self == Self::ChevronsRight;
+                PATHS[usize::from(right)].get_or_init(|| {
+                    let mut path = Path::new();
+                    let direction = if right { 1. } else { -1. };
+                    for x in [8., 16.] {
+                        let tail = x - direction * 3.;
+                        polyline(
+                            &mut path,
+                            &[(tail, 6.), (x + direction * 3., 12.), (tail, 18.)],
+                        );
+                    }
+                    path
                 })
             }
             Self::ChevronLeft => {

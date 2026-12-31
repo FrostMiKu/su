@@ -1,9 +1,11 @@
+mod calendar;
 mod link;
 mod slash;
+use calendar::calendar;
 use link::link_list;
 use slash::command_list;
 
-use crate::models::{ActiveEditor, EditorSuggestion};
+use crate::models::{ActiveEditor, EditorSuggestion, SuggestionMenu};
 use crate::theme::tokens;
 use mirui::prelude::*;
 use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
@@ -16,10 +18,12 @@ const BORDER: i32 = 1;
 #[compose]
 pub fn suggest_popover_card(
     anchor_entity: Option<Entity>,
-    slash: bool,
+    menu: SuggestionMenu,
     editor: model!(ActiveEditor),
     suggest: model!(EditorSuggestion),
 ) -> Entity {
+    let slash = menu == SuggestionMenu::Slash;
+    let picking = menu.calendar_date().is_some();
     let anchor = match anchor_entity {
         Some(target) => AnchorTarget::Caret(target),
         None => AnchorTarget::Point(Point {
@@ -35,17 +39,21 @@ pub fn suggest_popover_card(
     ui! {
         View (
             width: 332,
-            padding: if slash { Padding::px(MENU_PADDING) } else { Padding::hv_px(12, 10) },
+            padding: if slash || picking { Padding::px(MENU_PADDING) } else { Padding::hv_px(12, 10) },
             bg_color: tokens::CANVAS,
             border: (ColorToken::Outline, BORDER),
             border_radius: 10
         ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
             suggest.close();
         } {
-            if slash {
-                command_list(editor.clone(), suggest.clone())
+            if picking {
+                calendar(editor.clone(), suggest.clone())
             } else {
-                link_list(editor.clone(), suggest.clone())
+                if slash {
+                    command_list(editor.clone(), suggest.clone())
+                } else {
+                    link_list(editor.clone(), suggest.clone())
+                }
             }
         }
     }

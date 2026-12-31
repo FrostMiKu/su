@@ -156,9 +156,9 @@ pub fn app_shell(
             walk ${
                 let menu = suggest.menu();
                 (menu != SuggestionMenu::Closed)
-                    .then(|| (editor.focused_editor_entity(), menu == SuggestionMenu::Slash))
+                    .then(|| (editor.focused_editor_entity(), menu))
                     .into_iter().collect::<Vec<_>>()
-            } with target by (target.0.map(|e| (e.id, e.generation)), target.1) {
+            } with target by (target.0.map(|e| (e.id, e.generation)), target.1 == SuggestionMenu::Slash, target.1.calendar_date().is_some()) {
                 suggest_popover_card(target.0, target.1, editor.clone(), suggest.clone())
             }
             walk ${ editor.block_menu_target().into_iter().collect::<Vec<_>>() } with target by target.0 {
