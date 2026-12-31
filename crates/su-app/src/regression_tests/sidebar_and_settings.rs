@@ -246,7 +246,7 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
             is_explicit: true,
             pinned: i < 5,
             created_at: i as i64,
-            last_edited_at: None,
+            updated_at: i as i64,
             aliases: Vec::new(),
             has_content: true,
             backlink_count: i % 5,

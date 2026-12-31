@@ -167,8 +167,8 @@ pub struct Page {
     pub is_explicit: bool,
     pub pinned: bool,
     pub created_at: i64,
-    /// Last edit to the page title or its own content, in Unix milliseconds.
-    pub last_edited_at: Option<i64>,
+    /// Creation time until the first edit to the title or content, in Unix milliseconds.
+    pub updated_at: i64,
     pub aliases: Vec<String>,
     /// Whether the saved Markdown contains more than blank lines.
     pub has_content: bool,
@@ -185,7 +185,7 @@ impl Page {
             is_explicit: false,
             pinned: false,
             created_at: 0,
-            last_edited_at: None,
+            updated_at: 0,
             aliases: Vec::new(),
             has_content: false,
             backlink_count,

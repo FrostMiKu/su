@@ -145,8 +145,8 @@ pub(crate) fn resolve_or_create_page(
 
     let journal_day = infer_journal_day(name_or_alias);
     tx.execute(
-        "INSERT INTO pages (name, journal_day, is_explicit, pinned, created_at)
-         VALUES (?1, ?2, ?3, 0, ?4)",
+        "INSERT INTO pages (name, journal_day, is_explicit, pinned, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?4)",
         params![name_or_alias, journal_day, mark_explicit as i64, now_ms],
     )?;
     Ok(tx.last_insert_rowid())

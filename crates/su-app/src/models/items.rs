@@ -248,7 +248,7 @@ pub struct PageRowItem {
     #[observe]
     pub journal_day: Option<i32>,
     #[observe]
-    pub last_edited_at: Option<i64>,
+    pub updated_at: i64,
     #[observe]
     pub backlink_count: usize,
     #[observe]
@@ -262,7 +262,7 @@ impl PageRowItem {
         Self {
             page_name: p.name,
             journal_day: p.journal_day,
-            last_edited_at: p.last_edited_at,
+            updated_at: p.updated_at,
             backlink_count: p.backlink_count,
             pinned: p.pinned,
             aliases: p.aliases,

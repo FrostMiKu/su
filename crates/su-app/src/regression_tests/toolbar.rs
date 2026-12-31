@@ -228,6 +228,13 @@ fn directory_search_lives_in_page_and_creates_a_page() {
         h.wait_until(Duration::from_secs(3), |h| h.state.directory_len()
             == count + 1)
     );
+
+    click_label(&mut h, "新建页面");
+    h.app.try_step().unwrap();
+    h.type_text("新的计划");
+    assert!(h.wait_until(Duration::from_secs(3), |h| h.state.directory_len() == 1));
+    h.app.try_step().unwrap();
+    assert!(text_rects(&h, "今天").iter().any(|date| date.x > links.x));
 }
 
 #[test]

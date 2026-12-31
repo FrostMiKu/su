@@ -1,7 +1,7 @@
 use su_core::storage::SuStorage;
 
-fn edited(db: &SuStorage, name: &str) -> Option<i64> {
-    db.find_page_by_name(name).unwrap().unwrap().last_edited_at
+fn edited(db: &SuStorage, name: &str) -> i64 {
+    db.find_page_by_name(name).unwrap().unwrap().updated_at
 }
 
 #[test]
@@ -17,8 +17,11 @@ fn directory_and_subpages_order_by_pin_then_backlinks_then_edit_time_then_name()
     db.toggle_page_pin("主题/E").unwrap();
     db.ensure_page("主题/F", true).unwrap();
 
-    assert_eq!(edited(&db, "主题/D"), Some(1));
-    assert_eq!(edited(&db, "主题/E"), None);
+    assert_eq!(edited(&db, "主题/D"), 1);
+    for name in ["主题/E", "主题/F"] {
+        let page = db.find_page_by_name(name).unwrap().unwrap();
+        assert_eq!(page.updated_at, page.created_at);
+    }
     for pages in [
         db.list_all_pages().unwrap(),
         db.load_page_view("主题").unwrap().child_pages,
@@ -27,7 +30,7 @@ fn directory_and_subpages_order_by_pin_then_backlinks_then_edit_time_then_name()
             .iter()
             .filter_map(|p| p.name.strip_prefix("主题/"))
             .collect();
-        assert_eq!(names, ["E", "D", "B", "C", "A", "F"]);
+        assert_eq!(names, ["E", "D", "F", "B", "C", "A"]);
     }
 }
 
@@ -37,15 +40,19 @@ fn edits_follow_the_source_page_through_backlinks_reordering_and_deletion() {
     let a = db.create_block_with_ts("日记", "[[读书]]", 100).unwrap();
     db.save_document("日记", Some(a.id), "[[读书]]", "今天 [[读书]]")
         .unwrap();
-    assert!(edited(&db, "日记").unwrap() > 100);
-    assert_eq!(edited(&db, "读书"), None);
+    assert!(edited(&db, "日记") > 100);
+    assert_eq!(edited(&db, "读书"), 100);
+    db.create_block_with_ts("来源", "[[读书]]", 200).unwrap();
+    assert_eq!(edited(&db, "读书"), 100);
+    db.create_block_with_ts("读书", "笔记", 300).unwrap();
+    assert_eq!(edited(&db, "读书"), 300);
     db.create_block_with_ts("清单", "A", 100).unwrap();
     db.create_block_with_ts("清单", "B", 200).unwrap();
     db.save_document("清单", None, "A\n\nB", "B\n\nA").unwrap();
-    assert!(edited(&db, "清单").unwrap() > 200);
+    assert!(edited(&db, "清单") > 200);
     let only = db.create_block_with_ts("便签", "待办", 100).unwrap();
     db.delete_block(only.id).unwrap();
-    assert!(edited(&db, "便签").unwrap() > 100);
+    assert!(edited(&db, "便签") > 100);
 }
 
 #[test]
@@ -60,18 +67,81 @@ fn existing_pages_recover_the_latest_saved_edit_when_opened() {
          CREATE TABLE blocks(id INTEGER PRIMARY KEY, page_id INTEGER, sort_order REAL,
                              created_at INTEGER, updated_at INTEGER, content TEXT);
          INSERT INTO pages VALUES(1, '旧页面', NULL, 1, 0, 100);
+         INSERT INTO pages VALUES(2, '空页面', NULL, 1, 0, 200);
          INSERT INTO blocks VALUES(10, 1, 1, 100, 500, '第一段');
          INSERT INTO blocks VALUES(11, 1, 2, 200, 300, '第二段');",
     )
     .unwrap();
     drop(old);
     let db = SuStorage::open(&path).unwrap();
-    assert_eq!(edited(&db, "旧页面"), Some(500));
+    assert_eq!(edited(&db, "旧页面"), 500);
+    assert_eq!(edited(&db, "空页面"), 200);
     drop(db);
+    assert_eq!(edited(&SuStorage::open(&path).unwrap(), "旧页面"), 500);
+}
+
+#[test]
+fn upgrading_nullable_edit_times_preserves_edits_and_linked_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "PRAGMA user_version = 3;
+         CREATE TABLE pages(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+                            journal_day INTEGER, is_explicit INTEGER, pinned INTEGER,
+                            created_at INTEGER NOT NULL, last_edited_at INTEGER);
+         CREATE TABLE blocks(id INTEGER PRIMARY KEY,
+                             page_id INTEGER REFERENCES pages(id) ON DELETE CASCADE,
+                             sort_order REAL, created_at INTEGER, updated_at INTEGER, content TEXT);
+         CREATE TABLE block_links(block_id INTEGER REFERENCES blocks(id) ON DELETE CASCADE,
+                                  target_page_id INTEGER REFERENCES pages(id) ON DELETE CASCADE,
+                                  style TEXT, display_text TEXT, byte_start INTEGER, byte_end INTEGER);
+         INSERT INTO pages VALUES(1, '来源', NULL, 1, 0, 100, 500),
+                                 (2, '目标', NULL, 0, 0, 200, NULL);
+         INSERT INTO blocks VALUES(10, 1, 1, 100, 300, '[[目标]]');
+         INSERT INTO block_links VALUES(10, 2, 'wikilink', NULL, 0, 10);
+         CREATE TRIGGER page_edited_on_insert AFTER INSERT ON blocks BEGIN
+             UPDATE pages SET last_edited_at = NEW.updated_at WHERE id = NEW.page_id;
+         END;",
+    )
+    .unwrap();
+    drop(old);
+
+    let mut db = SuStorage::open(&path).unwrap();
+    assert_eq!(edited(&db, "来源"), 500);
+    let target = db.load_page_view("目标").unwrap();
+    assert_eq!(target.page.updated_at, 200);
+    assert_eq!(target.backlinks[0].content, "[[目标]]");
+    db.create_block_with_ts("目标", "新内容", 600).unwrap();
+    db.create_block_with_ts("目标", "更早的记录", 400).unwrap();
+    drop(db);
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let err = conn
+        .execute("UPDATE pages SET updated_at = NULL WHERE id = 2", [])
+        .unwrap_err();
     assert_eq!(
-        edited(&SuStorage::open(&path).unwrap(), "旧页面"),
-        Some(500)
+        err.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::ConstraintViolation)
     );
+    drop(conn);
+    assert_eq!(edited(&SuStorage::open(&path).unwrap(), "目标"), 600);
+}
+
+#[test]
+fn undoing_a_merge_restores_the_creation_time_of_an_unedited_page() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let source_page_id = db.ensure_page("未编辑", true).unwrap();
+    let target_page_id = db.ensure_page("目标", true).unwrap();
+    let created = db.find_page_by_name("未编辑").unwrap().unwrap().created_at;
+    db.execute_refactor(&su_core::model::RefactorAction::Merge {
+        source_page_id,
+        target_page_id,
+        keep_old_as_alias: false,
+    })
+    .unwrap();
+    db.undo_refactor(None).unwrap();
+    assert_eq!(edited(&db, "未编辑"), created);
 }
 
 #[test]

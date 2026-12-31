@@ -3,6 +3,7 @@ mod export;
 mod graph;
 mod journal_queries;
 mod links;
+mod page_edits;
 mod page_queries;
 mod refactor;
 mod search_queries;
@@ -62,7 +63,8 @@ impl SuStorage {
                 journal_day INTEGER,
                 is_explicit INTEGER NOT NULL DEFAULT 0,
                 pinned      INTEGER NOT NULL DEFAULT 0,
-                created_at  INTEGER NOT NULL
+                created_at  INTEGER NOT NULL,
+                updated_at  INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_pages_name ON pages(name);
             CREATE INDEX IF NOT EXISTS idx_pages_journal_day ON pages(journal_day DESC);
@@ -116,6 +118,17 @@ impl SuStorage {
         let version: i64 = self
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        // Earlier link migrations can create pages using the current insert statement.
+        if version < 3
+            && !self
+                .conn
+                .prepare("SELECT * FROM pages LIMIT 0")?
+                .column_names()
+                .contains(&"updated_at")
+        {
+            self.conn
+                .execute("ALTER TABLE pages ADD COLUMN updated_at INTEGER", [])?;
+        }
         if version < 1 {
             let tx = self
                 .conn
@@ -132,20 +145,8 @@ impl SuStorage {
             tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
-        if version < 3 {
-            let tx = self
-                .conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if !tx
-                .prepare("SELECT * FROM pages LIMIT 0")?
-                .column_names()
-                .contains(&"last_edited_at")
-            {
-                tx.execute("ALTER TABLE pages ADD COLUMN last_edited_at INTEGER", [])?;
-            }
-            tx.execute_batch(include_str!("page_edits.sql"))?;
-            tx.pragma_update(None, "user_version", 3)?;
-            tx.commit()?;
+        if version < 4 {
+            page_edits::migrate(&mut self.conn, version)?;
         }
         // Derive presence from saved Markdown on read. Empty lines remain
         // editable but do not make a journal day active.

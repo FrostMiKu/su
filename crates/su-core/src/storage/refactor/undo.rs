@@ -158,8 +158,8 @@ impl SuStorage {
                 )?;
             } else {
                 tx.execute(
-                    "INSERT INTO pages (id, name, journal_day, is_explicit, pinned, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO pages (id, name, journal_day, is_explicit, pinned, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
                     params![
                         page.id,
                         &page.name,

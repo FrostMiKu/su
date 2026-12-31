@@ -15,9 +15,9 @@ use crate::storage::{SuStorage, escape_like, row_to_block};
 
 const PAGE_FIELDS: &str = "p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
     p.has_content,
-    COUNT(DISTINCT l.block_id) AS backlink_count, p.last_edited_at";
+    COUNT(DISTINCT l.block_id) AS backlink_count, p.updated_at";
 const PAGE_ORDER: &str =
-    "p.pinned DESC, backlink_count DESC, p.last_edited_at DESC, p.name ASC";
+    "p.pinned DESC, backlink_count DESC, p.updated_at DESC, p.name ASC";
 
 struct BacklinkSectionData {
     backlinks: Vec<Block>,
@@ -731,7 +731,7 @@ fn map_page_row(
         aliases: aliases_map.get(&id).cloned().unwrap_or_default(),
         has_content: row.get(6)?,
         backlink_count: row.get::<_, i64>(7)? as usize,
-        last_edited_at: row.get(8)?,
+        updated_at: row.get(8)?,
     })
 }
 
