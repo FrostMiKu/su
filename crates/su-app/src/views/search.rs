@@ -1,3 +1,4 @@
+use mirui::input::event::focus::FocusChanged;
 use mirui::input::event::input::{PointerButton, PointerDown};
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
@@ -16,11 +17,15 @@ use crate::models::{
     NavPathRef, PageContextSource, Route, UiPrefs,
 };
 use crate::theme::tokens;
-use crate::views::styles::TWO_LINE_SNIPPET;
+use crate::views::styles::{PRIMARY_BTN, SUBTLE_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
-pub(super) fn submit_new_page_input(
+#[mirui::component]
+#[derive(Clone, Copy)]
+struct DirectoryInput;
+
+fn submit_new_page_input(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
@@ -50,6 +55,8 @@ pub fn search_page(
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
+    let focused = Signal::new(false);
+    let focus_border = focused.clone();
     ui! {
         Column (
             grow: 1.0,
@@ -104,7 +111,14 @@ pub fn search_page(
                     gap: 10,
                     align: AlignItems::Center,
                     bg_color: tokens::INPUT_BG,
-                    border: (tokens::HAIRLINE, 1),
+                    border_width: 1,
+                    border_color: ${
+                        if focus_border.get() {
+                            ThemedColor::from(ColorToken::Primary)
+                        } else {
+                            ThemedColor::Token(tokens::HAIRLINE)
+                        }
+                    },
                     border_radius: 10,
                     shrink: 0
                 ) {
@@ -115,13 +129,17 @@ pub fn search_page(
                         grow: 1.0,
                         height: 32,
                         padding: (2, 4),
-                        bg_color: tokens::INPUT_BG,
+                        focus_border_color: Color::rgba(0, 0, 0, 0),
                         font_size: 15
                     ) [
                         TextEditing::new(state.search_query()),
                         TextInputCaret::new(),
                         Placeholder::new("搜索页面标题、别名或正文内容…"),
-                    ] on Key(on_single_line_key::callback(state.search_query()))
+                    ]
+                    on FocusChanged(|ev: event!(FocusChanged)| {
+                        focused.set(ev.focused);
+                    })
+                    on Key(on_single_line_key::callback(state.search_query()))
 
                     if ${
                         let _ = state.search_query().revision();
@@ -316,7 +334,7 @@ fn search_hit_row(
     }
 }
 
-/// Directory rows filtered by the workspace toolbar.
+/// Complete unified Page directory with editorial header, live filter/create bar, and clean tabular list.
 #[compose]
 pub fn all_pages_page(
     bus: model!(CoreBus),
@@ -326,6 +344,8 @@ pub fn all_pages_page(
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
+    let focused = Signal::new(false);
+    let focus_border = focused.clone();
     ui! {
         Column (
             grow: 1.0,
@@ -340,12 +360,158 @@ pub fn all_pages_page(
                 grow: 1.0,
                 gap: 16
             ) {
+                // Editorial Header
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center,
+                    shrink: 0
+                ) {
+                    Text (
+                        "全部页面",
+                        font_size: 24,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    View (
+                        padding: (10, 3),
+                        bg_color: tokens::CARD_BG,
+                        border: (tokens::HAIRLINE, 1),
+                        border_radius: 12,
+                        shrink: 0
+                    ) {
+                        Text (
+                            text: ${
+                                let _ = state.new_page_input().revision();
+                                let filtering = state.new_page_input().read(|s| !s.trim().is_empty());
+                                if filtering {
+                                    format!("筛选 {} / {} 个页面", state.directory_len(), state.all_pages_len())
+                                } else {
+                                    format!("共 {} 个页面", state.all_pages_len())
+                                }
+                            },
+                            font: FontToken::Mono,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            paragraph: ParagraphStyle::label()
+                        )
+                    }
+                }
+
+                // Unified Filter & Create Bar
+                Row (
+                    width: Dimension::FULL,
+                    height: 44,
+                    padding: (14, 4),
+                    gap: 10,
+                    align: AlignItems::Center,
+                    bg_color: tokens::INPUT_BG,
+                    border_width: 1,
+                    border_color: ${
+                        if focus_border.get() {
+                            ThemedColor::from(ColorToken::Primary)
+                        } else {
+                            ThemedColor::Token(tokens::HAIRLINE)
+                        }
+                    },
+                    border_radius: 10,
+                    shrink: 0
+                ) {
+                    View (frame: 15, shrink: 0) [
+                        LucideIcon::new(Lucide::Search, ColorToken::OnSurfaceVariant)
+                    ]
+                    TextInput (
+                        grow: 1.0,
+                        height: 32,
+                        padding: (2, 4),
+                        focus_border_color: Color::rgba(0, 0, 0, 0),
+                        font_size: 14
+                    ) [
+                        DirectoryInput,
+                        TextEditing::new(state.new_page_input()),
+                        TextInputCaret::new(),
+                        Placeholder::new("筛选页面，或输入新名称按回车新建…"),
+                    ]
+                    on FocusChanged(|ev: event!(FocusChanged)| {
+                        focused.set(ev.focused);
+                    })
+                    on Key(on_single_line_key::callback(state.new_page_input()))
+                    on TextEditing::Submitted {
+                        submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
+                    }
+
+                    if ${
+                        let _ = state.new_page_input().revision();
+                        state.new_page_input().read(|s| !s.is_empty())
+                    } {
+                        Button (
+                            frame: (24, 24),
+                            border_radius: 6,
+                            size: ButtonSize::Custom,
+                            justify: JustifyContent::Center,
+                            align: AlignItems::Center,
+                            normal_color: tokens::INPUT_BG,
+                            pressed_color: tokens::NAV_ACTIVE
+                        ) [PointerFocus::Preserve] on Tap {
+                            let _ = state.new_page_input().set_text("");
+                        } {
+                            View (frame: 13, shrink: 0) [
+                                LucideIcon::new(Lucide::X, tokens::TEXT_FAINT)
+                            ]
+                        }
+                    }
+
+                    if ${
+                        let _ = state.new_page_input().revision();
+                        let name = state.new_page_input().read(|s| s.trim().to_string());
+                        !name.is_empty() && !state.has_canonical_page(&name)
+                    } {
+                        Button (
+                            text: "新建页面",
+                            style: PRIMARY_BTN,
+                            height: 28,
+                            size: ButtonSize::Compact
+                        ) on Tap {
+                            submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
+                        }
+                    }
+                    if ${
+                        let _ = state.new_page_input().revision();
+                        let name = state.new_page_input().read(|s| s.trim().to_string());
+                        !name.is_empty() && state.has_canonical_page(&name)
+                    } {
+                        Button (
+                            text: "打开页面",
+                            style: SUBTLE_BTN,
+                            height: 28,
+                            size: ButtonSize::Compact
+                        ) on Tap {
+                            submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
+                        }
+                    }
+                    if ${
+                        let _ = state.new_page_input().revision();
+                        state.new_page_input().read(|s| s.trim().is_empty())
+                    } {
+                        Button (
+                            text: "新建页面",
+                            style: SUBTLE_BTN,
+                            height: 28,
+                            size: ButtonSize::Compact
+                        ) on Tap(|inputs: query!(Entity, DirectoryInput), commands: commands!()| {
+                            if let Some((entity, _)) = inputs.into_iter().next() {
+                                commands.focus(entity);
+                            }
+                        })
+                    }
+                }
+
                 // Clean hairline-separated directory table
                 if ${ state.directory_len() == 0 } {
                     Column (
                         width: Dimension::FULL,
                         padding: (32, 44),
-                        gap: 8,
+                        gap: 10,
                         align: AlignItems::Center,
                         bg_color: tokens::CARD_BG,
                         border: (tokens::HAIRLINE, 1),
@@ -356,17 +522,41 @@ pub fn all_pages_page(
                             LucideIcon::new(Lucide::Files, tokens::TEXT_FAINT)
                         ]
                         Text (
-                            "暂无匹配页面",
+                            text: ${
+                                let _ = state.new_page_input().revision();
+                                if state.new_page_input().read(|s| !s.trim().is_empty()) {
+                                    "未找到匹配的页面"
+                                } else {
+                                    "工作区暂无页面"
+                                }
+                            },
                             font_size: 14,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label()
                         )
-                        Text (
-                            "在上方输入页面名，按回车新建或打开",
-                            font_size: 12,
-                            text_color: tokens::TEXT_FAINT,
-                            paragraph: ParagraphStyle::label()
-                        )
+                        if ${
+                            let _ = state.new_page_input().revision();
+                            state.new_page_input().read(|s| !s.trim().is_empty())
+                        } {
+                            Button (
+                                text: ${
+                                    let _ = state.new_page_input().revision();
+                                    let name = state.new_page_input().read(|s| s.trim().to_string());
+                                    format!("新建页面「{name}」")
+                                },
+                                style: PRIMARY_BTN,
+                                size: ButtonSize::Compact
+                            ) on Tap {
+                                submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
+                            }
+                        } else {
+                            Text (
+                                "在上方输入页面名称，按回车即可新建",
+                                font_size: 12,
+                                text_color: tokens::TEXT_FAINT,
+                                paragraph: ParagraphStyle::label()
+                            )
+                        }
                     }
                 } else {
                     Column (

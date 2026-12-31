@@ -118,7 +118,9 @@ mod mac {
                 .iter()
                 .any(|(e, _)| !is_hidden_in_tree(world, e))
                 || self.state.pending_danger().is_some()
-                || self.state.pending_refactor().is_some();
+                || self.state.pending_refactor().is_some()
+                || self.state.page_settings_open()
+                || self.state.subpage_creator_open();
             if self.prev == self.next && self.blocked == blocked {
                 return;
             }

@@ -100,6 +100,8 @@ pub fn bridge_tick(
     if route == Some(Route::AllPages) {
         state.sync_directory_query();
     }
+    let mut active_scroll_alpha = 0u8;
+    let is_doc_route = route.is_none() || matches!(route, Some(Route::Page(_)));
     for (entity, doc, offset) in documents {
         if doc.0 != nav.len() {
             continue;
@@ -107,13 +109,18 @@ pub fn bridge_tick(
         if state.scroll_to_top() {
             commands.scroll_to(entity, ScrollOffset::default());
             state.set_scroll_to_top(false);
+            active_scroll_alpha = 0;
+        } else if is_doc_route {
+            active_scroll_alpha = title_opacity(offset.y);
         }
-        if doc.0 > 0 {
-            let color = theme.resolve(ColorToken::OnSurface).scale_alpha(title_opacity(offset.y));
-            if state.toolbar_title_color() != color {
-                state.set_toolbar_title_color(color);
-            }
-        }
+    }
+    let title_color = theme
+        .resolve(ColorToken::OnSurface)
+        .scale_alpha(active_scroll_alpha);
+    if state.toolbar_title_alpha() != active_scroll_alpha
+        || state.toolbar_title_color() != title_color
+    {
+        state.set_toolbar_scroll_state(active_scroll_alpha, title_color);
     }
 
     // Read after queued edits, only when the graph is visible and its index is stale.
@@ -374,6 +381,7 @@ pub(crate) fn apply_core_event(
         }
         CoreEvent::RefactorCompleted { result } => {
             state.clear_pending_refactor();
+            state.close_page_settings();
             state.show_toast(
                 ToastTone::Success,
                 result.summary,

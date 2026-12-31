@@ -77,7 +77,6 @@ impl Default for GraphForces {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolbarMenu {
-    Journal,
     Page,
     Filters,
     Layout,
@@ -87,8 +86,7 @@ impl ToolbarMenu {
     pub fn supports(self, route: Option<&Route>) -> bool {
         matches!(
             (self, route),
-            (Self::Journal, None)
-                | (Self::Page, Some(Route::Page(_)))
+            (Self::Page, Some(Route::Page(_)))
                 | (Self::Filters | Self::Layout, Some(Route::Graph))
         )
     }

@@ -231,12 +231,19 @@ fn graph_controls_update_layout_and_filter_visible_pages() {
     assert!(text_rects(&h, "中心引力").is_empty());
     click_tool(&mut h, "筛选");
     h.app.try_step().unwrap();
+    let click_switch_for = |h: &mut HeadlessHarness, label: Rect| {
+        let sw = h
+            .app
+            .world
+            .query::<mirui::ui::widgets::Switch>()
+            .iter()
+            .filter_map(|(ent, _)| h.app.rect_of(ent))
+            .find(|r| r.x > label.x && (r.y - label.y).abs() < Fixed::from_int(14))
+            .expect("switch aligned with filter label");
+        mouse_click(&mut h.app, sw.x + sw.w / 2, sw.y + sw.h / 2);
+    };
     let isolated = text_rect(&h, "孤立页面");
-    mouse_click(
-        &mut h.app,
-        isolated.x - Fixed::from_int(19),
-        isolated.y + isolated.h / 2,
-    );
+    click_switch_for(&mut h, isolated);
     h.app.try_step().unwrap();
     assert!(graph.page_point("独立页面").is_none());
     let journal = su_core::model::today_page_name();
@@ -245,11 +252,7 @@ fn graph_controls_update_layout_and_filter_visible_pages() {
         .into_iter()
         .max_by_key(|r| r.x)
         .unwrap();
-    mouse_click(
-        &mut h.app,
-        label.x - Fixed::from_int(19),
-        label.y + label.h / 2,
-    );
+    click_switch_for(&mut h, label);
     h.app.try_step().unwrap();
     assert!(graph.page_point(&journal).is_none());
     assert!(graph.page_point("TODO").is_some());

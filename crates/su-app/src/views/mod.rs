@@ -24,7 +24,7 @@ use crate::views::overlays::{
     danger_confirm_modal, page_context_menu_popover, refactor_modal_card, suggest_popover_card,
     toast_banner,
 };
-use crate::views::page::page_detail_view;
+use crate::views::page::{page_detail_view, page_management_modal, subpage_creator_modal};
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
@@ -150,7 +150,7 @@ pub fn app_shell(
             })
 
             walk ${ state.toolbar_menu().into_iter().collect::<Vec<_>>() } with popup by (popup.0, popup.1.id, popup.1.generation) {
-                toolbar_panel(popup.0, popup.1, bus.clone(), state.clone(), editor.clone(), suggest.clone(), nav.clone())
+                toolbar_panel(popup.0, popup.1, state.clone())
             }
             walk ${
                 suggest
@@ -176,6 +176,23 @@ pub fn app_shell(
             }
             walk ${ state.font_picker_target().into_iter().collect::<Vec<_>>() } with target by (target.0, target.1.id, target.1.generation) {
                 font_picker_popover(target.0, target.1, state.clone(), prefs.clone())
+            }
+            if ${ state.page_settings_open() && state.active_page().is_some_and(|d| d.page.id > 0) } {
+                page_management_modal(
+                    bus.clone(),
+                    state.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                )
+            }
+            if ${ state.subpage_creator_open() && state.active_page().is_some() } {
+                subpage_creator_modal(
+                    bus.clone(),
+                    state.clone(),
+                    editor.clone(),
+                    suggest.clone(),
+                    nav.clone(),
+                )
             }
             if ${ state.pending_refactor().is_some() } {
                 refactor_modal_card(bus.clone(), state.clone())

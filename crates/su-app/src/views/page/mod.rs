@@ -1,4 +1,5 @@
-mod panels;
+mod management;
+mod mentions;
 
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
@@ -13,10 +14,8 @@ use crate::models::{
     relative_subpage_label,
 };
 use crate::theme::tokens;
-use crate::views::page::panels::{
-    active_page_unlinked_mentions, page_aliases_panel, page_refactor_panel,
-    subpage_creator_panel, unlinked_mentions_panel,
-};
+pub use crate::views::page::management::{page_management_modal, subpage_creator_modal};
+use crate::views::page::mentions::{active_page_unlinked_mentions, unlinked_mentions_panel};
 use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
@@ -57,8 +56,6 @@ pub fn page_detail_view(
 ) -> Entity {
     let title_req = requested_name.clone();
     let count_req = requested_name.clone();
-    let subpage_panel_req = requested_name.clone();
-    let settings_req = requested_name.clone();
     let blocks_req = requested_name.clone();
 
     let children_vis_req = requested_name.clone();
@@ -143,25 +140,6 @@ pub fn page_detail_view(
                     }
                 } else {
                     Column (width: Dimension::FULL, gap: 20, shrink: 0) {
-                    // Inline Sub-page Creator
-                    if ${ state.subpage_creator_open() && active_page_for(&state, &subpage_panel_req).is_some() } {
-                        subpage_creator_panel(
-                            bus.clone(),
-                            state.clone(),
-                            editor.clone(),
-                            suggest.clone(),
-                            nav.clone(),
-                        )
-                    }
-
-                    // Collapsible Page Management (Aliases + Global Rename / Merge / Delete Links)
-                    if ${ state.page_settings_open() && active_page_for(&state, &settings_req).is_some_and(|d| d.page.id > 0) } {
-                        Column (width: Dimension::FULL, gap: 12, shrink: 0) {
-                            page_aliases_panel(bus.clone(), state.clone())
-                            page_refactor_panel(bus.clone(), state.clone(), editor.clone(), suggest.clone())
-                        }
-                    }
-
                     walk ${ active_page_for(&state, &blocks_req).into_iter().collect::<Vec<_>>() } with data by data.page.name.clone() {
                         page_editor(
                             bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(),
@@ -193,7 +171,7 @@ pub fn page_detail_view(
                                     padding: (7, 2),
                                     size: ButtonSize::Compact
                                 ) on Tap {
-                                    state.toggle_subpage_creator();
+                                    state.open_subpage_creator();
                                 } {
                                     Row (gap: 4, align: AlignItems::Center) {
                                         View (frame: 11, shrink: 0) [

@@ -43,6 +43,8 @@ pub struct AppState {
     #[observe]
     pub page_settings_open: bool,
     #[observe]
+    pub page_settings_tab: u8,
+    #[observe]
     pub subpage_creator_open: bool,
     pub subpage_input_doc: model!(owned TextDocument),
     #[observe]
@@ -56,6 +58,8 @@ pub struct AppState {
 
     #[observe]
     pub toolbar_menu: Option<(ToolbarMenu, Entity)>,
+    #[observe]
+    pub toolbar_title_alpha: u8,
     #[observe]
     pub toolbar_title_color: Color,
     #[observe]
@@ -173,6 +177,7 @@ impl Default for AppState {
             active_page: None,
             missing_page_name: None,
             page_settings_open: false,
+            page_settings_tab: 0,
             subpage_creator_open: false,
             subpage_input_doc: subpage_input_doc.into(),
             backlinks_open: true,
@@ -180,6 +185,7 @@ impl Default for AppState {
             unlinked_mentions_page: None,
             unlinked_mentions: Vec::new(),
             toolbar_menu: None,
+            toolbar_title_alpha: 0,
             toolbar_title_color: Color::rgba(0, 0, 0, 0),
             scroll_to_top: false,
             graph_journals: true,
@@ -240,7 +246,8 @@ impl AppState {
         self.toolbar_menu = menu;
     }
 
-    pub fn set_toolbar_title_color(&mut self, color: Color) {
+    pub fn set_toolbar_scroll_state(&mut self, alpha: u8, color: Color) {
+        self.toolbar_title_alpha = alpha;
         self.toolbar_title_color = color;
     }
 
@@ -250,6 +257,24 @@ impl AppState {
 
     pub fn set_graph_focus(&mut self, page: Option<i64>) {
         self.graph_focus = page;
+    }
+
+    pub fn graph_focus_name(&self) -> Option<String> {
+        let focus_id = self.graph_focus?;
+        let GraphStatus::Ready(graph) = &self.graph else {
+            return None;
+        };
+        graph
+            .pages
+            .iter()
+            .find(|p| p.id == focus_id)
+            .map(|p| p.name.clone())
+    }
+
+    pub fn reset_graph_filters(&mut self) {
+        self.graph_journals = true;
+        self.graph_isolated = true;
+        let _ = self.graph_query.set_text("");
     }
 
     pub fn set_graph_forces(&mut self, forces: GraphForces) {
@@ -368,6 +393,7 @@ impl AppState {
         if !view.has_page_record() {
             self.active_page = None;
             self.page_settings_open = false;
+            self.page_settings_tab = 0;
             self.subpage_creator_open = false;
             self.reset_unlinked_mentions();
             self.missing_page_name = Some(expected.trim().to_string());
@@ -381,8 +407,13 @@ impl AppState {
         if want_settings {
             self.pending_open_page_settings_for = None;
             self.page_settings_open = true;
+            self.page_settings_tab = 0;
+            self.subpage_creator_open = false;
+            let _ = self.page_aliases_doc.set_text("");
+            let _ = self.rename_input_doc.set_text(&view.page.name);
         } else if !same_page {
             self.page_settings_open = false;
+            self.page_settings_tab = 0;
         }
         let want_subpage = self
             .pending_open_subpage_creator_for
@@ -392,22 +423,20 @@ impl AppState {
             self.pending_open_subpage_creator_for = None;
             let _ = self.subpage_input_doc.set_text("");
             self.subpage_creator_open = true;
+            self.page_settings_open = false;
+            self.page_settings_tab = 0;
         } else if !same_page {
             self.subpage_creator_open = false;
         }
+        if view.backlinks.is_empty() {
+            self.page_settings_tab = 0;
+        }
         if !same_page {
             self.reset_unlinked_mentions();
-        }
-        self.missing_page_name = None;
-        // Pinning a page refreshes its metadata while the management form can be open.
-        if !same_page
-            || self.active_page.as_ref().is_some_and(|cur| cur.page.aliases != view.page.aliases)
-        {
-            let _ = self.page_aliases_doc.set_text(&view.page.aliases.join(", "));
-        }
-        if !same_page {
+            let _ = self.page_aliases_doc.set_text("");
             let _ = self.rename_input_doc.set_text(&view.page.name);
         }
+        self.missing_page_name = None;
         self.record_recent_entry(SidebarPageEntry {
             page_name: view.page.name.clone(),
             is_journal_day: view.page.journal_day.is_some(),
@@ -428,6 +457,7 @@ impl AppState {
         if self.active_page.is_some() && !matches_current {
             self.active_page = None;
             self.page_settings_open = false;
+            self.page_settings_tab = 0;
             self.subpage_creator_open = false;
             self.reset_unlinked_mentions();
         }
@@ -440,6 +470,7 @@ impl AppState {
         self.active_page = None;
         self.missing_page_name = None;
         self.page_settings_open = false;
+        self.page_settings_tab = 0;
         self.subpage_creator_open = false;
         self.reset_unlinked_mentions();
     }
@@ -474,15 +505,30 @@ impl AppState {
         self.unlinked_mentions.clear();
     }
 
-    pub fn toggle_page_settings(&mut self) {
-        self.page_settings_open = !self.page_settings_open;
+    pub fn open_page_settings(&mut self) {
+        if let Some(view) = self.active_page.as_ref().filter(|v| v.page.id > 0) {
+            let _ = self.rename_input_doc.set_text(&view.page.name);
+            let _ = self.page_aliases_doc.set_text("");
+            self.subpage_creator_open = false;
+            self.page_settings_tab = 0;
+            self.page_settings_open = true;
+        }
     }
 
-    pub fn toggle_subpage_creator(&mut self) {
-        self.subpage_creator_open = !self.subpage_creator_open;
-        if self.subpage_creator_open {
-            let _ = self.subpage_input_doc.set_text("");
-        }
+    pub fn close_page_settings(&mut self) {
+        self.page_settings_open = false;
+        self.page_settings_tab = 0;
+    }
+
+    pub fn set_page_settings_tab(&mut self, tab: u8) {
+        self.page_settings_tab = tab.min(1);
+    }
+
+    pub fn open_subpage_creator(&mut self) {
+        let _ = self.subpage_input_doc.set_text("");
+        self.page_settings_open = false;
+        self.page_settings_tab = 0;
+        self.subpage_creator_open = true;
     }
 
     pub fn close_subpage_creator(&mut self) {
@@ -734,11 +780,15 @@ impl AppState {
 
     pub fn open_page_settings_for(&mut self, page_name: &str) {
         let trimmed = page_name.trim().to_string();
-        if self
+        if let Some(view) = self
             .active_page
             .as_ref()
-            .is_some_and(|v| v.page.name == trimmed && v.page.id > 0)
+            .filter(|v| v.page.name == trimmed && v.page.id > 0)
         {
+            let _ = self.rename_input_doc.set_text(&view.page.name);
+            let _ = self.page_aliases_doc.set_text("");
+            self.subpage_creator_open = false;
+            self.page_settings_tab = 0;
             self.page_settings_open = true;
             self.pending_open_page_settings_for = None;
         } else {
@@ -754,6 +804,8 @@ impl AppState {
             .as_ref()
             .is_some_and(|v| v.page.name == trimmed)
         {
+            self.page_settings_open = false;
+            self.page_settings_tab = 0;
             self.subpage_creator_open = true;
             self.pending_open_subpage_creator_for = None;
         } else {
@@ -824,6 +876,7 @@ impl AppState {
         {
             self.active_page = None;
             self.page_settings_open = false;
+            self.page_settings_tab = 0;
             self.subpage_creator_open = false;
             self.reset_unlinked_mentions();
         }
@@ -839,6 +892,7 @@ impl AppState {
         self.active_page = None;
         self.missing_page_name = None;
         self.page_settings_open = false;
+        self.page_settings_tab = 0;
         self.subpage_creator_open = false;
         self.reset_unlinked_mentions();
         self.recent_pages.clear();

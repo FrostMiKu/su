@@ -505,7 +505,7 @@ pub fn page_context_menu_popover(
                             LucideIcon::new(Lucide::Settings, ColorToken::OnSurfaceVariant)
                         ]
                         Text (
-                            "页面管理与重命名",
+                            "页面管理",
                             font_size: 12,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label_start()
