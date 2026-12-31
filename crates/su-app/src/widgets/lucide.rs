@@ -21,7 +21,7 @@ pub enum Lucide {
     Trash2,
     X,
     Check,
-    Clipboard,
+    Copy,
     Star,
     GripVertical,
     Home,
@@ -177,21 +177,17 @@ impl Lucide {
                     p
                 })
             }
-            Self::Clipboard => {
+            Self::Copy => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
                     let mut p = Path::new();
-                    add_rounded_rect(&mut p, 8.0, 2.0, 8.0, 4.0, 1.0);
-                    p.move_to(pt(8.0, 4.0))
-                        .line_to(pt(6.0, 4.0))
-                        .cubic_to(pt(4.9, 4.0), pt(4.0, 4.9), pt(4.0, 6.0))
-                        .line_to(pt(4.0, 20.0))
-                        .cubic_to(pt(4.0, 21.1), pt(4.9, 22.0), pt(6.0, 22.0))
-                        .line_to(pt(18.0, 22.0))
-                        .cubic_to(pt(19.1, 22.0), pt(20.0, 21.1), pt(20.0, 20.0))
-                        .line_to(pt(20.0, 6.0))
-                        .cubic_to(pt(20.0, 4.9), pt(19.1, 4.0), pt(18.0, 4.0))
-                        .line_to(pt(16.0, 4.0));
+                    add_rounded_rect(&mut p, 8.0, 8.0, 14.0, 14.0, 2.0);
+                    p.move_to(pt(4.0, 16.0))
+                        .cubic_to(pt(2.9, 16.0), pt(2.0, 15.1), pt(2.0, 14.0))
+                        .line_to(pt(2.0, 4.0))
+                        .cubic_to(pt(2.0, 2.9), pt(2.9, 2.0), pt(4.0, 2.0))
+                        .line_to(pt(14.0, 2.0))
+                        .cubic_to(pt(15.1, 2.0), pt(16.0, 2.9), pt(16.0, 4.0));
                     p
                 })
             }

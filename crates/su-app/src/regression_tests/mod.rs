@@ -2,6 +2,7 @@ mod autocomplete;
 mod block_boundaries;
 mod block_click;
 mod code_blocks;
+mod highlighting;
 mod markdown_blocks;
 mod rework;
 mod sidebar_and_settings;

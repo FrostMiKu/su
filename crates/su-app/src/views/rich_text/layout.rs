@@ -2,6 +2,7 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontFaceId, FontManager, FontToken};
 use mirui::render::text_style::GlyphStyle;
 use mirui::text::{FlowPoint, PositionedGlyph};
+use mirui::ui::widgets::HighlightKind;
 use su_core::model::{InlineStyle, RichSpan};
 
 use crate::fonts::{FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC};
@@ -101,6 +102,7 @@ enum AtomKind {
 struct MeasuredGlyph {
     #[cfg(test)]
     ch: char,
+    kind: HighlightKind,
     font: Font,
     face_id: FontFaceId,
     glyph_id: mirui::render::font::GlyphId,
@@ -167,12 +169,13 @@ fn measure_text_glyphs(
     style: InlineStyle,
     base_bold: bool,
     font_size: u16,
+    kinds: &[HighlightKind],
 ) -> (Vec<MeasuredGlyph>, Fixed) {
     let mut glyphs = Vec::with_capacity(text.len());
     let mut total_w = Fixed::ZERO;
     let mut prev: Option<(FontFaceId, mirui::render::font::GlyphId)> = None;
 
-    for ch in text.chars() {
+    for (byte, ch) in text.char_indices() {
         let Some((font, gid)) = resolve_char_font(
             manager,
             if ch == '\t' { ' ' } else { ch },
@@ -202,6 +205,7 @@ fn measure_text_glyphs(
         glyphs.push(MeasuredGlyph {
             #[cfg(test)]
             ch,
+            kind: kinds.get(byte).copied().unwrap_or_default(),
             font,
             face_id,
             glyph_id: gid,
@@ -335,34 +339,33 @@ pub(crate) fn layout_rich_spans(
     max_width: Fixed,
 ) -> RichLayout {
     let atoms = tokenize_into_atoms(spans, muted, force_strike);
-    layout_atoms(manager, atoms, font_size, base_bold, max_width)
+    layout_atoms(manager, atoms, font_size, base_bold, max_width, &[])
 }
 
-/// Block code uses the same glyph positions for painting, selection, and hit
-/// testing. Its continuous background belongs to the block, not inline pills.
-pub(crate) fn layout_code_line(
+/// Keep the original line and wrap opportunities intact. Syntax colours split
+/// glyph runs only after measuring the text and deciding the line breaks.
+pub(crate) fn layout_source_line(
     manager: &FontManager,
     text: &str,
     size: u16,
-    muted: bool,
+    style: InlineStyle,
     width: Fixed,
+    kinds: &[HighlightKind],
 ) -> RichLayout {
-    let atom = AtomKind::Text {
-        text: text.into(),
-        style: InlineStyle {
-            code: true,
-            ..Default::default()
-        },
-        color: if muted {
-            ColorToken::OnSurfaceVariant
-        } else {
-            ColorToken::OnSurface
-        }
-        .into(),
-        bg: None,
-        action: None,
-    };
-    layout_atoms(manager, vec![atom], size, false, width)
+    let color = ColorToken::OnSurface.into();
+    let mut atoms = Vec::new();
+    if style.code {
+        atoms.push(AtomKind::Text {
+            text: text.into(),
+            style,
+            color,
+            bg: None,
+            action: None,
+        });
+    } else {
+        split_prose_atoms(text, style, color, &mut atoms);
+    }
+    layout_atoms(manager, atoms, size, style.bold, width, kinds)
 }
 
 fn layout_atoms(
@@ -371,6 +374,7 @@ fn layout_atoms(
     font_size: u16,
     base_bold: bool,
     max_width: Fixed,
+    mut kinds: &[HighlightKind],
 ) -> RichLayout {
     let base_font = manager.resolve(if base_bold {
         FontToken::Heading.cache_key()
@@ -404,6 +408,7 @@ fn layout_atoms(
     for atom in atoms {
         match atom {
             AtomKind::Newline => {
+                kinds = kinds.get(1..).unwrap_or_default();
                 #[cfg(test)]
                 visible_text.push('\n');
                 visible_char_count += 1;
@@ -419,7 +424,8 @@ fn layout_atoms(
                 action,
             } => {
                 let (glyphs, text_w) =
-                    measure_text_glyphs(manager, &text, style, base_bold, font_size);
+                    measure_text_glyphs(manager, &text, style, base_bold, font_size, kinds);
+                kinds = kinds.get(text.len()..).unwrap_or_default();
                 if glyphs.is_empty() {
                     continue;
                 }
@@ -503,18 +509,26 @@ fn layout_atoms(
                         });
                     }
 
-                    // Emit contiguous font runs for this segment
+                    // Preserve the same pixel origin for all colours within a font run.
                     let mut gx = text_start_x;
                     let mut idx = seg_start;
+                    let mut face_origin = gx;
                     while idx < seg_end {
                         let face_id = glyphs[idx].face_id;
+                        if idx > seg_start && glyphs[idx - 1].face_id != face_id {
+                            face_origin = gx;
+                        }
+                        let kind = glyphs[idx].kind;
                         let run_font = glyphs[idx].font.clone();
                         let run_asc = glyphs[idx].ascender;
-                        let run_start_x = gx;
+                        let run_start_x = face_origin.round() + (gx - face_origin);
                         let mut run_local_x = Fixed::ZERO;
                         let mut positioned = Vec::new();
 
-                        while idx < seg_end && glyphs[idx].face_id == face_id {
+                        while idx < seg_end
+                            && glyphs[idx].face_id == face_id
+                            && glyphs[idx].kind == kind
+                        {
                             let g = &glyphs[idx];
                             positioned.push(PositionedGlyph::new(
                                 g.glyph_id,
@@ -548,10 +562,14 @@ fn layout_atoms(
                             gstyle = gstyle.strikethrough();
                         }
                         runs.push(StyledGlyphRun {
-                            x: run_start_x.round(),
+                            x: run_start_x,
                             y: (baseline_y - run_asc).round(),
                             font: run_font,
-                            color,
+                            color: if kind == HighlightKind::Plain {
+                                color
+                            } else {
+                                crate::theme::syntax_color(kind, style.code)
+                            },
                             glyph_style: gstyle,
                             glyphs: positioned,
                         });

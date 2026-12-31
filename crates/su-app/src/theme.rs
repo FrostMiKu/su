@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::ui::widgets::{HighlightKind, SyntaxTheme};
 
 /// Semantic design tokens for Su's warm editorial ink-and-paper workspace.
 pub mod tokens {
@@ -19,6 +20,18 @@ pub mod tokens {
     pub const TEXT_FAINT: ColorToken = ColorToken::custom("su.text_faint");
     pub const KBD_BG: ColorToken = ColorToken::custom("su.kbd_bg");
     pub const WARN_BG: ColorToken = ColorToken::custom("su.warn_bg");
+}
+
+/// Resolve semantic colours at paint time so cached lines follow theme changes.
+pub fn syntax_color(kind: HighlightKind, code: bool) -> ThemedColor {
+    const SYNTAX: SyntaxTheme = SyntaxTheme::themed();
+    match kind {
+        HighlightKind::String if !code => tokens::CODE_FG.into(),
+        HighlightKind::Function => tokens::CODE_FG.into(),
+        HighlightKind::Operator => ColorToken::OnSurface.into(),
+        HighlightKind::String | HighlightKind::Added => ColorToken::Secondary.into(),
+        _ => SYNTAX.style_for(kind).color,
+    }
 }
 
 /// 素笺 — Warm alabaster paper & deep ink light theme.

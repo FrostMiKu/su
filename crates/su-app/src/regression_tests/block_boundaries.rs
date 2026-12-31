@@ -314,7 +314,7 @@ fn composing_key(ev: event!(Key), state: res!(TestInputMethod), commands: comman
     true
 }
 
-fn editing_with_input_method() -> HeadlessHarness {
+pub(super) fn editing_with_input_method(source: &str, at: usize) -> HeadlessHarness {
     let mut h = HeadlessHarness::new(false);
     h.app.add_resource(TestInputMethod::default());
     h.app.with_input_method(InputMethod::software((
@@ -322,18 +322,18 @@ fn editing_with_input_method() -> HeadlessHarness {
         composing_key::callback(),
     )));
     let page = su_core::model::today_page_name();
-    h.create_block(&page, "甲\n\n乙");
+    h.create_block(&page, source);
     assert!(h.wait_until(
         std::time::Duration::from_secs(3),
         |h| h.state.total_journal_blocks() == 1
     ));
-    h.focus_page(&page, 5);
+    h.focus_page(&page, at);
     h
 }
 
 #[test]
 fn composing_chinese_previews_at_the_caret_and_commits_once() {
-    let mut h = editing_with_input_method();
+    let mut h = editing_with_input_method("甲\n\n乙", "甲\n\n".len());
     h.key(KeyN, Default::default());
     assert_eq!(visible(&h), ["甲", "", "ni乙"]);
     assert_eq!(h.editor.edit_draft_text(), "甲\n\n乙");
@@ -348,7 +348,7 @@ fn composing_chinese_previews_at_the_caret_and_commits_once() {
 
 #[test]
 fn continuation_returns_after_cancelling_chinese_input() {
-    let mut h = editing_with_input_method();
+    let mut h = editing_with_input_method("甲\n\n乙", "甲\n\n".len());
     let node = h.app.focused().unwrap();
     let point = h.continuation_point(node);
     mouse_click(&mut h.app, point.x, point.y);

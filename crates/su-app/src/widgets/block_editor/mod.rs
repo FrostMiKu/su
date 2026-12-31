@@ -2,6 +2,7 @@ mod clipboard;
 mod code_block;
 mod drag;
 mod handle;
+mod highlight;
 mod input;
 mod keyboard;
 mod layout;

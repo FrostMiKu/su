@@ -246,7 +246,7 @@ pub fn code_copy_button(index: usize, top: i32, left: i32) -> Entity {
             if ${ checked.get() } {
                 View (frame: 15) [LucideIcon::new(Lucide::Check, ColorToken::Success)]
             } else {
-                View (frame: 15) [LucideIcon::new(Lucide::Clipboard, ColorToken::OnSurfaceVariant)]
+                View (frame: 15) [LucideIcon::new(Lucide::Copy, ColorToken::OnSurfaceVariant)]
             }
         } on Tap(|node: entity!(), commands: commands!()| {
             commands.clipboard().copy(node);

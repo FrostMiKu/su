@@ -1,10 +1,12 @@
+use super::highlight::{CodeState, Highlighter};
 use crate::models::Document;
 use crate::views::rich_text::{
     RichAction,
-    layout::{RichLayout, layout_code_line, layout_rich_spans},
+    layout::{RichLayout, layout_rich_spans, layout_source_line},
 };
 use mirui::prelude::*;
 use mirui::render::font::{FontFaceId, FontManager, FontToken};
+use mirui::ui::widgets::LexState;
 use std::ops::Range;
 use su_core::model::{InlineStyle, RichSpan};
 use su_core::parser::{LineMarker, MarkdownLine, RenderedText};
@@ -24,6 +26,8 @@ pub struct Row {
     pub label: Option<RichLayout>,
     pub raw: Option<String>,
     pub placeholder: bool,
+    code_state: CodeState,
+    lex_end: LexState,
 }
 
 pub enum Hit {
@@ -164,7 +168,9 @@ impl Row {
         spec: &MarkdownLine,
         raw: Option<String>,
         placeholder: bool,
+        highlighter: &mut Highlighter,
     ) -> Self {
+        let code_state = highlighter.state;
         let active = raw.is_some();
         let heading = spec.heading;
         let size = size
@@ -212,13 +218,19 @@ impl Row {
         });
         let mut cells = vec![];
         let mut add = |text: &RenderedText, x: Fixed, w: Fixed| {
-            let layout = if spec.code {
+            let layout = if spec.code || active {
                 let value = match text.spans.first() {
                     Some(RichSpan::Text { text, .. }) => text.as_str(),
                     _ if marker == Some(&LineMarker::FenceStart) => "代码块",
                     _ => "",
                 };
-                layout_code_line(fonts, value, size, spec.marker.is_some(), w)
+                let style = InlineStyle {
+                    code: spec.code,
+                    bold: heading > 0 || spec.table_header,
+                    ..Default::default()
+                };
+                let kinds = highlighter.highlight(spec, value, active);
+                layout_source_line(fonts, value, size, style, w, kinds)
             } else {
                 layout_rich_spans(
                     fonts,
@@ -284,6 +296,8 @@ impl Row {
             label,
             raw,
             placeholder,
+            code_state,
+            lex_end: highlighter.state.lex,
         }
     }
 }
@@ -328,7 +342,9 @@ impl Layout {
         self.grips.clear();
         let mut blocks = doc.syntax.blocks.iter().peekable();
         let mut cursor = doc.selection.cursor;
+        let mut highlighter = Highlighter::default();
         let mut row = |idx: usize, line: &MarkdownLine| {
+            highlighter.begin(idx, line, &doc.syntax);
             if blocks.peek().is_some_and(|b| b.start == line.source.start) {
                 self.grips.push(y.to_int());
                 blocks.next();
@@ -364,20 +380,30 @@ impl Layout {
                 };
                 old.nth(skip)
             };
-            let mut r = match cached {
-                Some(mut prev)
-                    if !changed && prev.raw == raw && prev.placeholder == placeholder =>
-                {
-                    if prev.spec == *line
-                        || (raw.is_none() && !placeholder && prev.reuse_preview(line))
-                    {
-                        prev
-                    } else {
-                        Row::build(fonts, Fixed::from_int(width), size, line, raw, placeholder)
-                    }
-                }
-                _ => Row::build(fonts, Fixed::from_int(width), size, line, raw, placeholder),
-            };
+            // A changed multiline token invalidates subsequent rows only
+            // until the lexer reaches the same state as the previous layout.
+            let mut r = cached
+                .and_then(|mut prev| {
+                    let reusable = !changed
+                        && prev.code_state == highlighter.state
+                        && prev.raw == raw
+                        && prev.placeholder == placeholder
+                        && (prev.spec == *line
+                            || (raw.is_none() && !placeholder && prev.reuse_preview(line)));
+                    reusable.then_some(prev)
+                })
+                .unwrap_or_else(|| {
+                    Row::build(
+                        fonts,
+                        Fixed::from_int(width),
+                        size,
+                        line,
+                        raw,
+                        placeholder,
+                        &mut highlighter,
+                    )
+                });
+            highlighter.state.lex = r.lex_end;
             r.y = y;
             y += r.height;
             self.rows.push(r);

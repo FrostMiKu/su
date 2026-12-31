@@ -21,7 +21,7 @@ fn caret(h: &HeadlessHarness) -> Rect {
         .unwrap()
 }
 
-fn snapshot(h: &mut HeadlessHarness, name: &str) {
+pub(super) fn snapshot(h: &mut HeadlessHarness, name: &str) {
     if let Ok(path) = std::env::var("SU_SNAPSHOT_CODE") {
         for _ in 0..2 {
             h.app.try_step().unwrap();
@@ -159,7 +159,7 @@ fn copy_button_sends_only_the_chosen_code_to_mirui_and_preserves_the_selection()
     let node = h.app.focused();
     let doc = h.editor.active().unwrap();
     h.app.render().unwrap();
-    let icons = icon_positions(&h, Lucide::Clipboard);
+    let icons = icon_positions(&h, Lucide::Copy);
     assert_eq!(icons.len(), 2);
     let second = icons[1];
     snapshot(&mut h, "languages");
@@ -197,11 +197,11 @@ fn unsupported_clipboard_keeps_the_copy_icon_and_preserves_the_document() {
     let mut h = HeadlessHarness::editing("~~~js\nfirst\n~~~", 7);
     h.app.backend.clipboard_available = false;
     h.app.render().unwrap();
-    let icon = icon_positions(&h, Lucide::Clipboard)[0];
+    let icon = icon_positions(&h, Lucide::Copy)[0];
     mouse_click(&mut h.app, icon.x, icon.y);
     h.app.try_step().unwrap();
     assert!(h.app.backend.clipboard.is_none());
-    assert_eq!(icon_positions(&h, Lucide::Clipboard), [icon]);
+    assert_eq!(icon_positions(&h, Lucide::Copy), [icon]);
     assert_eq!(h.editor.cursor_byte(), 7);
     assert_eq!(h.editor.edit_draft_text(), "~~~js\nfirst\n~~~");
 }
@@ -265,7 +265,7 @@ fn copy_reads_live_code_and_empty_blocks_preserve_the_clipboard() {
     let mut h = HeadlessHarness::editing(source, source.find("    ").unwrap() + 4);
     h.type_text("println!(\"Hello, Su!\");");
     snapshot(&mut h, "rust");
-    let icons = icon_positions(&h, Lucide::Clipboard);
+    let icons = icon_positions(&h, Lucide::Copy);
     assert_eq!(icons.len(), 2);
     for p in icons {
         mouse_click(&mut h.app, p.x, p.y);
@@ -294,7 +294,7 @@ fn code_inside_a_quote_keeps_the_quote_prefix_out_of_the_clipboard() {
         h.editor.edit_draft_text(),
         "> ~~~js\n> const x = 1;\n> log(x);\n> ~~~"
     );
-    let p = icon_positions(&h, Lucide::Clipboard)[0];
+    let p = icon_positions(&h, Lucide::Copy)[0];
     mouse_click(&mut h.app, p.x, p.y);
     assert_eq!(
         h.app
