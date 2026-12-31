@@ -23,6 +23,7 @@ pub struct MarkdownDocument {
     pub blocks: Vec<Range<usize>>,
     pub lines: Vec<MarkdownLine>,
     fences: Vec<FencedCode>,
+    heading_lines: Vec<Range<usize>>,
     /// Inline constructs in source order, outermost first at equal offsets.
     pub markup: Vec<InlineMarkup>,
 }
@@ -205,6 +206,7 @@ impl MarkdownDocument {
         let mut active_url = None;
         let mut blocks: Vec<Range<usize>> = Vec::new();
         let mut fences = Vec::new();
+        let mut heading_lines = Vec::new();
         let mut markup = Vec::new();
         let mut depth = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
@@ -240,6 +242,7 @@ impl MarkdownDocument {
                     depth += 1;
                     match tag {
                         Tag::Heading { level, .. } => {
+                            heading_lines.push(index..last);
                             for l in &mut lines[index..last] {
                                 l.heading = level as u8;
                             }
@@ -432,8 +435,36 @@ impl MarkdownDocument {
             blocks,
             lines,
             fences,
+            heading_lines,
             markup,
         }
+    }
+
+    /// First logical line and visible title of each heading, including multiline
+    /// Setext headings. Inline markup contributes its displayed text.
+    pub fn headings(&self) -> impl Iterator<Item = (usize, String)> + '_ {
+        self.heading_lines.iter().map(|range| {
+            let mut title = String::new();
+            for line in &self.lines[range.clone()] {
+                if !title.is_empty() && !line.text.spans.is_empty() {
+                    title.push(' ');
+                }
+                for span in &line.text.spans {
+                    match span {
+                        RichSpan::Text { text, .. } => title.push_str(text),
+                        RichSpan::Hyperlink { display, .. }
+                        | RichSpan::WikiLink { display, .. } => {
+                            title.push_str(display);
+                        }
+                        RichSpan::Hashtag { tag, .. } => {
+                            title.push('#');
+                            title.push_str(tag);
+                        }
+                    }
+                }
+            }
+            (range.start, title)
+        })
     }
 
     /// Page and command suggestions only apply to ordinary prose. Links can

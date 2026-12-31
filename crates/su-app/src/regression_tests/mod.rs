@@ -5,6 +5,7 @@ mod block_click;
 mod code_blocks;
 mod date_commands;
 mod graph;
+mod headings;
 mod highlighting;
 mod markdown_blocks;
 mod rework;

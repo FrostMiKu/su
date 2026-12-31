@@ -1,10 +1,13 @@
 mod backlinks;
 mod management;
 mod mentions;
+pub(crate) mod outline;
 
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar, TextOverflow};
+use outline::{PageOutline, heading_rail};
+use std::{cell::Cell, rc::Rc};
 use su_core::model::{CoreCmd, PageViewData};
 
 use crate::bridge::{CoreBus, navigate_back, open_page};
@@ -54,6 +57,13 @@ fn is_missing_page(state: &AppStateRef, requested_name: &str) -> bool {
     state.missing_page_name().as_deref() == Some(requested_name.trim())
 }
 
+/// The page owns the connection between its main editor and its scroll view.
+/// Backlink editors and journal entries stay independent.
+struct PageBody {
+    name: String,
+    editor: Rc<Cell<Option<Entity>>>,
+}
+
 /// Unified Notion-style Page View for both standalone topic pages and calendar date pages.
 #[compose]
 pub fn page_detail_view(
@@ -65,6 +75,38 @@ pub fn page_detail_view(
     nav: model!(NavigationPath<Route>),
     requested_name: String,
 ) -> Entity {
+    let body = PageBody {
+        name: requested_name,
+        editor: Rc::default(),
+    };
+    let outline = PageOutline::new(body.editor.clone());
+    ui! {
+        View (style: StylePreset::FILL) {
+            Scroll (
+                grow: 1.0,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                padding: outline.content_padding(),
+                bg_color: tokens::CANVAS
+            ) [Scrollbar::vertical(), crate::views::toolbar::DocumentScroll(nav.len()), outline.clone()] {
+                page_content(bus, state, editor, suggest, prefs, nav, body)
+            }
+            heading_rail(outline)
+        }
+    }
+}
+
+#[compose]
+fn page_content(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(EditorSuggestion),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+    body: PageBody,
+) -> Entity {
+    let requested_name = body.name;
     let title_req = requested_name.clone();
     let blocks_req = requested_name.clone();
 
@@ -80,62 +122,54 @@ pub fn page_detail_view(
     let missing_create_req = requested_name.clone();
     let missing_label_req = requested_name.clone();
     ui! {
-        Scroll (
-            grow: 1.0,
+        Column (
             width: Dimension::FULL,
-            align: AlignItems::Center,
-            padding: (36, TOP_INSET),
-            bg_color: tokens::CANVAS
-        ) [Scrollbar::vertical(), crate::views::toolbar::DocumentScroll(nav.len())] {
-            Column (
-                width: Dimension::FULL,
-                max_width: ${ Dimension::px(prefs.content_max_width()) },
-                gap: 20,
-                shrink: 0
-            ) {
-                // Unified Page Header
-                Column (width: Dimension::FULL, gap: 8, shrink: 0) {
-                    Text (
-                        text: ${
-                            active_page_for(&state, &title_req)
-                                .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
-                                .unwrap_or_else(|| page_leaf_heading(&title_req, None))
-                        },
-                        font_stack: prefs.heading_font_family().stack(FontRole::Heading),
-                        font_size: TITLE_SIZE,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: HEADING_LABEL
-                    ) [FontHost(FontRole::Heading)]
-                    Divider (color: tokens::HAIRLINE)
-                }
+            max_width: ${ Dimension::px(prefs.content_max_width()) },
+            gap: 20,
+            shrink: 0
+        ) {
+            // Unified Page Header
+            Column (width: Dimension::FULL, gap: 8, shrink: 0) {
+                Text (
+                    text: ${
+                        active_page_for(&state, &title_req)
+                            .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
+                            .unwrap_or_else(|| page_leaf_heading(&title_req, None))
+                    },
+                    font_stack: prefs.heading_font_family().stack(FontRole::Heading),
+                    font_size: TITLE_SIZE,
+                    text_color: ColorToken::OnSurface,
+                    paragraph: HEADING_LABEL
+                ) [FontHost(FontRole::Heading)]
+                Divider (color: tokens::HAIRLINE)
+            }
 
-                if ${ is_missing_page(&state, &missing_body_req) } {
-                    Column (style: PANEL_CARD, padding: (24, 20), gap: 12, shrink: 0) {
-                        Text (
-                            format!("页面「{}」当前为空白，可立即创建或返回上一页。", missing_label_req),
-                            width: Dimension::FULL,
-                            font_size: 14,
-                            text_color: ColorToken::OnSurfaceVariant,
-                            paragraph: BODY_PARAGRAPH
-                        )
-                        Row (gap: 8, align: AlignItems::Center) {
-                            Button (text: "新建此页面", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
-                                bus.send(CoreCmd::CreatePage {
-                                    page_name: missing_create_req.clone(),
-                                });
-                            }
-                            Button (text: "返回上一页", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
-                                navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
-                            }
+            if ${ is_missing_page(&state, &missing_body_req) } {
+                Column (style: PANEL_CARD, padding: (24, 20), gap: 12, shrink: 0) {
+                    Text (
+                        format!("页面「{}」当前为空白，可立即创建或返回上一页。", missing_label_req),
+                        width: Dimension::FULL,
+                        font_size: 14,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        paragraph: BODY_PARAGRAPH
+                    )
+                    Row (gap: 8, align: AlignItems::Center) {
+                        Button (text: "新建此页面", style: PRIMARY_BTN, size: ButtonSize::Compact) on Tap {
+                            bus.send(CoreCmd::CreatePage {
+                                page_name: missing_create_req.clone(),
+                            });
+                        }
+                        Button (text: "返回上一页", style: SUBTLE_BTN, size: ButtonSize::Compact) on Tap {
+                            navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
                         }
                     }
-                } else {
-                    Column (width: Dimension::FULL, gap: 20, shrink: 0) {
+                }
+            } else {
+                Column (width: Dimension::FULL, gap: 20, shrink: 0) {
                     walk ${ active_page_for(&state, &blocks_req).into_iter().collect::<Vec<_>>() } with data by data.page.name.clone() {
-                        page_editor(
+                        body_editor(
                             bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(),
-                            DocumentKey { page: data.page.name, excerpt: None },
-                            page_source(&data.blocks),
+                            data, body.editor.clone(),
                         )
                     }
 
@@ -229,13 +263,32 @@ pub fn page_detail_view(
                             mention_panel_req.clone(),
                         )
                     }
-                    }
                 }
-
-                View (width: Dimension::FULL, height: 64, shrink: 0)
             }
+
+            View (width: Dimension::FULL, height: 64, shrink: 0)
         }
     }
+}
+
+#[compose]
+fn body_editor(
+    bus: model!(CoreBus),
+    editor: model!(ActiveEditor),
+    suggest: model!(EditorSuggestion),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+    data: PageViewData,
+    target: Rc<Cell<Option<Entity>>>,
+) -> Entity {
+    let key = DocumentKey {
+        page: data.page.name,
+        excerpt: None,
+    };
+    let source = page_source(&data.blocks);
+    let node = ui!(page_editor(bus, editor, suggest, prefs, nav, key, source));
+    target.set(Some(node));
+    node
 }
 
 #[compose]

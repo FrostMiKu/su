@@ -46,6 +46,13 @@ pub struct PageEditor {
     nav: NavPathRef,
 }
 
+impl PageEditor {
+    /// Vertical offset of a logical line in the current editor layout.
+    pub(crate) fn line_top(&self, line: usize) -> Option<Fixed> {
+        self.layout.borrow().rows.get(line).map(|row| row.y)
+    }
+}
+
 /// Grips and the gutter both forward their gestures to the owning page.
 fn page_for<'a>(
     node: Entity,

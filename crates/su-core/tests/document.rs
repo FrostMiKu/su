@@ -570,3 +570,21 @@ fn worker_visit_retains_finished_excerpt_until_next_open_page() {
     assert_eq!(reopened.backlinks.len(), 1);
     assert!(reopened.retained_blocks.is_empty());
 }
+
+#[test]
+fn headings_keep_document_order_and_use_visible_inline_text() {
+    let source = "# **第一章** 和 [[页面|显示名]]\n## 两次\n### [资料](myapp://doc) #标签\n#### 两次\n##### 五\n###### 六\n\n多行\n标题\n---\n\n```md\n## 代码\n```\n\n#标签";
+    let doc = MarkdownDocument::parse(source);
+    assert_eq!(
+        doc.headings().collect::<Vec<_>>(),
+        vec![
+            (0, "第一章 和 显示名".into()),
+            (1, "两次".into()),
+            (2, "资料 #标签".into()),
+            (3, "两次".into()),
+            (4, "五".into()),
+            (5, "六".into()),
+            (7, "多行 标题".into()),
+        ]
+    );
+}
