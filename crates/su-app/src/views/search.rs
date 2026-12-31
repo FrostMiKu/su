@@ -1,3 +1,4 @@
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use mirui::input::event::focus::FocusChanged;
 use mirui::input::event::input::{PointerButton, PointerDown};
 use mirui::prelude::*;
@@ -20,6 +21,27 @@ use crate::theme::tokens;
 use crate::views::styles::{PRIMARY_BTN, SUBTLE_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
+
+const BACKLINKS_WIDTH: i32 = 60;
+const LAST_EDIT_WIDTH: i32 = 88;
+
+fn edit_date_label(timestamp: Option<i64>, today: NaiveDate) -> String {
+    let Some(date) = timestamp
+        .and_then(DateTime::from_timestamp_millis)
+        .map(|time| time.with_timezone(&Local).date_naive())
+    else {
+        return "—".into();
+    };
+    if date == today {
+        "今天".into()
+    } else if Some(date) == today.pred_opt() {
+        "昨天".into()
+    } else if date.year() == today.year() {
+        format!("{}月{}日", date.month(), date.day())
+    } else {
+        date.to_string()
+    }
+}
 
 #[mirui::component]
 #[derive(Clone, Copy)]
@@ -586,16 +608,16 @@ pub fn all_pages_page(
                                 paragraph: ParagraphStyle::label_start()
                             )
                             Text (
-                                "正文",
-                                width: 52,
+                                "反向链接",
+                                width: BACKLINKS_WIDTH,
                                 shrink: 0,
                                 font_size: 11,
                                 text_color: tokens::TEXT_FAINT,
                                 paragraph: ParagraphStyle::label_end()
                             )
                             Text (
-                                "反链",
-                                width: 52,
+                                "最近编辑",
+                                width: LAST_EDIT_WIDTH,
                                 shrink: 0,
                                 font_size: 11,
                                 text_color: tokens::TEXT_FAINT,
@@ -758,39 +780,12 @@ fn page_directory_row(
                         cell.id()
                             .and_then(|id| state.directory_pages().get_by_id(id))
                             .map(|p| {
-                                let n = p.block_count();
-                                if n > 0 { n.to_string() } else { "—".to_string() }
-                            })
-                            .unwrap_or_default()
-                    },
-                    width: 52,
-                    shrink: 0,
-                    font: FontToken::Mono,
-                    font_size: 12,
-                    text_color: ${
-                        if cell
-                            .id()
-                            .and_then(|id| state.directory_pages().get_by_id(id))
-                            .is_some_and(|p| p.block_count() > 0)
-                        {
-                            ColorToken::OnSurfaceVariant
-                        } else {
-                            tokens::TEXT_FAINT
-                        }
-                    },
-                    paragraph: ParagraphStyle::label_end()
-                )
-                Text (
-                    text: ${
-                        cell.id()
-                            .and_then(|id| state.directory_pages().get_by_id(id))
-                            .map(|p| {
                                 let n = p.backlink_count();
                                 if n > 0 { n.to_string() } else { "—".to_string() }
                             })
                             .unwrap_or_default()
                     },
-                    width: 52,
+                    width: BACKLINKS_WIDTH,
                     shrink: 0,
                     font: FontToken::Mono,
                     font_size: 12,
@@ -805,6 +800,19 @@ fn page_directory_row(
                             tokens::TEXT_FAINT
                         }
                     },
+                    paragraph: ParagraphStyle::label_end()
+                )
+                Text (
+                    text: ${
+                        cell.id()
+                            .and_then(|id| state.directory_pages().get_by_id(id))
+                            .map(|p| edit_date_label(p.last_edited_at(), state.directory_day()))
+                            .unwrap_or_default()
+                    },
+                    width: LAST_EDIT_WIDTH,
+                    shrink: 0,
+                    font_size: 12,
+                    text_color: tokens::TEXT_FAINT,
                     paragraph: ParagraphStyle::label_end()
                 )
             } on Tap {
@@ -828,5 +836,26 @@ fn page_directory_row(
             })
             View (width: Dimension::FULL, height: 1, bg_color: tokens::HAIRLINE, shrink: 0)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn directory_dates_use_local_calendar_days_across_year_boundaries() {
+        let label = |year, month, day, today| {
+            let time = Local.with_ymd_and_hms(year, month, day, 12, 0, 0).unwrap();
+            edit_date_label(Some(time.timestamp_millis()), today)
+        };
+        let today = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        assert_eq!(label(2027, 1, 1, today), "今天");
+        assert_eq!(label(2026, 12, 31, today), "昨天");
+        assert_eq!(label(2026, 12, 30, today), "2026-12-30");
+        let later = NaiveDate::from_ymd_opt(2027, 6, 1).unwrap();
+        assert_eq!(label(2027, 1, 1, later), "1月1日");
+        assert_eq!(edit_date_label(None, today), "—");
     }
 }

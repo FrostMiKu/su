@@ -41,7 +41,7 @@ fn autocomplete_popover_tracks_live_caret_below_line() {
         let page = today_page_name();
         h.create_block(&page, &format!("{prefix}{tail}"));
         assert!(h.wait_until(Duration::from_secs(5), |h| {
-            h.state.total_journal_blocks() == 1
+            h.state.has_journal_content()
         }));
         if open_detail {
             h.open_detail(&page);
@@ -119,7 +119,7 @@ fn accepting_completion_absorbs_auto_paired_closing_brackets() {
         let page = today_page_name();
         h.create_block(&page, initial);
         assert!(h.wait_until(Duration::from_secs(5), |h| {
-            h.state.total_journal_blocks() == 1
+            h.state.has_journal_content()
         }));
 
         h.focus_page(&page, cursor);
@@ -162,7 +162,7 @@ fn enter_applies_selected_or_new_autocomplete_without_splitting_block() {
     let page = today_page_name();
     h.create_block(&page, "今天去 ");
     assert!(h.wait_until(Duration::from_secs(5), |h| {
-        h.state.total_journal_blocks() == 1
+        h.state.has_journal_content()
     }));
 
     let block = h.state.journal_days()[0].blocks[0].clone();
@@ -246,7 +246,10 @@ fn enter_applies_selected_or_new_autocomplete_without_splitting_block() {
         h.editor.edit_draft_text(),
         "今天去 [[跑团]] 打卡 [[新目标]]"
     );
-    assert_eq!(h.state.total_journal_blocks(), 1);
+    h.app.advance_ms(500);
+    assert!(h.wait_until(Duration::from_secs(5), |h| {
+        h.today_source() == "今天去 [[跑团]] 打卡 [[新目标]]"
+    }));
 
     let tmp_dir = h.tmp_dir.clone();
     drop(h);

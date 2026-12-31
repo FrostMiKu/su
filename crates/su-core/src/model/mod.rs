@@ -153,9 +153,34 @@ pub struct Page {
     pub is_explicit: bool,
     pub pinned: bool,
     pub created_at: i64,
+    /// Last edit to the page title or its own content, in Unix milliseconds.
+    pub last_edited_at: Option<i64>,
     pub aliases: Vec<String>,
-    pub block_count: usize,
+    /// Whether the saved Markdown contains more than blank lines.
+    pub has_content: bool,
     pub backlink_count: usize,
+}
+
+impl Page {
+    /// A virtual parent or an unopened date can have incoming links before its first edit.
+    pub(crate) fn virtual_page(name: &str, backlink_count: usize) -> Self {
+        Self {
+            id: 0,
+            name: name.to_owned(),
+            journal_day: parse_journal_day_name(name),
+            is_explicit: false,
+            pinned: false,
+            created_at: 0,
+            last_edited_at: None,
+            aliases: Vec::new(),
+            has_content: false,
+            backlink_count,
+        }
+    }
+
+    pub fn has_content_or_backlinks(&self) -> bool {
+        self.has_content || self.backlink_count > 0
+    }
 }
 
 /// A consistent snapshot of the page graph, including isolated pages.
@@ -326,13 +351,4 @@ pub struct SuggestItem {
     pub matched_alias: Option<String>,
     pub backlink_count: usize,
     pub pinned: bool,
-}
-
-/// Summary of a journal day in the calendar quick-jump list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DaySummary {
-    pub journal_day: i32,
-    pub page_name: String,
-    pub block_count: usize,
-    pub backlink_count: usize,
 }

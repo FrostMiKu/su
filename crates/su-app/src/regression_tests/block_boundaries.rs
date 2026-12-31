@@ -325,7 +325,7 @@ pub(super) fn editing_with_input_method(source: &str, at: usize) -> HeadlessHarn
     h.create_block(&page, source);
     assert!(h.wait_until(
         std::time::Duration::from_secs(3),
-        |h| h.state.total_journal_blocks() == 1
+        |h| h.state.has_journal_content()
     ));
     h.focus_page(&page, at);
     h
@@ -508,7 +508,7 @@ fn entering_an_empty_page_works_before_the_first_save() {
     h.key(Escape, Default::default());
     assert!(h.wait_until(
         std::time::Duration::from_secs(4),
-        |h| h.state.total_journal_blocks() == 2
+        |h| h.today_source() == "第一行\n\n第二段"
     ));
 }
 

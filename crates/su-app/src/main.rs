@@ -366,7 +366,7 @@ mod tests {
         );
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        while (state.total_journal_blocks() == 0
+        while (!state.has_journal_content()
             || state.all_pages_len() == 0
             || state.pinned_pages().is_empty())
             && Instant::now() < deadline

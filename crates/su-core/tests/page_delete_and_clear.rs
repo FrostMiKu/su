@@ -23,9 +23,8 @@ fn delete_page_removes_own_blocks_unwraps_backlinks_and_cleans_implicit_orphans(
     // Empty explicit page can also be deleted cleanly
     let empty_id = storage.ensure_page("空白待删页", true).unwrap();
 
-    let (deleted_name, deleted_blocks, unwrapped_links) = storage.delete_page(target.id).unwrap();
+    let (deleted_name, unwrapped_links) = storage.delete_page(target.id).unwrap();
     assert_eq!(deleted_name, "老王");
-    assert_eq!(deleted_blocks, 1);
     assert_eq!(unwrapped_links, 3);
 
     // Target page and its implicit-only linked page are gone
@@ -48,10 +47,9 @@ fn delete_page_removes_own_blocks_unwraps_backlinks_and_cleans_implicit_orphans(
     assert!(storage.find_page_by_name("老王").unwrap().is_none());
 
     // Empty explicit page deletes cleanly with zero blocks/links
-    let (empty_name, eb, el) = storage.delete_page(empty_id).unwrap();
+    let (empty_name, unwrapped_links) = storage.delete_page(empty_id).unwrap();
     assert_eq!(empty_name, "空白待删页");
-    assert_eq!(eb, 0);
-    assert_eq!(el, 0);
+    assert_eq!(unwrapped_links, 0);
     assert!(storage.find_page_by_name("空白待删页").unwrap().is_none());
 }
 
@@ -64,12 +62,11 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
     worker.send(CoreCmd::SeedDemoData);
     let mut seeded = false;
     for _ in 0..10 {
-        if let CoreEvent::DemoDataSeeded { block_count } = worker
+        if let CoreEvent::DemoDataSeeded = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
-            assert!(block_count > 0);
             seeded = true;
             break;
         }
@@ -85,12 +82,7 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap()
         {
-            CoreEvent::AllDataCleared {
-                deleted_pages,
-                deleted_blocks,
-            } => {
-                cleared = Some((deleted_pages, deleted_blocks));
-            }
+            CoreEvent::AllDataCleared { deleted_pages } => cleared = Some(deleted_pages),
             CoreEvent::SidebarDataLoaded { all_pages, .. } if cleared.is_some() => {
                 sidebar_pages = Some(all_pages);
                 break;
@@ -99,11 +91,11 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
         }
     }
 
-    let (pages, blocks) = cleared.expect("expected AllDataCleared event");
-    assert!(pages > 0 && blocks > 0);
-    // Only today's freshly ensured empty journal page (or zero pages) remains, with zero blocks
+    assert!(cleared.expect("expected AllDataCleared event") > 0);
     let remaining = sidebar_pages.expect("expected sidebar refresh after clear");
-    assert!(remaining.iter().all(|p| p.block_count == 0));
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].journal_day, Some(today_journal_day()));
+    assert!(!remaining[0].has_content_or_backlinks());
 
     // Fresh user note can be written cleanly after reset
     worker.send(CoreCmd::CreateBlock {
@@ -146,15 +138,12 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
     }
     assert!(old_hits.expect("search results").is_empty());
 
-    // Keep today_journal_day import exercised
-    let _ = today_journal_day();
 }
 
 #[test]
 fn tutorial_seed_data_demonstrates_todo_project_hub_and_past_to_today_reminder() {
     let mut storage = SuStorage::open_in_memory().unwrap();
-    let seeded_blocks = storage.seed_demo_data().unwrap();
-    assert!(seeded_blocks >= 15);
+    storage.seed_demo_data().unwrap();
 
     // 1. Pinned TODO page aggregates #TODO tasks from multiple days and projects via backlinks
     let todo = storage.load_page_view("TODO").unwrap();

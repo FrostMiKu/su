@@ -267,11 +267,10 @@ fn handle_cmd(
             }
         }
         CoreCmd::DeletePage { page_id } => match storage.delete_page(page_id) {
-            Ok((page_name, deleted_blocks, unwrapped_links)) => {
+            Ok((page_name, unwrapped_links)) => {
                 let _ = event_tx.send(CoreEvent::PageDeleted {
                     page_id,
                     page_name,
-                    deleted_blocks,
                     unwrapped_links,
                 });
                 emit_journal_refresh(storage, state, event_tx);
@@ -280,12 +279,11 @@ fn handle_cmd(
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::ClearAllData => match storage.clear_all_data() {
-            Ok((deleted_pages, deleted_blocks)) => {
+            Ok(deleted_pages) => {
                 state.loaded_journal_days.clear();
                 state.clear_visit();
                 let _ = event_tx.send(CoreEvent::AllDataCleared {
                     deleted_pages,
-                    deleted_blocks,
                 });
                 emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
@@ -528,18 +526,17 @@ fn handle_cmd(
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::ExportMarkdown { output_dir } => match storage.export_markdown(&output_dir) {
-            Ok((file_count, block_count)) => {
+            Ok(file_count) => {
                 let _ = event_tx.send(CoreEvent::ExportCompleted {
                     output_dir,
                     file_count,
-                    block_count,
                 });
             }
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::SeedDemoData => match storage.seed_demo_data() {
-            Ok(block_count) => {
-                let _ = event_tx.send(CoreEvent::DemoDataSeeded { block_count });
+            Ok(()) => {
+                let _ = event_tx.send(CoreEvent::DemoDataSeeded);
                 emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
@@ -610,7 +607,6 @@ fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent
     let day_pages = storage.list_day_linked_pages(focus_day).unwrap_or_default();
     let all_pages = storage.list_all_pages().unwrap_or_default();
     let on_this_day = storage.query_on_this_day(focus_day).unwrap_or_default();
-    let active_days = storage.list_active_days(60).unwrap_or_default();
     let recent_refactors = storage.list_recent_refactors().unwrap_or_default();
 
     let _ = event_tx.send(CoreEvent::SidebarDataLoaded {
@@ -618,7 +614,6 @@ fn emit_sidebar(storage: &SuStorage, focus_day: i32, event_tx: &Sender<CoreEvent
         day_pages,
         all_pages,
         on_this_day,
-        active_days,
         recent_refactors,
     });
 }

@@ -132,6 +132,30 @@ impl SuStorage {
             tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
+        if version < 3 {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !tx
+                .prepare("SELECT * FROM pages LIMIT 0")?
+                .column_names()
+                .contains(&"last_edited_at")
+            {
+                tx.execute("ALTER TABLE pages ADD COLUMN last_edited_at INTEGER", [])?;
+            }
+            tx.execute_batch(include_str!("page_edits.sql"))?;
+            tx.pragma_update(None, "user_version", 3)?;
+            tx.commit()?;
+        }
+        // Derive presence from saved Markdown on read. Empty lines remain
+        // editable but do not make a journal day active.
+        self.conn.execute_batch(
+            "CREATE TEMP VIEW page_documents AS
+             SELECT p.*, EXISTS (
+                 SELECT 1 FROM blocks b WHERE b.page_id = p.id
+                   AND trim(b.content, char(9, 10, 13, 32)) <> ''
+             ) AS has_content FROM pages p",
+        )?;
         Ok(())
     }
 
@@ -329,7 +353,7 @@ impl SuStorage {
 
     /// Permanently delete a page and its own blocks, unwrapping incoming links from
     /// other pages into plain text so future edits keep the page deleted.
-    pub fn delete_page(&mut self, page_id: i64) -> Result<(String, usize, usize), RefactorError> {
+    pub fn delete_page(&mut self, page_id: i64) -> Result<(String, usize), RefactorError> {
         let now = now_millis();
         let tx = self
             .conn
@@ -400,7 +424,6 @@ impl SuStorage {
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         };
-        let deleted_blocks = own_blocks.len();
         let mut linked_targets = Vec::new();
         for (block_id, content) in own_blocks {
             linked_targets.extend(fetch_linked_page_ids(&tx, block_id)?);
@@ -418,29 +441,24 @@ impl SuStorage {
         cleanup_implicit_orphans(&tx, &linked_targets)?;
 
         tx.commit()?;
-        Ok((page_name, deleted_blocks, unwrapped_links))
+        Ok((page_name, unwrapped_links))
     }
 
     /// Remove all pages, blocks, aliases, links, FTS entries, and refactor history
     /// to return the workspace to a clean empty state.
-    pub fn clear_all_data(&mut self) -> Result<(usize, usize), RefactorError> {
+    pub fn clear_all_data(&mut self) -> Result<usize, RefactorError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let deleted_pages: usize =
-            tx.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get::<_, i64>(0))? as usize;
-        let deleted_blocks: usize =
-            tx.query_row("SELECT COUNT(*) FROM blocks", [], |r| r.get::<_, i64>(0))? as usize;
-
         tx.execute("DELETE FROM block_links", [])?;
         tx.execute("DELETE FROM page_aliases", [])?;
         tx.execute("DELETE FROM blocks", [])?;
-        tx.execute("DELETE FROM pages", [])?;
+        let deleted_pages = tx.execute("DELETE FROM pages", [])?;
         tx.execute("DELETE FROM refactor_log", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
 
         tx.commit()?;
-        Ok((deleted_pages, deleted_blocks))
+        Ok(deleted_pages)
     }
 
     /// Reorder or move `block_id` into `target_page_name` right after `after_block_id`

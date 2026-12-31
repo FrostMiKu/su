@@ -237,13 +237,16 @@ impl HeadlessHarness {
         }
     }
 
+    fn today_source(&self) -> String {
+        su_core::parser::page_source(&self.state.journal_days()[0].blocks)
+    }
+
     fn editing(source: &str, at: usize) -> Self {
         let mut h = Self::new(false);
         let page = su_core::model::today_page_name();
         h.create_block(&page, source);
         assert!(
-            h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-                == 1)
+            h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
         );
         h.focus_page(&page, at);
         h
@@ -449,8 +452,9 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
             is_explicit: true,
             pinned: false,
             created_at: 1,
+            last_edited_at: None,
             aliases: aliases.into_iter().map(str::to_string).collect(),
-            block_count: 1,
+            has_content: true,
             backlink_count: 0,
         },
         blocks: vec![Block {
@@ -475,8 +479,7 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
 fn quit_flushes_unsaved_editor_draft_before_worker_shutdown() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     let target_block = h.state.journal_days()[0].blocks[0].clone();
@@ -544,8 +547,7 @@ fn apply_page_loaded_ignores_mismatched_and_stale_routes() {
 fn navigation_back_and_home_reload_expected_page_without_mixup() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     // Open TODO -> verify loaded
@@ -619,8 +621,9 @@ fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
             is_explicit: true,
             pinned: false,
             created_at: i as i64,
+            last_edited_at: None,
             aliases: Vec::new(),
-            block_count: 1,
+            has_content: true,
             backlink_count: 0,
         })
         .collect();
@@ -629,7 +632,6 @@ fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
         20261229,
         Vec::new(),
         pages,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
     );
@@ -652,8 +654,7 @@ fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
 fn accepting_completion_moves_live_caret_to_end_of_inserted_link() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     let blk = h.state.journal_days()[0].blocks[0].clone();
@@ -708,8 +709,7 @@ fn accepting_completion_moves_live_caret_to_end_of_inserted_link() {
 fn suggest_popover_highlight_follows_keyboard_selection_reactively() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     h.suggest
@@ -830,8 +830,7 @@ fn suggest_popover_highlight_follows_keyboard_selection_reactively() {
 fn long_cjk_text_over_6000_chars_is_accepted_intact() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     let blk = h.state.journal_days()[0].blocks[0].clone();
@@ -867,8 +866,7 @@ fn long_cjk_text_over_6000_chars_is_accepted_intact() {
 fn font_size_slider_restyles_existing_page_editors_reactively() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
 
     h.app.try_step().expect("layout at 15px");

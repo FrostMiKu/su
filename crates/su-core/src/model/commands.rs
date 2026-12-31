@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Block, DaySummary, JournalPageBundle, Page, PageGraph, PageViewData, SearchHit, SuggestItem, SuggestMode,
+    Block, JournalPageBundle, Page, PageGraph, PageViewData, SearchHit, SuggestItem, SuggestMode,
     UnlinkedMention,
 };
 
@@ -42,7 +42,6 @@ pub enum RefactorAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefactorPreview {
     pub summary: String,
-    pub affected_blocks: usize,
     pub affected_occurrences: usize,
     pub is_collision: bool,
     pub collision_target_id: Option<i64>,
@@ -55,7 +54,6 @@ pub struct RefactorPreview {
 pub struct RefactorResult {
     pub log_id: i64,
     pub summary: String,
-    pub affected_blocks: usize,
     pub affected_occurrences: usize,
     pub renamed_from: Option<String>,
     pub renamed_to: Option<String>,
@@ -282,7 +280,6 @@ pub enum CoreEvent {
         day_pages: Vec<Page>,
         all_pages: Vec<Page>,
         on_this_day: Vec<Block>,
-        active_days: Vec<DaySummary>,
         recent_refactors: Vec<RefactorLogEntry>,
     },
     RefactorPreviewReady {
@@ -298,20 +295,15 @@ pub enum CoreEvent {
     ExportCompleted {
         output_dir: PathBuf,
         file_count: usize,
-        block_count: usize,
     },
-    DemoDataSeeded {
-        block_count: usize,
-    },
+    DemoDataSeeded,
     PageDeleted {
         page_id: i64,
         page_name: String,
-        deleted_blocks: usize,
         unwrapped_links: usize,
     },
     AllDataCleared {
         deleted_pages: usize,
-        deleted_blocks: usize,
     },
     Error {
         message: String,

@@ -233,7 +233,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
                             border_radius: 8
                         ) {
                             Text (
-                                "检测到同名目标页面：确认后将自动执行合并、迁移正文块与引用，并合并别名。",
+                                "已存在同名页面，确认后将合并正文、引用和别名。",
                                 width: Dimension::FULL,
                                 font_size: 13,
                                 text_color: ColorToken::Tertiary,
@@ -361,7 +361,7 @@ pub fn page_context_menu_popover(
 ) -> Entity {
     let page_name = menu.page_name.clone();
     let meta = state.find_page_meta(&page_name);
-    let is_pinned = meta.as_ref().is_some_and(|(_, pinned, _, _)| *pinned);
+    let is_pinned = meta.is_some_and(|(_, pinned)| pinned);
     let can_delete = meta.is_some();
 
     let pin_name = page_name.clone();
@@ -563,7 +563,10 @@ pub fn danger_confirm_modal(
             bg_color: Color::rgba(15, 20, 28, 128)
         ) {
             Column (
-                width: 440,
+                width: ${ match state.pending_danger() {
+                    Some(PendingDangerAction::DeletePage { .. }) => Dimension::px(320),
+                    _ => Dimension::px(440),
+                } },
                 padding: (22, 20),
                 gap: 14,
                 bg_color: tokens::CANVAS,
@@ -573,13 +576,9 @@ pub fn danger_confirm_modal(
                 Text (
                     text: ${
                         match state.pending_danger() {
-                            Some(PendingDangerAction::DeletePage { page_name, .. }) => {
-                                format!("删除页面「{page_name}」")
-                            }
-                            Some(PendingDangerAction::ClearAllData { .. }) => {
-                                "清空全部笔记数据".to_string()
-                            }
-                            None => String::new(),
+                            Some(PendingDangerAction::DeletePage { .. }) => "将删除此页面",
+                            Some(PendingDangerAction::ClearAllData { .. }) => "清空全部笔记数据",
+                            None => "",
                         }
                     },
                     font_size: 18,
@@ -587,50 +586,29 @@ pub fn danger_confirm_modal(
                     paragraph: ParagraphStyle::label_start()
                 )
 
-                Text (
-                    text: ${
-                        match state.pending_danger() {
-                            Some(PendingDangerAction::DeletePage {
-                                page_name,
-                                block_count,
-                                backlink_count,
-                                ..
-                            }) => match (block_count, backlink_count) {
-                                (0, 0) => format!("确认删除空白页面「{page_name}」？"),
-                                (b, 0) => format!("将删除页面「{page_name}」及其中 {b} 条正文内容。"),
-                                (0, l) => format!(
-                                    "将删除页面「{page_name}」，并把其他页面中指向此页面的 {l} 处引用转为普通文字。"
+                if ${ matches!(state.pending_danger(), Some(PendingDangerAction::ClearAllData { .. })) } {
+                    Text (
+                        text: ${
+                            match state.pending_danger() {
+                                Some(PendingDangerAction::ClearAllData { page_count }) => format!(
+                                    "将清空当前工作区中的全部 {page_count} 个页面、反向链接与历史记录。"
                                 ),
-                                (b, l) => format!(
-                                    "将删除页面「{page_name}」及其中 {b} 条正文，并把其他页面中指向此页面的 {l} 处引用转为普通文字。"
-                                ),
-                            },
-                            Some(PendingDangerAction::ClearAllData { page_count }) => format!(
-                                "将清空当前工作区中的全部 {page_count} 个页面、笔记块、反向链接与历史记录，还原为空白工作区以便正式开始记录。"
-                            ),
-                            None => String::new(),
-                        }
-                    },
-                    width: Dimension::FULL,
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: BODY_PARAGRAPH
-                )
-
-                Text (
-                    text: ${
-                        match state.pending_danger() {
-                            Some(PendingDangerAction::ClearAllData { .. }) => {
-                                "此操作立即生效；如需留存现有笔记，建议先点击「立即导出」备份 Markdown。"
+                                _ => String::new(),
                             }
-                            _ => "此操作将直接生效，删除后原页面内容会从工作区移除。",
-                        }
-                    },
-                    width: Dimension::FULL,
-                    font_size: 12,
-                    text_color: tokens::TEXT_FAINT,
-                    paragraph: BODY_PARAGRAPH
-                )
+                        },
+                        width: Dimension::FULL,
+                        font_size: 14,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: BODY_PARAGRAPH
+                    )
+                    Text (
+                        "此操作立即生效。如需留存现有笔记，建议先点击「立即导出」备份 Markdown。",
+                        width: Dimension::FULL,
+                        font_size: 12,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: BODY_PARAGRAPH
+                    )
+                }
 
                 Row (width: Dimension::FULL, justify: JustifyContent::FlexEnd, gap: 8) {
                     Button (text: "取消", style: SUBTLE_BTN) on Tap {
@@ -648,7 +626,7 @@ pub fn danger_confirm_modal(
                         if let Some(action) = state.pending_danger() {
                             state.clear_pending_danger();
                             match action {
-                                PendingDangerAction::DeletePage { page_id, .. } => {
+                                PendingDangerAction::DeletePage { page_id } => {
                                     flush_and_exit_editor(&bus, &editor, &suggest);
                                     bus.send(CoreCmd::DeletePage { page_id });
                                 }

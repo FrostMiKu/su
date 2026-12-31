@@ -6,14 +6,14 @@ use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use mirui::ui::widgets::recipes::{PickerFilter, ToastTone};
 use su_core::model::{
-    Block, DaySummary, JournalPageBundle, Page, PageGraph, PageViewData, RefactorAction, RefactorLogEntry,
+    Block, JournalPageBundle, Page, PageGraph, PageViewData, RefactorAction, RefactorLogEntry,
     RefactorPreview, SearchHit, UnlinkedMention, parse_journal_day_name, today_journal_day,
     today_page_name,
 };
 
 use crate::fonts::{FontChoice, FontRole, system_font_families};
 use crate::models::items::{
-    CalendarDayItem, FontOptionItem, GraphForces, OnThisDayItem, PageContextMenu, PageContextSource,
+    FontOptionItem, GraphForces, OnThisDayItem, PageContextMenu, PageContextSource,
     PageRowItem, PendingDangerAction, SearchHitItem, SidebarPageEntry, ToolbarMenu,
 };
 
@@ -93,6 +93,8 @@ pub struct AppState {
     page_index: Vec<Page>,
     directory_revision: u64,
     #[observe]
+    pub directory_day: chrono::NaiveDate,
+    #[observe]
     pub all_pages_len: usize,
 
     #[observe]
@@ -100,9 +102,8 @@ pub struct AppState {
     pub on_this_day: model!(owned ModelList<OnThisDayItem>),
     #[observe]
     pub on_this_day_len: usize,
-    pub active_days: model!(owned ModelList<CalendarDayItem>),
     #[observe]
-    pub active_days_len: usize,
+    pub active_journal_page_count: usize,
     #[observe]
     pub pinned_pages: Vec<SidebarPageEntry>,
     #[observe]
@@ -206,12 +207,12 @@ impl Default for AppState {
             directory_len: 0,
             page_index: Vec::new(),
             directory_revision: 0,
+            directory_day: chrono::Local::now().date_naive(),
             all_pages_len: 0,
             focus_day: today_journal_day(),
             on_this_day: ModelList::new().into(),
             on_this_day_len: 0,
-            active_days: ModelList::new().into(),
-            active_days_len: 0,
+            active_journal_page_count: 0,
             pinned_pages: Vec::new(),
             recent_pages: Vec::new(),
             recent_refactors: Vec::new(),
@@ -327,11 +328,10 @@ impl AppState {
         self.journal_days.last().and_then(|b| b.page.journal_day)
     }
 
-    pub fn total_journal_blocks(&self) -> usize {
+    pub fn has_journal_content(&self) -> bool {
         self.journal_days
             .iter()
-            .map(|d| d.blocks.len() + d.backlinks.len())
-            .sum()
+            .any(|day| day.page.has_content || !day.backlinks.is_empty())
     }
 
     pub fn journal_document(&self, page_id: i64) -> Option<(String, Option<i32>, String)> {
@@ -601,14 +601,12 @@ impl AppState {
         self.search_hits_len = replace_model_list(&mut self.search_hits, models);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn apply_sidebar_data(
         &mut self,
         focus_day: i32,
         day_pages: Vec<Page>,
         all_pages: Vec<Page>,
         on_this_day: Vec<Block>,
-        active_days: Vec<DaySummary>,
         recent_refactors: Vec<RefactorLogEntry>,
     ) {
         self.graph = GraphStatus::Idle;
@@ -624,18 +622,10 @@ impl AppState {
             .collect();
         self.on_this_day_len = replace_model_list(&mut self.on_this_day, otd_models);
 
-        let day_summary_models: Vec<CalendarDayItem> = active_days
-            .into_iter()
-            .map(|d| CalendarDayItem {
-                page_name: d.page_name,
-                meta_label: if d.backlink_count > 0 && d.block_count == 0 {
-                    format!("{} 反链", d.backlink_count)
-                } else {
-                    format!("{} 块", d.block_count)
-                },
-            })
-            .collect();
-        self.active_days_len = replace_model_list(&mut self.active_days, day_summary_models);
+        self.active_journal_page_count = all_pages
+            .iter()
+            .filter(|page| page.journal_day.is_some() && page.has_content_or_backlinks())
+            .count();
 
         let day_models: Vec<PageRowItem> =
             day_pages.into_iter().map(PageRowItem::from_page).collect();
@@ -655,7 +645,7 @@ impl AppState {
         if self.recent_pages.is_empty() {
             self.recent_pages = all_pages
                 .iter()
-                .filter(|p| p.name != today_name && (p.block_count > 0 || p.backlink_count > 0))
+                .filter(|p| p.name != today_name && p.has_content_or_backlinks())
                 .take(5)
                 .map(|p| SidebarPageEntry {
                     page_name: p.name.clone(),
@@ -680,7 +670,8 @@ impl AppState {
         self.filter_directory();
     }
 
-    pub fn sync_directory_query(&mut self) {
+    pub fn sync_directory(&mut self) {
+        self.directory_day = chrono::Local::now().date_naive();
         if self.new_page_input.revision() != self.directory_revision {
             self.filter_directory();
         }
@@ -818,38 +809,20 @@ impl AppState {
             .retain(|entry| entry.page_name != page_name);
     }
 
-    /// Look up live metadata `(page_id, pinned, block_count, backlink_count)` for `page_name`.
-    pub fn find_page_meta(
-        &self,
-        page_name: &str,
-    ) -> Option<(i64, bool, usize, usize)> {
-        let trimmed = page_name.trim();
-        if let Some(view) = self
-            .active_page
-            .as_ref()
-            .filter(|v| v.page.name == trimmed && v.page.id > 0)
-        {
-            return Some((
-                view.page.id,
-                view.page.pinned,
-                view.blocks.len(),
-                view.backlinks.len(),
-            ));
-        }
-        self.page_index.iter()
-            .find(|p| p.name == trimmed && p.id > 0)
-            .map(|p| (p.id, p.pinned, p.block_count, p.backlink_count))
+    pub fn find_page_meta(&self, page_name: &str) -> Option<(i64, bool)> {
+        let name = page_name.trim();
+        self.active_page
+            .iter()
+            .map(|view| &view.page)
+            .chain(&self.page_index)
+            .find(|page| page.name == name && page.id > 0)
+            .map(|page| (page.id, page.pinned))
     }
 
     pub fn request_delete_page(&mut self, page_name: &str) {
         self.page_context_menu = None;
-        if let Some((page_id, _, block_count, backlink_count)) = self.find_page_meta(page_name) {
-            self.pending_danger = Some(PendingDangerAction::DeletePage {
-                page_id,
-                page_name: page_name.trim().to_string(),
-                block_count,
-                backlink_count,
-            });
+        if let Some((page_id, _)) = self.find_page_meta(page_name) {
+            self.pending_danger = Some(PendingDangerAction::DeletePage { page_id });
         }
     }
 

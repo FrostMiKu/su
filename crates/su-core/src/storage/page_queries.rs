@@ -11,7 +11,13 @@ use crate::parser::{
     make_snippet,
 };
 use crate::refactor::RefactorError;
-use crate::storage::{SuStorage, escape_like, infer_journal_day, row_to_block};
+use crate::storage::{SuStorage, escape_like, row_to_block};
+
+const PAGE_FIELDS: &str = "p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
+    p.has_content,
+    COUNT(DISTINCT l.block_id) AS backlink_count, p.last_edited_at";
+const PAGE_ORDER: &str =
+    "p.pinned DESC, backlink_count DESC, p.last_edited_at DESC, p.name ASC";
 
 struct BacklinkSectionData {
     backlinks: Vec<Block>,
@@ -20,17 +26,15 @@ struct BacklinkSectionData {
 }
 
 impl SuStorage {
-    /// Fetch all pages with alias lists, own block counts, and incoming backlink counts.
+    /// Fetch the directory with aliases and incoming backlink counts.
     pub fn list_all_pages(&self) -> Result<Vec<Page>, RefactorError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
-                    (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count
-             FROM pages p
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {PAGE_FIELDS}
+             FROM page_documents p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              GROUP BY p.id
-             ORDER BY p.pinned DESC, backlink_count DESC, block_count DESC, p.name ASC",
-        )?;
+             ORDER BY {PAGE_ORDER}",
+        ))?;
 
         let aliases_map = self.load_all_aliases_map()?;
         let rows = stmt
@@ -41,15 +45,13 @@ impl SuStorage {
 
     /// Fetch a single page by canonical name.
     pub fn find_page_by_name(&self, name: &str) -> Result<Option<Page>, RefactorError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
-                    (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count
-             FROM pages p
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {PAGE_FIELDS}
+             FROM page_documents p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              WHERE p.name = ?1
              GROUP BY p.id",
-        )?;
+        ))?;
         let empty_aliases = HashMap::new();
         let Some(mut page) = stmt
             .query_row(params![name], |row| map_page_row(row, &empty_aliases))
@@ -67,16 +69,14 @@ impl SuStorage {
         let lower_bound = format!("{canonical_name}/");
         // ASCII '/' (0x2F) + 1 == '0' (0x30), so `[prefix, upper)` matches exact UTF-8 prefix.
         let upper_bound = format!("{canonical_name}0");
-        let mut stmt = self.conn.prepare(
-            "SELECT p.id, p.name, p.journal_day, p.is_explicit, p.pinned, p.created_at,
-                    (SELECT COUNT(*) FROM blocks b WHERE b.page_id = p.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count
-             FROM pages p
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {PAGE_FIELDS}
+             FROM page_documents p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              WHERE p.name >= ?1 AND p.name < ?2
              GROUP BY p.id
-             ORDER BY p.pinned DESC, backlink_count DESC, block_count DESC, p.name ASC",
-        )?;
+             ORDER BY {PAGE_ORDER}",
+        ))?;
         let empty_aliases = HashMap::new();
         let mut rows = stmt
             .query_map(params![&lower_bound, &upper_bound], |row| {
@@ -97,18 +97,16 @@ impl SuStorage {
 
     /// Fetch pages referenced from blocks on a specific journal day.
     pub fn list_day_linked_pages(&self, journal_day: i32) -> Result<Vec<Page>, RefactorError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT tp.id, tp.name, tp.journal_day, tp.is_explicit, tp.pinned, tp.created_at,
-                    (SELECT COUNT(*) FROM blocks b2 WHERE b2.page_id = tp.id) as block_count,
-                    COUNT(DISTINCT l.block_id) as backlink_count
-             FROM pages tp
-             INNER JOIN block_links l ON l.target_page_id = tp.id
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {PAGE_FIELDS}
+             FROM page_documents p
+             INNER JOIN block_links l ON l.target_page_id = p.id
              INNER JOIN blocks b ON b.id = l.block_id
              INNER JOIN pages sp ON sp.id = b.page_id
              WHERE sp.journal_day = ?1
-             GROUP BY tp.id
-             ORDER BY backlink_count DESC, tp.name ASC",
-        )?;
+             GROUP BY p.id
+             ORDER BY backlink_count DESC, p.name ASC",
+        ))?;
 
         let aliases_map = self.load_all_aliases_map()?;
         let rows = stmt
@@ -278,17 +276,7 @@ impl SuStorage {
             .map(|(journal_day, count)| HeatmapDay { journal_day, count })
             .collect();
 
-        let page = direct_page.unwrap_or(Page {
-            id: 0,
-            name: canonical.clone(),
-            journal_day: infer_journal_day(&canonical),
-            is_explicit: false,
-            pinned: false,
-            created_at: 0,
-            aliases: Vec::new(),
-            block_count: 0,
-            backlink_count: backlinks.len(),
-        });
+        let page = direct_page.unwrap_or_else(|| Page::virtual_page(&canonical, backlinks.len()));
 
         let blocks = if page.id > 0 {
             self.load_blocks_for_page_id(page.id)?
@@ -317,17 +305,9 @@ impl SuStorage {
         name_or_alias: &str,
     ) -> Result<(String, Vec<UnlinkedMention>), RefactorError> {
         let canonical = self.canonical_page_name(name_or_alias)?;
-        let page = self.find_page_by_name(&canonical)?.unwrap_or(Page {
-            id: 0,
-            name: canonical.clone(),
-            journal_day: infer_journal_day(&canonical),
-            is_explicit: false,
-            pinned: false,
-            created_at: 0,
-            aliases: Vec::new(),
-            block_count: 0,
-            backlink_count: 0,
-        });
+        let page = self
+            .find_page_by_name(&canonical)?
+            .unwrap_or_else(|| Page::virtual_page(&canonical, 0));
         let shadowed_aliases = self.find_shadowed_aliases(&page.name, &page.aliases)?;
         let mentions = self.find_unlinked_mentions(&page, &shadowed_aliases)?;
         Ok((page.name, mentions))
@@ -509,11 +489,10 @@ impl SuStorage {
         let all = self.list_all_pages()?;
 
         let mut scored: Vec<(i32, SuggestItem)> = Vec::new();
-        for page in all {
-            if page.backlink_count == 0 && page.block_count == 0 && !page.is_explicit {
-                continue;
-            }
-
+        for page in all
+            .into_iter()
+            .filter(|page| page.is_explicit || page.has_content_or_backlinks())
+        {
             let name_lower = page.name.to_lowercase();
             let mut matched_alias: Option<String> = None;
             let mut match_score = score_text_match(&name_lower, &q_lower);
@@ -535,7 +514,7 @@ impl SuStorage {
             if page.pinned {
                 match_score += 25;
             }
-            if page.block_count > 0 {
+            if page.has_content {
                 match_score += 10;
             }
             match_score += (page.backlink_count.min(50) as i32) * 2;
@@ -750,8 +729,9 @@ fn map_page_row(
         pinned: row.get::<_, i64>(4)? != 0,
         created_at: row.get(5)?,
         aliases: aliases_map.get(&id).cloned().unwrap_or_default(),
-        block_count: row.get::<_, i64>(6)? as usize,
+        has_content: row.get(6)?,
         backlink_count: row.get::<_, i64>(7)? as usize,
+        last_edited_at: row.get(8)?,
     })
 }
 

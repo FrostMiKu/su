@@ -159,12 +159,7 @@ impl PageContextMenu {
 /// Destructive workspace or page action awaiting explicit user confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingDangerAction {
-    DeletePage {
-        page_id: i64,
-        page_name: String,
-        block_count: usize,
-        backlink_count: usize,
-    },
+    DeletePage { page_id: i64 },
     ClearAllData {
         page_count: usize,
     },
@@ -253,7 +248,7 @@ pub struct PageRowItem {
     #[observe]
     pub journal_day: Option<i32>,
     #[observe]
-    pub block_count: usize,
+    pub last_edited_at: Option<i64>,
     #[observe]
     pub backlink_count: usize,
     #[observe]
@@ -267,7 +262,7 @@ impl PageRowItem {
         Self {
             page_name: p.name,
             journal_day: p.journal_day,
-            block_count: p.block_count,
+            last_edited_at: p.last_edited_at,
             backlink_count: p.backlink_count,
             pinned: p.pinned,
             aliases: p.aliases,
@@ -294,22 +289,6 @@ pub struct OnThisDayItem {
 
 #[model]
 impl OnThisDayItem {
-    pub fn page_name(&self) -> String {
-        self.page_name.clone()
-    }
-}
-
-/// Fixed-height row item for the sidebar Calendar date pages list (`LazyList`).
-#[model]
-#[derive(Clone)]
-pub struct CalendarDayItem {
-    pub page_name: String,
-    #[observe]
-    pub meta_label: String,
-}
-
-#[model]
-impl CalendarDayItem {
     pub fn page_name(&self) -> String {
         self.page_name.clone()
     }

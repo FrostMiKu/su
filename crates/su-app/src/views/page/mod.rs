@@ -57,7 +57,6 @@ pub fn page_detail_view(
     requested_name: String,
 ) -> Entity {
     let title_req = requested_name.clone();
-    let count_req = requested_name.clone();
     let blocks_req = requested_name.clone();
 
     let children_vis_req = requested_name.clone();
@@ -87,35 +86,17 @@ pub fn page_detail_view(
             ) {
                 // Unified Page Header
                 Column (width: Dimension::FULL, gap: 8, shrink: 0) {
-                    Column (gap: 2, width: Dimension::FULL) {
-                        Text (
-                            text: ${
-                                active_page_for(&state, &title_req)
-                                    .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
-                                    .unwrap_or_else(|| page_leaf_heading(&title_req, None))
-                            },
-                            font_stack: prefs.heading_font_family().stack(FontRole::Heading),
-                            font_size: TITLE_SIZE,
-                            text_color: ColorToken::OnSurface,
-                            paragraph: HEADING_LABEL
-                        ) [FontHost(FontRole::Heading)]
-                        Text (
-                            text: ${
-                                active_page_for(&state, &count_req)
-                                    .map(|d| {
-                                        format!(
-                                            "{} 条正文  ·  {} 条反向链接",
-                                            d.blocks.len(),
-                                            d.backlinks.len()
-                                        )
-                                    })
-                                    .unwrap_or_default()
-                            },
-                            font_size: 12,
-                            text_color: tokens::TEXT_FAINT,
-                            paragraph: ParagraphStyle::label_start()
-                        )
-                    }
+                    Text (
+                        text: ${
+                            active_page_for(&state, &title_req)
+                                .map(|d| page_leaf_heading(&d.page.name, d.page.journal_day))
+                                .unwrap_or_else(|| page_leaf_heading(&title_req, None))
+                        },
+                        font_stack: prefs.heading_font_family().stack(FontRole::Heading),
+                        font_size: TITLE_SIZE,
+                        text_color: ColorToken::OnSurface,
+                        paragraph: HEADING_LABEL
+                    ) [FontHost(FontRole::Heading)]
                     Divider (color: tokens::HAIRLINE)
                 }
 
@@ -198,7 +179,7 @@ pub fn page_detail_view(
                                                 .collect::<Vec<_>>()
                                         })
                                         .unwrap_or_default()
-                                } with pair by pair.1.name.clone() {
+                                } with pair by (pair.1.name.clone(), pair.1.pinned, pair.1.backlink_count) {
                                     child_page_row(
                                         pair.0,
                                         pair.1,
@@ -265,7 +246,7 @@ fn child_page_row(
 ) -> Entity {
     let target_name = child.name.clone();
     let label = relative_subpage_label(&parent_name, &child.name).to_string();
-    let meta_label = format!("{} 块 · {} 反链", child.block_count, child.backlink_count);
+    let meta_label = format!("{} 条反向链接", child.backlink_count);
     let icon = if child.pinned {
         Lucide::Star
     } else {
@@ -309,7 +290,7 @@ fn child_page_row(
                 }
                 Text (
                     meta_label,
-                    font: FontToken::Mono,
+                    shrink: 0,
                     font_size: 11,
                     text_color: tokens::TEXT_FAINT,
                     paragraph: ParagraphStyle::label_end()

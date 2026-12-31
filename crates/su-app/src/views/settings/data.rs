@@ -56,7 +56,7 @@ pub fn data_settings_tab(
                 ) [PointerFocus::Preserve] {
                     setting_label_pair(
                         "导出 Markdown",
-                        "将全部页面与笔记块按顺序导出为独立 Markdown 文件，便于归档与迁移"
+                        "将每个页面导出为独立的 Markdown 文件，便于归档与迁移"
                     )
                     Button (
                         style: PRIMARY_BTN,
@@ -120,7 +120,7 @@ pub fn data_settings_tab(
                 ) [PointerFocus::Preserve] {
                     setting_label_pair(
                         "清空全部数据",
-                        "清空入门示例与当前工作区中的全部页面和正文块，回到空白状态正式开始记录"
+                        "清空入门示例与当前工作区中的全部页面，回到空白状态"
                     )
                     Button (
                         text: "清空全部数据",
@@ -160,7 +160,7 @@ fn metric_tile(label: &'static str, state: model!(AppState), kind: MetricKind) -
                     match kind {
                         MetricKind::Pages => format!("{}", state.all_pages_len()),
                         MetricKind::Pinned => format!("{}", state.pinned_pages().len()),
-                        MetricKind::Days => format!("{}", state.active_days_len()),
+                        MetricKind::Days => format!("{}", state.active_journal_page_count()),
                     }
                 },
                 font: FontToken::Mono,

@@ -290,23 +290,6 @@ impl SuStorage {
             }
         }
 
-        // Delete only empty pages created by this refactor itself, strictly by id.
-        for &created_id in &snapshot.created_page_ids {
-            let own_blocks: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM blocks WHERE page_id = ?1",
-                params![created_id],
-                |r| r.get(0),
-            )?;
-            let backlinks: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM block_links WHERE target_page_id = ?1",
-                params![created_id],
-                |r| r.get(0),
-            )?;
-            if own_blocks == 0 && backlinks == 0 {
-                tx.execute("DELETE FROM pages WHERE id = ?1", params![created_id])?;
-            }
-        }
-
         tx.execute("DELETE FROM refactor_log WHERE id = ?1", params![id])?;
         tx.commit()?;
 

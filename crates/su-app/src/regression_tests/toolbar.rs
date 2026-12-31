@@ -86,6 +86,7 @@ fn page_title_follows_scroll_and_management_modal_keeps_position_and_manages_ali
     assert!(!in_toolbar(&h));
     assert!(text_rect(&h, "工作").y < Fixed::from_int(TOOLBAR_HEIGHT));
     assert!(text_rect(&h, "开发").y < Fixed::from_int(TOOLBAR_HEIGHT));
+    assert!(text_rects(&h, "1 条正文  ·  0 条反向链接").is_empty());
     snapshot(&mut h, "toolbar-page");
 
     scroll_down(&mut h);
@@ -101,6 +102,7 @@ fn page_title_follows_scroll_and_management_modal_keeps_position_and_manages_ali
     h.app.try_step().unwrap();
     snapshot(&mut h, "toolbar-management");
     assert!(h.state.page_settings_open());
+    assert!(!text_rects(&h, name).is_empty());
     assert!(in_toolbar(&h));
     assert!(!text_rects(&h, "页面名称").is_empty());
     assert!(!text_rects(&h, "页面别名").is_empty());
@@ -190,6 +192,11 @@ fn directory_search_lives_in_page_and_creates_a_page() {
         .into_iter()
         .any(|r| r.x >= Fixed::from_int(210) && r.y >= Fixed::from_int(TOOLBAR_HEIGHT));
     assert!(heading_in_body);
+    let links = text_rect(&h, "反向链接");
+    let edited = text_rect(&h, "最近编辑");
+    assert!(links.x + links.w <= edited.x);
+    assert!(text_rects(&h, "正文").is_empty());
+    snapshot(&mut h, "directory");
     assert!(text_rect(&h, "新建页面").y >= Fixed::from_int(TOOLBAR_HEIGHT));
 
     click_label(&mut h, "新建页面");

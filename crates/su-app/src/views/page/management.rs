@@ -312,17 +312,7 @@ pub fn page_management_modal(
                         )
                         Text (
                             text: ${
-                                state
-                                    .active_page()
-                                    .map(|d| {
-                                        format!(
-                                            "{}  ·  {} 条正文 · {} 条反向链接",
-                                            d.page.name,
-                                            d.blocks.len(),
-                                            d.backlinks.len()
-                                        )
-                                    })
-                                    .unwrap_or_default()
+                                state.active_page().map(|d| d.page.name).unwrap_or_default()
                             },
                             font_size: 12,
                             text_color: tokens::TEXT_FAINT,

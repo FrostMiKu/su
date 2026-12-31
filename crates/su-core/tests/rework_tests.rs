@@ -16,9 +16,8 @@ fn export_markdown_disambiguates_case_colliding_page_names() {
         .create_block("work-2", "原本名为 work-2 页面的独立正文")
         .unwrap();
 
-    let (file_count, block_count) = storage.export_markdown(&export_dir).unwrap();
+    let file_count = storage.export_markdown(&export_dir).unwrap();
     assert_eq!(file_count, 3);
-    assert_eq!(block_count, 3);
 
     let pages_dir = export_dir.join("pages");
     let mut contents: Vec<String> = std::fs::read_dir(&pages_dir)
@@ -92,7 +91,6 @@ fn rename_to_other_pages_alias_detects_collision_and_preserves_target_backlinks(
     assert_eq!(preview.collision_target_name.as_deref(), Some("乙"));
 
     let res = storage.execute_refactor(&action).unwrap();
-    assert_eq!(preview.affected_blocks, res.affected_blocks);
     assert_eq!(preview.affected_occurrences, res.affected_occurrences);
 
     // 乙 keeps resolving [[乙别名]] and also receives merged [[甲]] -> [[乙]]

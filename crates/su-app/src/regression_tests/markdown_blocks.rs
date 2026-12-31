@@ -44,7 +44,7 @@ fn list_enter_and_tab_stay_in_block_and_double_enter_exits_to_new_block() {
     let page = today_page_name();
     h.create_block(&page, "- 第一项");
     assert!(h.wait_until(Duration::from_secs(5), |h| {
-        h.state.total_journal_blocks() == 1
+        h.state.has_journal_content()
     }));
 
     let orig = h.state.journal_days()[0].blocks[0].clone();
@@ -73,10 +73,8 @@ fn list_enter_and_tab_stay_in_block_and_double_enter_exits_to_new_block() {
     assert_eq!(h.app.focused(), Some(node));
     send_text(&mut h, "下一段");
     h.app.advance_ms(500);
-    assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            == 2)
-    );
+    let expected = h.editor.edit_draft_text();
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.today_source() == expected));
 
     let saved = h.state.journal_days()[0]
         .blocks
@@ -98,7 +96,7 @@ fn blockquote_enter_continues_in_block_and_double_enter_exits() {
     let page = today_page_name();
     h.create_block(&page, "> 第一句引言");
     assert!(h.wait_until(Duration::from_secs(5), |h| {
-        h.state.total_journal_blocks() == 1
+        h.state.has_journal_content()
     }));
 
     let orig = h.state.journal_days()[0].blocks[0].clone();
@@ -119,10 +117,8 @@ fn blockquote_enter_continues_in_block_and_double_enter_exits() {
     assert_eq!(h.app.focused(), Some(node));
     send_text(&mut h, "下一段");
     h.app.advance_ms(500);
-    assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            == 2)
-    );
+    let expected = h.editor.edit_draft_text();
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.today_source() == expected));
 
     let saved = h.state.journal_days()[0]
         .blocks
@@ -144,7 +140,7 @@ fn fenced_code_block_keeps_enter_inside_until_closing_fence() {
     let page = today_page_name();
     h.create_block(&page, "```rust");
     assert!(h.wait_until(Duration::from_secs(5), |h| {
-        h.state.total_journal_blocks() == 1
+        h.state.has_journal_content()
     }));
 
     let orig = h.state.journal_days()[0].blocks[0].clone();
@@ -174,10 +170,8 @@ fn fenced_code_block_keeps_enter_inside_until_closing_fence() {
     assert_eq!(h.app.focused(), Some(node));
     send_text(&mut h, "下一段");
     h.app.advance_ms(500);
-    assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            == 2)
-    );
+    let expected = h.editor.edit_draft_text();
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.today_source() == expected));
 
     let saved = h.state.journal_days()[0]
         .blocks
@@ -200,7 +194,7 @@ fn grip_handle_overhangs_left_and_blocks_align_flush_with_page_header() {
         let page = today_page_name();
         h.create_block(&page, "左对齐验证正文");
         assert!(h.wait_until(Duration::from_secs(5), |h| {
-            h.state.total_journal_blocks() == 1
+            h.state.has_journal_content()
         }));
         if open_detail {
             h.open_detail(&page);

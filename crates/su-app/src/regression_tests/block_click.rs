@@ -66,7 +66,7 @@ fn same_block_accepts_typing_at_the_click_in_date_page_backlink_and_journal() {
     let date = today_page_name();
     with_block(&date, "今天去河边[[散步]]", |h| {
         assert!(h.wait_until(Duration::from_secs(5), |h| {
-            h.state.total_journal_blocks() == 1
+            h.state.has_journal_content()
         }));
 
         h.open_detail(&date);

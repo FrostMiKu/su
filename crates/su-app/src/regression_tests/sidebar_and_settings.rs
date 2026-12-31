@@ -10,7 +10,7 @@ use crate::models::Route;
 #[test]
 fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
     let mut h = HeadlessHarness::new(true);
-    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content()));
 
     open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Settings);
     assert_eq!(h.nav.top(), Some(Route::Settings));
@@ -69,7 +69,7 @@ fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
 #[test]
 fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
     let mut h = HeadlessHarness::new(true);
-    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content()));
     h.app.try_step().expect("layout journal stream");
 
     // Daily journal headings render bold
@@ -167,7 +167,7 @@ fn appearance_typography_and_workspace_preferences_update_and_reset_cleanly() {
 fn logseq_sidebar_tracks_favorites_recent_visits_and_export() {
     let mut h = HeadlessHarness::new(true);
     assert!(h.wait_until(Duration::from_secs(5), |h| {
-        h.state.total_journal_blocks() > 0 && h.state.all_pages_len() > 0
+        h.state.has_journal_content() && h.state.all_pages_len() > 0
     }));
 
     // Favorites and initial Recent trail populate from workspace data
@@ -236,7 +236,7 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
     use su_core::model::Page;
 
     let mut h = HeadlessHarness::new(true);
-    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks() > 0));
+    assert!(h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content()));
 
     let many_pages: Vec<Page> = (0..120)
         .map(|i| Page {
@@ -246,8 +246,9 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
             is_explicit: true,
             pinned: i < 5,
             created_at: i as i64,
+            last_edited_at: None,
             aliases: Vec::new(),
-            block_count: (i % 7) + 1,
+            has_content: true,
             backlink_count: i % 5,
         })
         .collect();
@@ -255,7 +256,6 @@ fn scroll_uses_localized_blit_and_page_switch_settles_immediately() {
         today_journal_day(),
         Vec::new(),
         many_pages,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
     );
@@ -463,14 +463,9 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
         delete_menu_rect.y + delete_menu_rect.h / 2,
     );
     h.app.try_step().expect("open delete page confirm dialog");
-    assert!(
-        matches!(
-            h.state.pending_danger(),
-            Some(crate::models::PendingDangerAction::DeletePage { ref page_name, .. })
-                if page_name == "TODO"
-        ),
-        "clicking 删除页面 must open confirmation dialog"
-    );
+    super::snapshot(&mut h, "confirm-delete");
+    assert_eq!(super::text_rects(&h, "将删除此页面").len(), 1);
+    assert!(super::text_rects(&h, "删除页面「TODO」").is_empty());
 
     // 4. Confirm deletion -> deletes page, pops deleted Route::Page("TODO"), clears sidebar entry
     let confirm_delete_rect = h
@@ -566,7 +561,7 @@ fn sidebar_right_click_context_menu_deletes_page_and_settings_clears_all_data() 
     );
     assert!(
         h.wait_until(Duration::from_secs(5), |h| {
-            h.state.total_journal_blocks() == 0
+            !h.state.has_journal_content()
                 && h.state.pinned_pages().is_empty()
                 && h.state.recent_pages().is_empty()
         }),
@@ -643,6 +638,11 @@ fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
         "clicking parent breadcrumb must open parent page 项目"
     );
     h.app.try_step().expect("layout parent page");
+    let page = h.state.active_page().unwrap();
+    let child = &page.child_pages[0];
+    super::text_rect(&h, &format!("{} 条反向链接", child.backlink_count));
+    super::text_rect(&h, "子层级页面 · 1");
+    super::snapshot(&mut h, "child-pages");
 
     // 3. Create a child page through the page menu.
     super::click_tool(&mut h, "更多");
@@ -749,4 +749,54 @@ fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
     let tmp_dir = h.tmp_dir.clone();
     drop(h);
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn sidebar_and_journal_distinguish_blank_pages_from_backlinks_and_saved_content() {
+    use su_core::model::today_page_name;
+    use su_core::storage::SuStorage;
+
+    let h = HeadlessHarness::new(false);
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let today = today_page_name();
+    db.save_document(&today, None, "", " \n\t").unwrap();
+    let (days, more) = db.load_journal_stream(14).unwrap();
+    h.state.apply_journal_stream(days, more, true);
+    assert!(!h.state.has_journal_content());
+
+    db.save_document("计划", None, "", &format!("[[{today}]] [[提醒]]"))
+        .unwrap();
+    db.ensure_page("待写", true).unwrap();
+    db.save_document("空白", None, "", " \n").unwrap();
+    let (days, more) = db.load_journal_stream(14).unwrap();
+    h.state.apply_journal_stream(days, more, true);
+    assert!(h.state.has_journal_content());
+
+    let refresh = |db: &SuStorage| {
+        h.state.apply_sidebar_data(
+            today_journal_day(),
+            Vec::new(),
+            db.list_all_pages().unwrap(),
+            Vec::new(),
+            Vec::new(),
+        );
+    };
+    refresh(&db);
+    let recent: Vec<_> = h
+        .state
+        .recent_pages()
+        .into_iter()
+        .map(|p| p.page_name)
+        .collect();
+    assert_eq!(recent, ["提醒", "计划"]);
+    assert_eq!(h.state.active_journal_page_count(), 1);
+
+    let start = chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+    for offset in 0..61 {
+        let date = start + chrono::Duration::days(offset);
+        db.save_document(&date.to_string(), None, "", "记录").unwrap();
+    }
+    db.ensure_page("2021-01-01", true).unwrap();
+    refresh(&db);
+    assert_eq!(h.state.active_journal_page_count(), 62);
 }

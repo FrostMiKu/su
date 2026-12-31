@@ -12,7 +12,7 @@ use crate::storage::{SuStorage, row_to_block};
 
 impl SuStorage {
     /// Export all pages as clean Markdown files (`journals/YYYY-MM-DD.md` and `pages/<name>.md`).
-    pub fn export_markdown(&self, output_dir: &Path) -> Result<(usize, usize), RefactorError> {
+    pub fn export_markdown(&self, output_dir: &Path) -> Result<usize, RefactorError> {
         let journals_dir = output_dir.join("journals");
         let pages_dir = output_dir.join("pages");
         fs::create_dir_all(&journals_dir)?;
@@ -50,11 +50,9 @@ impl SuStorage {
         let mut used_journal_stems: HashSet<String> = HashSet::new();
         let mut used_page_stems: HashSet<String> = HashSet::new();
         let mut file_count = 0usize;
-        let mut block_count = 0usize;
         for ((journal_day, page_name), page_blocks) in by_page {
             let mut md = format!("# {page_name}\n\n");
             for blk in &page_blocks {
-                block_count += 1;
                 if journal_day.is_some() {
                     md.push_str(&format!("## {}\n\n", format_time_hm(blk.created_at)));
                 }
@@ -81,13 +79,13 @@ impl SuStorage {
             file_count += 1;
         }
 
-        Ok((file_count, block_count))
+        Ok(file_count)
     }
 
     /// Seed a user-facing interactive tutorial workspace demonstrating `#TODO` project
     /// management, cross-date schedule reminders (past journal linking to today and today
     /// linking to a future date), aliases, sub-path pages, nested lists, and unlinked mentions.
-    pub fn seed_demo_data(&mut self) -> Result<usize, RefactorError> {
+    pub fn seed_demo_data(&mut self) -> Result<(), RefactorError> {
         let today = today_journal_day();
         let yesterday = shift_journal_day(today, -1);
         let three_days_ago = shift_journal_day(today, -3);
@@ -254,10 +252,8 @@ impl SuStorage {
             ),
         ];
 
-        let mut total_blocks = 0usize;
         for (page_name, ts, content) in &tutorial_blocks {
             self.create_block_with_ts(page_name, content, *ts)?;
-            total_blocks += 1;
         }
 
         if let Some(page) = self.find_page_by_name("快速上手")? {
@@ -270,7 +266,7 @@ impl SuStorage {
             self.update_page_meta(page.id, false, &["发布计划".to_string()])?;
         }
 
-        Ok(total_blocks)
+        Ok(())
     }
 }
 

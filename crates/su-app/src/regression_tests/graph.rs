@@ -42,8 +42,7 @@ fn open_graph(h: &mut HeadlessHarness) -> GraphCanvas {
 fn graph_zoom_pan_drag_and_open_page() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
     h.state.dismiss_toast();
     let graph = open_graph(&mut h);
@@ -158,8 +157,7 @@ fn graph_focus_and_search_show_direct_neighbors_only() {
 fn graph_layout_popover_preserves_view_and_consumes_outside_clicks() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
     h.state.dismiss_toast();
     h.app.render().unwrap();
@@ -201,8 +199,7 @@ fn graph_layout_popover_preserves_view_and_consumes_outside_clicks() {
 fn graph_controls_update_layout_and_filter_visible_pages() {
     let mut h = HeadlessHarness::new(true);
     assert!(
-        h.wait_until(Duration::from_secs(5), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(5), |h| h.state.has_journal_content())
     );
     h.create_block("独立页面", "正文");
     assert!(h.wait_until(Duration::from_secs(5), |h| h.state.all_pages_len() >= 10));

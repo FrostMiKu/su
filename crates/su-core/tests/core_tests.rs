@@ -128,12 +128,11 @@ fn global_rename_cascade_alias_protection_and_undo() {
     };
 
     let preview = storage.preview_refactor(&action).unwrap();
-    assert_eq!(preview.affected_blocks, 2);
     assert_eq!(preview.affected_occurrences, 4);
     assert_eq!(preview.affected_children, vec!["老王/项目".to_string()]);
 
     let res = storage.execute_refactor(&action).unwrap();
-    assert_eq!(res.affected_blocks, 2);
+    assert_eq!(res.affected_occurrences, preview.affected_occurrences);
 
     let updated_b1 = storage.get_block(b1.id).unwrap().unwrap();
     let updated_b2 = storage.get_block(b2.id).unwrap().unwrap();
@@ -301,14 +300,8 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
         {
-            if let CoreEvent::ExportCompleted {
-                file_count,
-                block_count,
-                ..
-            } = ev
-            {
+            if let CoreEvent::ExportCompleted { file_count, .. } = ev {
                 assert_eq!(file_count, 1);
-                assert_eq!(block_count, 1);
                 exported = true;
                 break;
             }
@@ -507,9 +500,8 @@ fn export_markdown_avoids_filename_collisions_and_preserves_display_order() {
     assert!(storage.move_block(b2.id, "排序页", Some(b1.id)).unwrap());
 
     let dir = tempfile::tempdir().unwrap();
-    let (file_count, block_count) = storage.export_markdown(dir.path()).unwrap();
+    let file_count = storage.export_markdown(dir.path()).unwrap();
     assert_eq!(file_count, 4);
-    assert_eq!(block_count, 6);
 
     let pages_dir = dir.path().join("pages");
     let exported_files: Vec<String> = std::fs::read_dir(&pages_dir)
@@ -569,7 +561,6 @@ fn rename_skips_alias_that_names_another_page_and_preview_matches_execute() {
     let preview = storage.preview_refactor(&action).unwrap();
     let res = storage.execute_refactor(&action).unwrap();
 
-    assert_eq!(preview.affected_blocks, res.affected_blocks);
     assert_eq!(preview.affected_occurrences, res.affected_occurrences);
     assert_eq!(
         storage.get_block(b_both.id).unwrap().unwrap().content,
@@ -604,9 +595,7 @@ fn rename_collision_preview_matches_applied_count_and_uses_updated_wording() {
     let preview = storage.preview_refactor(&action).unwrap();
     assert!(preview.is_collision);
     let res = storage.execute_refactor(&action).unwrap();
-    assert_eq!(preview.affected_blocks, res.affected_blocks);
     assert_eq!(preview.affected_occurrences, res.affected_occurrences);
-    assert_eq!(res.affected_blocks, 1);
     assert_eq!(res.affected_occurrences, 1);
 
     let target = storage.find_page_by_name("目标").unwrap().unwrap();

@@ -99,7 +99,7 @@ pub fn bridge_tick(
         state.set_toolbar_menu(None);
     }
     if route == Some(Route::AllPages) {
-        state.sync_directory_query();
+        state.sync_directory();
     }
     let mut active_scroll_alpha = 0u8;
     let is_doc_route = route.is_none() || matches!(route, Some(Route::Page(_)));
@@ -369,7 +369,6 @@ pub(crate) fn apply_core_event(
             day_pages,
             all_pages,
             on_this_day,
-            active_days,
             recent_refactors,
         } => {
             state.apply_sidebar_data(
@@ -377,7 +376,6 @@ pub(crate) fn apply_core_event(
                 day_pages,
                 all_pages,
                 on_this_day,
-                active_days,
                 recent_refactors,
             );
         }
@@ -423,22 +421,18 @@ pub(crate) fn apply_core_event(
         CoreEvent::ExportCompleted {
             output_dir,
             file_count,
-            block_count,
         } => {
             state.show_toast(
                 ToastTone::Success,
-                format!(
-                    "已导出 {file_count} 个页面共 {block_count} 条笔记块至 {}",
-                    output_dir.display()
-                ),
+                format!("已导出 {file_count} 个页面至 {}", output_dir.display()),
                 None,
                 5000,
             );
         }
-        CoreEvent::DemoDataSeeded { block_count } => {
+        CoreEvent::DemoDataSeeded => {
             state.show_toast(
                 ToastTone::Info,
-                format!("已载入 {block_count} 条入门示例"),
+                "已载入入门示例".to_string(),
                 None,
                 3500,
             );
@@ -446,7 +440,6 @@ pub(crate) fn apply_core_event(
         CoreEvent::PageDeleted {
             page_id,
             page_name,
-            deleted_blocks,
             unwrapped_links,
         } => {
             editor.forget(Some(&page_name));
@@ -471,20 +464,14 @@ pub(crate) fn apply_core_event(
                     page_name: current_page,
                 });
             }
-            let detail = match (deleted_blocks, unwrapped_links) {
-                (0, 0) => format!("已删除页面「{page_name}」"),
-                (b, 0) => format!("已删除页面「{page_name}」（共移除 {b} 条正文）"),
-                (0, l) => format!("已删除页面「{page_name}」（已将 {l} 处引用转为普通文字）"),
-                (b, l) => {
-                    format!("已删除页面「{page_name}」（移除 {b} 条正文，{l} 处引用转为普通文字）")
-                }
+            let detail = if unwrapped_links > 0 {
+                format!("已删除页面「{page_name}」（已将 {unwrapped_links} 处引用转为普通文字）")
+            } else {
+                format!("已删除页面「{page_name}」")
             };
             state.show_toast(ToastTone::Success, detail, None, 4000);
         }
-        CoreEvent::AllDataCleared {
-            deleted_pages,
-            deleted_blocks,
-        } => {
+        CoreEvent::AllDataCleared { deleted_pages } => {
             editor.exit_inline_edit();
             suggest.close();
             editor.forget(None);
@@ -494,9 +481,7 @@ pub(crate) fn apply_core_event(
             }
             state.show_toast(
                 ToastTone::Success,
-                format!(
-                    "已清空 {deleted_pages} 个页面与 {deleted_blocks} 条笔记，现在可以正式开始记录"
-                ),
+                format!("已清空 {deleted_pages} 个页面"),
                 None,
                 4000,
             );

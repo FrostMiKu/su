@@ -55,7 +55,7 @@ pub fn journal_page(
                 if ${
                     let days = state.journal_days();
                     !days.is_empty()
-                        && state.total_journal_blocks() == 0
+                        && !state.has_journal_content()
                         && editor.focused_editor_entity().is_none()
                 } {
                     Column (

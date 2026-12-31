@@ -152,28 +152,21 @@ pub(crate) fn resolve_or_create_page(
     Ok(tx.last_insert_rowid())
 }
 
-/// Remove implicit pages (`is_explicit = 0`) that have zero own blocks and zero incoming backlinks.
+/// Protect every saved record, including whitespace the editor preserves.
 pub(crate) fn cleanup_implicit_orphans(
     tx: &Transaction<'_>,
     candidate_ids: &[i64],
 ) -> rusqlite::Result<()> {
-    for &page_id in candidate_ids {
-        let link_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM block_links WHERE target_page_id = ?1",
-            params![page_id],
-            |r| r.get(0),
-        )?;
-        let own_blocks: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM blocks WHERE page_id = ?1",
-            params![page_id],
-            |r| r.get(0),
-        )?;
-        if link_count == 0 && own_blocks == 0 {
-            tx.execute(
-                "DELETE FROM pages WHERE id = ?1 AND is_explicit = 0",
-                params![page_id],
-            )?;
-        }
+    if candidate_ids.is_empty() {
+        return Ok(());
+    }
+    let mut delete = tx.prepare_cached(
+        "DELETE FROM pages WHERE id = ?1 AND is_explicit = 0
+           AND NOT EXISTS (SELECT 1 FROM blocks WHERE page_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM block_links WHERE target_page_id = ?1)",
+    )?;
+    for id in candidate_ids {
+        delete.execute([id])?;
     }
     Ok(())
 }

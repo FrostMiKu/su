@@ -55,8 +55,6 @@ pub(super) struct RefactorSnapshot {
     pub pages: Vec<PageSnapshot>,
     pub touched_page_ids: Vec<i64>,
     #[serde(default)]
-    pub created_page_ids: Vec<i64>,
-    #[serde(default)]
     pub added_aliases: Vec<(i64, String)>,
     #[serde(default)]
     pub moved_aliases: Vec<MovedAlias>,

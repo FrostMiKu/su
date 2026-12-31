@@ -10,10 +10,6 @@ use su_core::model::{CoreCmd, CoreEvent, today_page_name};
 use su_core::parser::page_source;
 use su_core::storage::SuStorage;
 
-fn journal(h: &HeadlessHarness) -> String {
-    page_source(&h.state.journal_days()[0].blocks)
-}
-
 fn document(source: &str) -> Document {
     Document::new(
         DocumentKey {
@@ -35,12 +31,11 @@ fn consecutive_input_after_return_stays_in_one_editor_and_saves_both_paragraphs(
     assert_eq!(h.editor.edit_draft_text(), next);
     assert_eq!(h.app.focused(), node);
     h.app.advance_ms(500);
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h) == next));
-    assert_eq!(h.state.total_journal_blocks(), 2);
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source() == next));
     assert_eq!(h.app.focused(), node);
     h.key(PhysicalKey::Backspace, Default::default());
     h.key(PhysicalKey::Escape, Default::default());
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h)
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source()
         == "开始\n\n第一句第二结尾"));
 }
 
@@ -55,7 +50,7 @@ fn quit_while_sqlite_is_busy_flushes_both_outstanding_revisions() {
         h.app.advance_ms(100);
         h.app.try_step().unwrap();
     }
-    assert_eq!(journal(&h), "开头");
+    assert_eq!(h.today_source(), "开头");
     h.app.send_input(TextCommitted::new("第二句").into());
     h.app.send_input(InputEvent::Quit);
     let _ = h.app.try_step();
@@ -99,11 +94,10 @@ fn stale_save_receipts_and_reload_keep_the_latest_selection_and_draft() {
 fn failed_save_preserves_text_and_retries_on_blur_without_spinning() {
     let (mut h, commands, worker) = HeadlessHarness::new_with_cmd_proxy(true);
     assert!(
-        h.wait_until(Duration::from_secs(4), |h| h.state.total_journal_blocks()
-            > 0)
+        h.wait_until(Duration::from_secs(4), |h| h.state.has_journal_content())
     );
     let page = h.state.journal_days()[0].page.name.clone();
-    let before = journal(&h);
+    let before = h.today_source();
     h.focus_page(&page, 0);
     h.type_text("补充");
     for _ in 0..6 {
@@ -138,7 +132,7 @@ fn failed_save_preserves_text_and_retries_on_blur_without_spinning() {
         .find(|cmd| matches!(cmd,CoreCmd::SaveDocument{sequence,..} if *sequence!=first))
         .unwrap();
     worker.send(retry).unwrap();
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h)
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source()
         == format!("补充{before}")));
 }
 
@@ -147,7 +141,7 @@ fn undo_after_an_acknowledged_save_restores_the_prior_page_in_sqlite() {
     let mut h = HeadlessHarness::editing("甲", 3);
     h.type_text("乙");
     h.app.advance_ms(500);
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h) == "甲乙"));
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source() == "甲乙"));
     h.key(
         PhysicalKey::KeyZ,
         KeyModifiers {
@@ -157,7 +151,7 @@ fn undo_after_an_acknowledged_save_restores_the_prior_page_in_sqlite() {
     );
     assert_eq!(h.editor.edit_draft_text(), "甲");
     h.app.advance_ms(500);
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h) == "甲"));
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source() == "甲"));
 }
 
 #[test]
@@ -215,7 +209,7 @@ fn dragging_a_grip_moves_the_whole_list_and_saves_new_order() {
     let moved = "末段\n\n- 第一项\n- 第二项";
     assert_eq!(h.editor.edit_draft_text(), moved);
     h.app.advance_ms(500);
-    assert!(h.wait_until(Duration::from_secs(4), |h| journal(h) == moved));
+    assert!(h.wait_until(Duration::from_secs(4), |h| h.today_source() == moved));
 }
 
 #[test]
@@ -245,10 +239,9 @@ fn dragging_across_journal_days_includes_recent_typing() {
         .unwrap()
         .to_string();
     h.create_block(&earlier, "早先的笔记");
-    assert!(
-        h.wait_until(Duration::from_secs(4), |h| h.state.total_journal_blocks()
-            == 2)
-    );
+    assert!(h.wait_until(Duration::from_secs(4), |h| {
+        h.state.journal_days().iter().any(|day| day.page.name == earlier)
+    }));
     for _ in 0..4 {
         h.app.try_step().unwrap();
     }

@@ -153,7 +153,6 @@ impl SuStorage {
             blocks: block_snapshots,
             pages: page_snapshots.clone(),
             touched_page_ids: page_snapshots.iter().map(|p| p.id).collect(),
-            created_page_ids: Vec::new(),
             added_aliases,
             moved_aliases,
         };
@@ -196,7 +195,6 @@ impl SuStorage {
         Ok(RefactorResult {
             log_id,
             summary,
-            affected_blocks: patched_blocks.len(),
             affected_occurrences,
             renamed_from: Some(plan.root.name),
             renamed_to: Some(plan.new_name),
@@ -255,7 +253,6 @@ impl SuStorage {
             blocks: block_snapshots,
             pages: vec![plan.src.clone(), dst_snap],
             touched_page_ids: vec![plan.src.id, plan.dst.id],
-            created_page_ids: Vec::new(),
             added_aliases,
             moved_aliases,
         };
@@ -273,7 +270,6 @@ impl SuStorage {
         Ok(RefactorResult {
             log_id,
             summary,
-            affected_blocks: patched_blocks.len(),
             affected_occurrences,
             renamed_from: Some(plan.src.name),
             renamed_to: Some(plan.dst.name),
@@ -302,7 +298,6 @@ impl SuStorage {
             blocks: block_snapshots,
             pages: vec![page_snap],
             touched_page_ids: vec![plan.page.id],
-            created_page_ids: Vec::new(),
             added_aliases: Vec::new(),
             moved_aliases: Vec::new(),
         };
@@ -318,7 +313,6 @@ impl SuStorage {
         Ok(RefactorResult {
             log_id,
             summary,
-            affected_blocks: patched_blocks.len(),
             affected_occurrences,
             renamed_from: None,
             renamed_to: None,
