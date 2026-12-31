@@ -1,3 +1,4 @@
+pub mod graph;
 pub mod journal;
 pub mod overlays;
 pub mod page;
@@ -16,6 +17,7 @@ use crate::bridge::{CoreBus, navigate_back, navigate_home, open_workspace_route}
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
+use crate::views::graph::graph_page;
 use crate::views::journal::journal_page;
 use crate::views::overlays::{
     danger_confirm_modal, page_context_menu_popover, refactor_modal_card, suggest_popover_card,
@@ -213,6 +215,9 @@ fn create_route_page(
         Route::AllPages => {
             ui! { all_pages_page(bus, state, editor, suggest, prefs, nav) }
         }
+        Route::Graph => {
+            ui! { graph_page(bus, state, editor, suggest, nav) }
+        }
         Route::Settings => {
             ui! { settings_page(bus, state, prefs) }
         }
@@ -282,10 +287,8 @@ fn canvas_top_strip(
                     text: ${
                         match nav.top() {
                             None => "日记".to_string(),
-                            Some(Route::Search) => "搜索".to_string(),
-                            Some(Route::AllPages) => "全部页面".to_string(),
-                            Some(Route::Settings) => "设置".to_string(),
                             Some(Route::Page(name)) => format!("页面 / {name}"),
+                            Some(route) => route.title().to_string(),
                         }
                     },
                     font_size: 12,

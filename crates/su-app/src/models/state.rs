@@ -1,10 +1,12 @@
+use std::rc::Rc;
+
 use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use mirui::ui::widgets::recipes::{PickerFilter, ToastTone};
 use su_core::model::{
-    Block, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction, RefactorLogEntry,
+    Block, DaySummary, JournalPageBundle, Page, PageGraph, PageViewData, RefactorAction, RefactorLogEntry,
     RefactorPreview, SearchHit, UnlinkedMention, parse_journal_day_name, today_journal_day,
     today_page_name,
 };
@@ -16,6 +18,15 @@ use crate::models::items::{
 };
 
 const MAX_RECENT_PAGES: usize = 8;
+
+#[derive(Clone, Default)]
+pub enum GraphStatus {
+    #[default]
+    Idle,
+    Loading,
+    Ready(Rc<PageGraph>),
+    Failed,
+}
 
 /// Unified application state across the Journal stream, standalone Pages, Sidebar, Search, and Refactors.
 #[model]
@@ -42,6 +53,9 @@ pub struct AppState {
     pub unlinked_mentions_page: Option<String>,
     #[observe]
     pub unlinked_mentions: Vec<UnlinkedMention>,
+
+    graph: GraphStatus,
+    pub graph_query: model!(owned TextDocument),
 
     pub search_hits: model!(owned ModelList<SearchHitItem>),
     #[observe]
@@ -116,6 +130,9 @@ impl Default for AppState {
         let mut search_query = TextDocument::new();
         let _ = search_query.set_capacity(512);
         search_query.enable_history(HistoryLimits::EDITOR_DEFAULT);
+        let mut graph_query = TextDocument::new();
+        let _ = graph_query.set_capacity(256);
+        graph_query.enable_history(HistoryLimits::EDITOR_DEFAULT);
         let mut new_page_input = TextDocument::new();
         let _ = new_page_input.set_capacity(256);
         new_page_input.enable_history(HistoryLimits::EDITOR_DEFAULT);
@@ -144,6 +161,8 @@ impl Default for AppState {
             unlinked_mentions_open: false,
             unlinked_mentions_page: None,
             unlinked_mentions: Vec::new(),
+            graph: GraphStatus::Idle,
+            graph_query: graph_query.into(),
             search_hits: ModelList::new().into(),
             search_hits_len: 0,
             search_query: search_query.into(),
@@ -189,6 +208,14 @@ impl Default for AppState {
 
 #[model]
 impl AppState {
+    pub fn graph(&self) -> GraphStatus {
+        self.graph.clone()
+    }
+
+    pub fn set_graph(&mut self, status: GraphStatus) {
+        self.graph = status;
+    }
+
     pub fn apply_journal_stream(
         &mut self,
         days: Vec<JournalPageBundle>,
@@ -480,6 +507,7 @@ impl AppState {
         active_days: Vec<DaySummary>,
         recent_refactors: Vec<RefactorLogEntry>,
     ) {
+        self.graph = GraphStatus::Idle;
         self.focus_day = focus_day;
         self.recent_refactors = recent_refactors;
 

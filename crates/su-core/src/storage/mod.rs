@@ -1,5 +1,6 @@
 mod document;
 mod export;
+mod graph;
 mod journal_queries;
 mod links;
 mod page_queries;

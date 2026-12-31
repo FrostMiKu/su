@@ -14,7 +14,7 @@ use crate::views::styles::{
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Logseq-inspired calm vertical left navigation rail:
-/// Workspace header with collapse control, flat core navigation (`日记`, `搜索`, `全部页面`),
+/// Workspace header with collapse control, flat core navigation,
 /// a single scrollable body with collapsible `置顶页面` and `最近访问` sections,
 /// and a quiet bottom utility bar for Settings and quick theme switching.
 #[compose]
@@ -78,7 +78,7 @@ pub fn sidebar_panel(
                 }
             }
 
-            // 2. Flat Core Navigation (Journals, Search, All Pages)
+            // 2. Flat Core Navigation
             Column (width: Dimension::FULL, gap: 2, shrink: 0) [PointerFocus::Preserve] {
                 Button (
                     style: SIDEBAR_NAV_BTN,
@@ -122,103 +122,18 @@ pub fn sidebar_panel(
                     }
                 }
 
-                Button (
-                    style: SIDEBAR_NAV_BTN,
-                    size: ButtonSize::Custom,
-                    normal_color: ${
-                        if matches!(nav.top(), Some(Route::Search)) {
-                            tokens::NAV_ACTIVE
-                        } else {
-                            tokens::SIDEBAR
-                        }
-                    }
-                ) on Tap {
-                    open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
-                } {
-                    Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
-                        LucideIcon (
-                            frame: 15,
-                            shrink: 0,
-                            icon: Lucide::Search,
-                            color: ${
-                                if matches!(nav.top(), Some(Route::Search)) {
-                                    ThemedColor::from(ColorToken::Primary)
-                                } else {
-                                    ThemedColor::from(ColorToken::OnSurfaceVariant)
-                                }
-                            }
-                        )
-                        Text (
-                            "搜索",
-                            grow: 1,
-                            font_size: 13,
-                            text_color: ${
-                                if matches!(nav.top(), Some(Route::Search)) {
-                                    ColorToken::Primary
-                                } else {
-                                    ColorToken::OnSurface
-                                }
-                            },
-                            paragraph: ParagraphStyle::label_start()
-                        )
-                        Text (
-                            search_shortcut_label(),
-                            font: FontToken::Mono,
-                            font_size: 10,
-                            text_color: tokens::TEXT_FAINT,
-                            paragraph: ParagraphStyle::label_end()
-                        )
-                    }
-                }
-
-                Button (
-                    style: SIDEBAR_NAV_BTN,
-                    size: ButtonSize::Custom,
-                    normal_color: ${
-                        if matches!(nav.top(), Some(Route::AllPages)) {
-                            tokens::NAV_ACTIVE
-                        } else {
-                            tokens::SIDEBAR
-                        }
-                    }
-                ) on Tap {
-                    open_workspace_route(&bus, &nav, &editor, &suggest, Route::AllPages);
-                } {
-                    Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
-                        LucideIcon (
-                            frame: 15,
-                            shrink: 0,
-                            icon: Lucide::Files,
-                            color: ${
-                                if matches!(nav.top(), Some(Route::AllPages)) {
-                                    ThemedColor::from(ColorToken::Primary)
-                                } else {
-                                    ThemedColor::from(ColorToken::OnSurfaceVariant)
-                                }
-                            }
-                        )
-                        Text (
-                            "全部页面",
-                            grow: 1,
-                            font_size: 13,
-                            text_color: ${
-                                if matches!(nav.top(), Some(Route::AllPages)) {
-                                    ColorToken::Primary
-                                } else {
-                                    ColorToken::OnSurface
-                                }
-                            },
-                            paragraph: ParagraphStyle::label_start()
-                        )
-                        Text (
-                            text: ${ format!("{}", state.all_pages_len()) },
-                            font: FontToken::Mono,
-                            font_size: 11,
-                            text_color: tokens::TEXT_FAINT,
-                            paragraph: ParagraphStyle::label_end()
-                        )
-                    }
-                }
+                workspace_button(
+                    bus.clone(), state.clone(), editor.clone(), suggest.clone(), nav.clone(),
+                    &Route::Search, Lucide::Search,
+                )
+                workspace_button(
+                    bus.clone(), state.clone(), editor.clone(), suggest.clone(), nav.clone(),
+                    &Route::Graph, Lucide::Share2,
+                )
+                workspace_button(
+                    bus.clone(), state.clone(), editor.clone(), suggest.clone(), nav.clone(),
+                    &Route::AllPages, Lucide::Files,
+                )
             }
 
             Divider (color: tokens::HAIRLINE)
@@ -335,6 +250,79 @@ pub fn sidebar_panel(
                                 ThemedColor::from(ColorToken::OnSurfaceVariant)
                             }
                         }
+                    )
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn workspace_button(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    nav: model!(NavigationPath<Route>),
+    route: &'static Route,
+    icon: Lucide,
+) -> Entity {
+    ui! {
+        Button (
+            style: SIDEBAR_NAV_BTN,
+            size: ButtonSize::Custom,
+            normal_color: ${
+                if nav.top().as_ref() == Some(route) {
+                    tokens::NAV_ACTIVE
+                } else {
+                    tokens::SIDEBAR
+                }
+            }
+        ) on Tap {
+            open_workspace_route(&bus, &nav, &editor, &suggest, route.clone());
+        } {
+            Row (width: Dimension::FULL, gap: 9, align: AlignItems::Center) {
+                LucideIcon (
+                    frame: 15,
+                    shrink: 0,
+                    icon: icon,
+                    color: ${
+                        if nav.top().as_ref() == Some(route) {
+                            ThemedColor::from(ColorToken::Primary)
+                        } else {
+                            ThemedColor::from(ColorToken::OnSurfaceVariant)
+                        }
+                    }
+                )
+                Text (
+                    route.title(),
+                    grow: 1,
+                    font_size: 13,
+                    text_color: ${
+                        if nav.top().as_ref() == Some(route) {
+                            ColorToken::Primary
+                        } else {
+                            ColorToken::OnSurface
+                        }
+                    },
+                    paragraph: ParagraphStyle::label_start()
+                )
+                if *route == Route::AllPages {
+                    Text (
+                        text: ${ state.all_pages_len().to_string() },
+                        font: FontToken::Mono,
+                        font_size: 11,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_end()
+                    )
+                }
+                if *route == Route::Search {
+                    Text (
+                        search_shortcut_label(),
+                        font: FontToken::Mono,
+                        font_size: 10,
+                        text_color: tokens::TEXT_FAINT,
+                        paragraph: ParagraphStyle::label_end()
                     )
                 }
             }

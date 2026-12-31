@@ -66,14 +66,25 @@ pub enum Route {
     Page(String),
     Search,
     AllPages,
+    Graph,
     Settings,
 }
 
 impl Route {
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Page(name) => name,
+            Self::Search => "搜索",
+            Self::AllPages => "全部页面",
+            Self::Graph => "关系图谱",
+            Self::Settings => "设置",
+        }
+    }
+
     pub fn page_name(&self) -> Option<&str> {
         match self {
             Self::Page(name) => Some(name.as_str()),
-            Self::Search | Self::AllPages | Self::Settings => None,
+            Self::Search | Self::AllPages | Self::Graph | Self::Settings => None,
         }
     }
 }

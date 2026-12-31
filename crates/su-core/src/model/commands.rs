@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Block, DaySummary, JournalPageBundle, Page, PageViewData, SearchHit, SuggestItem, SuggestMode,
+    Block, DaySummary, JournalPageBundle, Page, PageGraph, PageViewData, SearchHit, SuggestItem, SuggestMode,
     UnlinkedMention,
 };
 
@@ -183,6 +183,7 @@ pub enum CoreCmd {
         query: String,
         limit: usize,
     },
+    LoadGraph,
     LoadSidebarData {
         focus_day: i32,
     },
@@ -264,6 +265,7 @@ pub enum CoreEvent {
         query: String,
         hits: Vec<SearchHit>,
     },
+    GraphLoaded(Result<PageGraph, String>),
     SidebarDataLoaded {
         focus_day: i32,
         day_pages: Vec<Page>,

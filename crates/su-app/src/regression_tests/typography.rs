@@ -3,10 +3,9 @@ use mirui::input::event::scroll::ScrollOffset;
 use mirui::prelude::*;
 use mirui::render::font::{FontFaceId, FontManager};
 use mirui::surface::InputEvent;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::popover::Popover;
 
-use super::{HeadlessHarness, TEST_H, TEST_W, mouse_click};
+use super::{HeadlessHarness, TEST_H, TEST_W, mouse_click, text_rect, text_rects};
 use crate::bridge::open_workspace_route;
 use crate::fonts::{FontChoice, FontRole, system_font_families};
 use crate::models::{MAX_BODY_FONT_SIZE, Route, UiPrefs};
@@ -41,20 +40,6 @@ fn appearance() -> HeadlessHarness {
     });
     render(&mut h);
     h
-}
-
-fn text_rects(h: &HeadlessHarness, value: &str) -> Vec<Rect> {
-    let mut rects: Vec<_> = h.app.world.query::<Text>().iter()
-        .filter(|(_, text)| text.resolve(None).as_ref() == value)
-        .filter_map(|(entity, _)| h.app.rect_of(entity))
-        .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
-        .collect();
-    rects.sort_by_key(|r| r.y);
-    rects
-}
-
-fn text_rect(h: &HeadlessHarness, value: &str) -> Rect {
-    text_rects(h, value).into_iter().next().unwrap_or_else(|| panic!("missing {value}"))
 }
 
 fn scroll_y(h: &HeadlessHarness) -> Fixed {

@@ -34,6 +34,14 @@ use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights
 use crate::widgets::block_editor::{block_preview_render, page_editor_render};
 use crate::widgets::lucide::lucide_icon_render;
 
+fn register_widgets<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    app.with_widget(rich_paragraph_render::view());
+    app.with_widget(lucide_icon_render::view());
+    app.with_widget(page_editor_render::view());
+    app.with_widget(block_preview_render::view());
+    app.with_widget(views::graph::graph_render::view());
+}
+
 fn resolve_data_dir() -> PathBuf {
     if let Some(dirs) = ProjectDirs::from("com", "frostmiku", "Su") {
         let dir = dirs.data_local_dir().to_path_buf();
@@ -112,10 +120,7 @@ fn main() -> Result<(), SoftbufferError> {
                 .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
                 .fonts(font_manager)
                 .build();
-            app.with_widget(rich_paragraph_render::view());
-            app.with_widget(lucide_icon_render::view());
-            app.with_widget(page_editor_render::view());
-            app.with_widget(block_preview_render::view());
+            crate::register_widgets(&mut app);
             app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
             app.add_plugin(build_keymap_plugin());
 
@@ -311,10 +316,7 @@ mod tests {
             .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
             .fonts(build_font_manager())
             .build();
-        app.with_widget(rich_paragraph_render::view());
-        app.with_widget(lucide_icon_render::view());
-        app.with_widget(page_editor_render::view());
-        app.with_widget(block_preview_render::view());
+        crate::register_widgets(&mut app);
 
         app.add_resource(WorkerResource { handle: worker });
         app.add_resource(crate::bridge::AppliedFonts::default());

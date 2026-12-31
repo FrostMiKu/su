@@ -158,6 +158,29 @@ pub struct Page {
     pub backlink_count: usize,
 }
 
+/// A consistent snapshot of the undirected page graph, including isolated pages.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageGraph {
+    pub pages: Vec<GraphPage>,
+    pub links: Vec<GraphLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphPage {
+    pub id: i64,
+    pub name: String,
+    pub is_journal: bool,
+    pub is_explicit: bool,
+}
+
+/// References in either direction contribute to the weight of a single link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphLink {
+    pub a: i64,
+    pub b: i64,
+    pub references: usize,
+}
+
 /// A single Markdown note Block belonging to a `Page`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {

@@ -19,7 +19,7 @@ pub use prefs::DEFAULT_BODY_FONT_SIZE;
 pub use prefs::{
     JOURNAL_DAYS_PRESETS, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs, UiPrefsHandle,
 };
-pub use state::{AppState, AppStateHandle};
+pub use state::{AppState, AppStateHandle, GraphStatus};
 pub use trigger::{completion_replace_end, detect_trigger, format_completion};
 
 use mirui::core::model::BindType;

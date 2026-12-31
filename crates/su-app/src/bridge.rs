@@ -12,7 +12,7 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::fonts::{FontChoice, FontHost, FontRole};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, GraphStatus, LinkSuggest, LinkSuggestRef,
     NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end, detect_trigger,
     format_completion,
 };
@@ -87,6 +87,16 @@ pub fn bridge_tick(
         apply_core_event(event, bus, state, editor, suggest, nav);
     }
     state.sync_active_page_with_route(expected_page_name(nav).as_deref());
+
+    // Read after queued edits, only when the graph is visible and its index is stale.
+    match (nav.top(), state.graph()) {
+        (Some(Route::Graph), GraphStatus::Idle) => {
+            state.set_graph(GraphStatus::Loading);
+            bus.send(CoreCmd::LoadGraph);
+        }
+        (Some(Route::Graph), _) | (_, GraphStatus::Idle) => {}
+        _ => state.set_graph(GraphStatus::Idle),
+    }
 
     // Sync theme and the selected fonts with persisted preferences
     let want_id = if prefs.dark_mode() {
@@ -307,6 +317,13 @@ pub(crate) fn apply_core_event(
         } => {
             state.apply_search_results(request_id, hits);
         }
+        CoreEvent::GraphLoaded(result) => match result {
+            Ok(graph) => state.set_graph(GraphStatus::Ready(graph.into())),
+            Err(message) => {
+                eprintln!("Loading page graph failed: {message}");
+                state.set_graph(GraphStatus::Failed);
+            }
+        },
         CoreEvent::SidebarDataLoaded {
             focus_day,
             day_pages,
@@ -511,7 +528,7 @@ pub fn on_keymap(
     }
 }
 
-/// Navigate to a top-level workspace tool route (`Search`, `AllPages`, `Settings`),
+/// Navigate to a top-level workspace tool route,
 /// replacing another active tool route so sidebar switching keeps the stack clean.
 pub fn open_workspace_route(
     bus: &CoreBusRef,
@@ -526,7 +543,7 @@ pub fn open_workspace_route(
     flush_and_exit_editor(bus, editor, suggest);
     if matches!(
         nav.top(),
-        Some(Route::Search | Route::AllPages | Route::Settings)
+        Some(Route::Search | Route::AllPages | Route::Graph | Route::Settings)
     ) {
         let _ = nav.pop();
     }

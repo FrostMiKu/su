@@ -446,6 +446,10 @@ fn handle_cmd(
             }
             Err(e) => send_err(event_tx, e),
         },
+        CoreCmd::LoadGraph => {
+            let graph = storage.load_graph().map_err(|e| e.to_string());
+            let _ = event_tx.send(CoreEvent::GraphLoaded(graph));
+        }
         CoreCmd::LoadSidebarData { focus_day } => {
             emit_sidebar(storage, focus_day, event_tx);
         }

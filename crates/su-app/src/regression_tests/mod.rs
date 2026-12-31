@@ -2,6 +2,7 @@ mod autocomplete;
 mod block_boundaries;
 mod block_click;
 mod code_blocks;
+mod graph;
 mod highlighting;
 mod markdown_blocks;
 mod rework;
@@ -22,7 +23,7 @@ use mirui::input::event::lifecycle::Quit;
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::ui::widgets::Button;
+use mirui::ui::widgets::{Button, Text};
 use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{Block, CoreCmd, Page, PageViewData, SuggestItem, SuggestMode, now_millis};
 use su_core::storage::SuStorage;
@@ -40,10 +41,8 @@ use crate::models::{
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
-use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
+use crate::views::rich_text::sync_rich_paragraph_heights;
 use crate::widgets::block_editor::PageEditor;
-use crate::widgets::block_editor::{block_preview_render, page_editor_render};
-use crate::widgets::lucide::lucide_icon_render;
 
 const TEST_W: usize = 1600;
 const TEST_H: usize = 1120;
@@ -175,10 +174,7 @@ impl HeadlessHarness {
             .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
             .fonts(build_font_manager())
             .build();
-        app.with_widget(rich_paragraph_render::view());
-        app.with_widget(lucide_icon_render::view());
-        app.with_widget(page_editor_render::view());
-        app.with_widget(block_preview_render::view());
+        crate::register_widgets(&mut app);
         app.add_plugin(
             KeyboardFocusPlugin::new().with_arrows(mirui::app::plugins::ArrowFocus::Fallback),
         );
@@ -392,6 +388,20 @@ impl HeadlessHarness {
         }
         pred(self)
     }
+}
+
+fn text_rects(h: &HeadlessHarness, value: &str) -> Vec<Rect> {
+    let mut rects: Vec<_> = h.app.world.query::<Text>().iter()
+        .filter(|(_, text)| text.resolve(None).as_ref() == value)
+        .filter_map(|(entity, _)| h.app.rect_of(entity))
+        .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        .collect();
+    rects.sort_by_key(|r| r.y);
+    rects
+}
+
+fn text_rect(h: &HeadlessHarness, value: &str) -> Rect {
+    text_rects(h, value).into_iter().next().unwrap_or_else(|| panic!("missing {value}"))
 }
 
 fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {

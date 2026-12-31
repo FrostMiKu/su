@@ -12,12 +12,14 @@ pub enum Lucide {
     PanelLeft,
     Calendar,
     Files,
+    Share2,
     FileText,
     Undo2,
     ArrowLeft,
     ArrowUp,
     ArrowDown,
     Plus,
+    Minus,
     Trash2,
     X,
     Check,
@@ -66,6 +68,18 @@ impl Lucide {
                     line(&mut p, 16.0, 2.0, 16.0, 6.0);
                     add_rounded_rect(&mut p, 3.0, 4.0, 18.0, 18.0, 2.0);
                     line(&mut p, 3.0, 10.0, 21.0, 10.0);
+                    p
+                })
+            }
+            Self::Share2 => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for (x, y) in [(18., 5.), (6., 12.), (18., 19.)] {
+                        add_circle(&mut p, x, y, 3.);
+                    }
+                    line(&mut p, 8.6, 10.5, 15.4, 6.5);
+                    line(&mut p, 8.6, 13.5, 15.4, 17.5);
                     p
                 })
             }
@@ -141,6 +155,14 @@ impl Lucide {
                     let mut p = Path::new();
                     line(&mut p, 12.0, 5.0, 12.0, 19.0);
                     polyline(&mut p, &[(19.0, 12.0), (12.0, 19.0), (5.0, 12.0)]);
+                    p
+                })
+            }
+            Self::Minus => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    line(&mut p, 5., 12., 19., 12.);
                     p
                 })
             }
