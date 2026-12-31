@@ -26,7 +26,11 @@ pub enum Lucide {
     Copy,
     Star,
     GripVertical,
-    Home,
+    ChevronLeft,
+    Ellipsis,
+    ListFilter,
+    SlidersHorizontal,
+    StarFilled,
     Download,
     Moon,
     Sun,
@@ -256,28 +260,47 @@ impl Lucide {
                     p
                 })
             }
-            Self::Home => {
+            Self::ChevronLeft => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
                     let mut p = Path::new();
-                    polyline(
-                        &mut p,
-                        &[
-                            (3.0, 10.0),
-                            (12.0, 3.0),
-                            (21.0, 10.0),
-                            (21.0, 20.0),
-                            (3.0, 20.0),
-                            (3.0, 10.0),
-                        ],
-                    );
-                    polyline(
-                        &mut p,
-                        &[(9.0, 20.0), (9.0, 13.0), (15.0, 13.0), (15.0, 20.0)],
-                    );
+                    polyline(&mut p, &[(15., 5.), (8., 12.), (15., 19.)]);
                     p
                 })
             }
+            Self::Ellipsis => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for x in [5., 12., 19.] {
+                        add_circle(&mut p, x, 12., 1.);
+                    }
+                    p
+                })
+            }
+            Self::ListFilter => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for (x, y) in [(3., 6.), (6., 12.), (10., 18.)] {
+                        line(&mut p, x, y, 24. - x, y);
+                    }
+                    p
+                })
+            }
+            Self::SlidersHorizontal => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for (x, y) in [(15., 5.), (8., 12.), (15., 19.)] {
+                        line(&mut p, 2., y, x - 2., y);
+                        add_circle(&mut p, x, y, 2.);
+                        line(&mut p, x + 2., y, 22., y);
+                    }
+                    p
+                })
+            }
+            Self::StarFilled => Self::Star.path(),
             Self::Download => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
@@ -461,6 +484,15 @@ pub fn lucide_icon_render(comp: component!(), theme: res!(Theme), paint: paint!(
     let stroke_paint = Paint::Color(color);
     let logical_stroke = (comp.stroke_width * scale).max(Fixed::from_f32(1.05));
 
+    if comp.icon == Lucide::StarFilled {
+        paint.draw(&DrawCommand::FillPath {
+            path: comp.icon.path(),
+            transform,
+            paint: &stroke_paint,
+            opa: 255,
+            fill_rule: mirui::render::raster::FillRule::NonZero,
+        });
+    }
     paint.draw(&DrawCommand::StrokePath {
         path: comp.icon.path(),
         transform,

@@ -457,6 +457,22 @@ impl SuStorage {
         Ok(scored.into_iter().map(|(_, item)| item).collect())
     }
 
+    /// A parent with only child pages becomes an explicit page on its first pin.
+    pub fn toggle_page_pin(&mut self, page_name: &str) -> Result<(), RefactorError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = super::resolve_or_create_page(
+            &tx, page_name.trim(), crate::model::now_millis(), true,
+        )?;
+        tx.execute(
+            "UPDATE pages SET pinned = NOT pinned WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Update a page's explicit metadata (pinned, aliases).
     pub fn update_page_meta(
         &mut self,

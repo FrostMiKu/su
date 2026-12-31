@@ -361,7 +361,7 @@ pub fn page_context_menu_popover(
 ) -> Entity {
     let page_name = menu.page_name.clone();
     let meta = state.find_page_meta(&page_name);
-    let is_pinned = meta.as_ref().is_some_and(|(_, pinned, _, _, _)| *pinned);
+    let is_pinned = meta.as_ref().is_some_and(|(_, pinned, _, _)| *pinned);
     let can_delete = meta.is_some();
 
     let pin_name = page_name.clone();
@@ -402,13 +402,7 @@ pub fn page_context_menu_popover(
                     pressed_color: tokens::CARD_BG
                 ) [PointerFocus::Preserve] on Tap {
                     state.close_page_context_menu();
-                    if let Some((page_id, pinned, aliases, _, _)) = state.find_page_meta(&pin_name) {
-                        bus.send(CoreCmd::UpdatePageMeta {
-                            page_id,
-                            pinned: !pinned,
-                            aliases,
-                        });
-                    }
+                    bus.send(CoreCmd::TogglePagePin { page_name: pin_name.clone() });
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
                         View (frame: 13, shrink: 0) [

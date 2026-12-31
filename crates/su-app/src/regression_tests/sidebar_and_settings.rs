@@ -644,20 +644,10 @@ fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
     );
     h.app.try_step().expect("layout parent page");
 
-    // 3. Clicking `子页面` button opens inline sub-page creator, creating `项目/用户调研`
-    let add_subpage_btn = h
-        .app
-        .world
-        .query::<mirui::ui::widgets::Text>()
-        .iter()
-        .filter(|(_, t)| t.resolve(None).as_ref() == "子页面")
-        .filter_map(|(ent, _)| {
-            h.app
-                .rect_of(ent)
-                .filter(|r| r.x >= Fixed::from_int(210) && r.w > Fixed::ZERO && r.h > Fixed::ZERO)
-        })
-        .next()
-        .expect("子页面 action button rendered in page header");
+    // 3. Create a child page through the page menu.
+    super::click_tool(&mut h, "更多");
+    h.app.try_step().expect("open page menu");
+    let add_subpage_btn = super::text_rect(&h, "新建子页面");
     super::mouse_click(
         &mut h.app,
         add_subpage_btn.x + add_subpage_btn.w / 2,

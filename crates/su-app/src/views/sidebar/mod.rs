@@ -8,6 +8,7 @@ use crate::bridge::{CoreBus, navigate_home, open_workspace_route};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::sidebar::sections::{favorites_section, recent_section};
+use crate::views::toolbar::sidebar_toggle;
 use crate::views::styles::{
     SIDEBAR_ICON_BTN, SIDEBAR_NAV_BTN, search_shortcut_label, settings_shortcut_label,
 };
@@ -30,52 +31,14 @@ pub fn sidebar_panel(
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: (10, 10),
-            gap: 8,
+            padding: Padding { left: Dimension::px(10), right: Dimension::px(10), bottom: Dimension::px(10), ..Default::default() },
+            gap: 6,
             bg_color: tokens::SIDEBAR
         ) {
-            // 1. Quiet Workspace Header + Sidebar Collapse
-            Row (
-                width: Dimension::FULL,
-                justify: JustifyContent::SpaceBetween,
-                align: AlignItems::Center,
-                padding: (4, 2),
-                shrink: 0
+            Row (width: Dimension::FULL, height: crate::window::TOOLBAR_HEIGHT, shrink: 0,
+                align: AlignItems::Center, justify: JustifyContent::FlexEnd
             ) [PointerFocus::Preserve] {
-                Row (gap: 8, align: AlignItems::Center) {
-                    View (
-                        frame: (22, 22),
-                        justify: JustifyContent::Center,
-                        align: AlignItems::Center,
-                        bg_color: ColorToken::Primary,
-                        border_radius: 6,
-                        shrink: 0
-                    ) {
-                        Text (
-                            "溯",
-                            font_size: 12,
-                            text_color: ColorToken::OnPrimary,
-                            paragraph: ParagraphStyle::label()
-                        )
-                    }
-                    Text (
-                        "Su",
-                        font_size: 14,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                }
-
-                Button (
-                    style: SIDEBAR_ICON_BTN,
-                    size: ButtonSize::Custom
-                ) on Tap {
-                    prefs.toggle_sidebar();
-                } {
-                    View (frame: 15, shrink: 0) [
-                        LucideIcon::new(Lucide::PanelLeft, ColorToken::OnSurfaceVariant)
-                    ]
-                }
+                sidebar_toggle(prefs.clone(), true)
             }
 
             // 2. Flat Core Navigation

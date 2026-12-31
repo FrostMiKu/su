@@ -1640,6 +1640,7 @@ name = "su-app"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "cc",
  "chrono",
  "crossbeam-channel",
  "directories",

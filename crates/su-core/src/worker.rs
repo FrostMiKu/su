@@ -207,12 +207,7 @@ fn handle_cmd(
                 return;
             }
             match storage.ensure_page(trimmed, true) {
-                Ok(_) => {
-                    if let Ok(data) = storage.load_page_view(trimmed) {
-                        let _ = event_tx.send(CoreEvent::PageLoaded(data));
-                    }
-                    emit_sidebar(storage, today_journal_day(), event_tx);
-                }
+                Ok(_) => emit_page_and_sidebar(storage, event_tx, trimmed),
                 Err(e) => send_err(event_tx, e),
             }
         }
@@ -387,6 +382,10 @@ fn handle_cmd(
             }
             Err(e) => send_err(event_tx, e),
         },
+        CoreCmd::TogglePagePin { page_name } => match storage.toggle_page_pin(&page_name) {
+            Ok(()) => emit_page_and_sidebar(storage, event_tx, &page_name),
+            Err(e) => send_err(event_tx, e),
+        },
         CoreCmd::UpdatePageMeta {
             page_id,
             pinned,
@@ -395,10 +394,7 @@ fn handle_cmd(
             Ok(page) => {
                 let name = page.name.clone();
                 let _ = event_tx.send(CoreEvent::PageMetaUpdated { page });
-                if let Ok(data) = storage.load_page_view(&name) {
-                    let _ = event_tx.send(CoreEvent::PageLoaded(data));
-                }
-                emit_sidebar(storage, today_journal_day(), event_tx);
+                emit_page_and_sidebar(storage, event_tx, &name);
             }
             Err(e) => send_err(event_tx, e),
         },
@@ -504,6 +500,10 @@ fn emit_page_refresh(
     page_name: &str,
 ) {
     emit_journal_refresh(storage, state, event_tx);
+    emit_page_and_sidebar(storage, event_tx, page_name);
+}
+
+fn emit_page_and_sidebar(storage: &SuStorage, event_tx: &Sender<CoreEvent>, page_name: &str) {
     if let Ok(data) = storage.load_page_view(page_name) {
         let _ = event_tx.send(CoreEvent::PageLoaded(data));
     }

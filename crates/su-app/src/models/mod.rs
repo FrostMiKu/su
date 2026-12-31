@@ -10,8 +10,8 @@ mod trigger;
 pub use editor::AUTOSAVE_DEBOUNCE_MS;
 pub use editor::{ActiveEditor, ActiveEditorHandle, LinkSuggest, LinkSuggestHandle};
 pub use items::{
-    NAV_PATH_CAPACITY, PageContextMenu, PageContextSource, PendingDangerAction, Route,
-    SidebarPageEntry, compose_subpage_name, page_leaf_heading, page_parent_breadcrumbs,
+    GraphForces, NAV_PATH_CAPACITY, PageContextMenu, PageContextSource, PendingDangerAction, Route,
+    SidebarPageEntry, ToolbarMenu, compose_subpage_name, page_leaf_heading, page_parent_breadcrumbs,
     relative_subpage_label,
 };
 #[cfg(test)]

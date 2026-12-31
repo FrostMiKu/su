@@ -68,7 +68,7 @@ pub fn favorites_section(
             if ${ prefs.sidebar_pinned_expanded() } {
                 Column (width: Dimension::FULL, gap: 1, shrink: 0) {
                     if ${ state.pinned_pages().is_empty() } {
-                        sidebar_section_hint("在页面右上角点击置顶即可固定")
+                        sidebar_section_hint("点击页面右上角的星标即可置顶")
                     } else {
                         Column (width: Dimension::FULL, gap: 1, shrink: 0) {
                             walk ${ state.pinned_pages() } with entry by entry.page_name.clone() {

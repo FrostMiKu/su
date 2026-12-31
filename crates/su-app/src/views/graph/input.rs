@@ -20,7 +20,7 @@ pub fn down(node: entity!(), ev: event!(PointerDown), views: query!(GraphCanvas)
     }
     let scene = view.scene.borrow();
     let id = scene.hit(scene.local(ev.x, ev.y)).map(|i| scene.page(i).id);
-    view.focus.set(id);
+    view.state.set_graph_focus(id);
     true
 }
 

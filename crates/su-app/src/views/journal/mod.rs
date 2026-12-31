@@ -31,7 +31,7 @@ pub fn journal_page(
             align: AlignItems::Center,
             padding: (36, 16),
             bg_color: tokens::CANVAS
-        ) [Scrollbar::vertical()] {
+        ) [Scrollbar::vertical(), crate::views::toolbar::DocumentScroll(0)] {
             Column (
                 width: Dimension::FULL,
                 max_width: ${ Dimension::px(prefs.content_max_width()) },

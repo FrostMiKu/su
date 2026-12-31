@@ -166,6 +166,7 @@ pub enum CoreCmd {
         query: String,
         limit: usize,
     },
+    TogglePagePin { page_name: String },
     UpdatePageMeta {
         page_id: i64,
         pinned: bool,

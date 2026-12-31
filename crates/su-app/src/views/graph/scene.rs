@@ -1,7 +1,8 @@
 use std::{collections::HashMap, rc::Rc};
 use su_core::model::{GraphPage, PageGraph};
 
-use super::physics::{Body, Edge, Forces, Simulation, Vec2};
+use super::physics::{Body, Edge, Simulation, Vec2};
+use crate::models::GraphForces;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Filter {
@@ -47,7 +48,13 @@ impl Scene {
     }
 
     /// Match page titles, then include exactly one hop of context in either direction.
-    pub fn rebuild(&mut self, graph: Rc<PageGraph>, filter: Filter, query: &str, forces: Forces) {
+    pub fn rebuild(
+        &mut self,
+        graph: Rc<PageGraph>,
+        filter: Filter,
+        query: &str,
+        forces: GraphForces,
+    ) {
         let by_id: HashMap<_, _> = graph
             .pages
             .iter()
@@ -270,7 +277,7 @@ mod tests {
                 .unwrap();
             scene.radius(i)
         };
-        scene.rebuild(graph.clone(), filter, "", Forces::default());
+        scene.rebuild(graph.clone(), filter, "", GraphForces::default());
         scene.zoom = 1.;
         let topic = radius(&scene, "主题");
         assert!(radius(&scene, "目录") < radius(&scene, "单次"));
@@ -278,7 +285,7 @@ mod tests {
         assert!(topic > radius(&scene, "重复"));
 
         filter.journals = false;
-        scene.rebuild(graph, filter, "目录", Forces::default());
+        scene.rebuild(graph, filter, "目录", GraphForces::default());
         scene.zoom = 1.;
         assert_eq!(radius(&scene, "主题"), topic);
     }

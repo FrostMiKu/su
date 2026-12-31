@@ -7,6 +7,7 @@ mod scroll_snap;
 mod theme;
 mod views;
 mod widgets;
+mod window;
 
 use std::path::PathBuf;
 
@@ -19,6 +20,7 @@ use mirui::core::storage::FileStorage;
 use mirui::input::event::contract::Event;
 use mirui::input::event::lifecycle::Quit;
 use mirui::prelude::*;
+use mirui::surface::builder::WindowSurfaceBuilder;
 use mirui::surface::softbuffer::{SoftbufferError, SoftbufferHost};
 use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{CoreCmd, today_journal_day};
@@ -106,7 +108,9 @@ fn main() -> Result<(), SoftbufferError> {
     ));
     let keep_awake_build = keep_awake.clone();
 
-    SoftbufferHost::new("溯 · Su", 1160, 760).run_with_hooks(
+    let host = SoftbufferHost::new(window::WINDOW_TITLE, 1160, 760)
+        .min_size(window::MIN_WINDOW_WIDTH, 420);
+    host.run_with_hooks(
         move |surface, waker| {
             // 1. Spawn dedicated su-core SQLite worker thread with event-loop wakeup
             let worker = SuWorkerHandle::spawn_with_wake(db_path, move || {
@@ -153,6 +157,9 @@ fn main() -> Result<(), SoftbufferError> {
             let nav = app
                 .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
                 .finish();
+
+            #[cfg(target_os = "macos")]
+            app.add_plugin(window::Titlebar::new(state.clone()));
 
             // 5. Register #[system(order = Normal)] non-blocking bridge & rich-text height sync
             app.add_system(bridge_tick::system(

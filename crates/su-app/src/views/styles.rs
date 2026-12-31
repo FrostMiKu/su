@@ -3,15 +3,6 @@ use mirui::ui::widgets::{Button, ParagraphStyle, Text, TextOverflow, TextStyle, 
 
 use crate::theme::tokens;
 
-/// Subtle top workspace bar above the writing canvas.
-pub const CANVAS_HEADER: StylePreset = style!(
-    height: 44,
-    width: Dimension::FULL,
-    padding: (20, 6),
-    bg_color: ColorToken::Surface,
-    shrink: 0
-);
-
 /// Clean, low-elevation panel for backlinks, settings groups, and empty states.
 pub const PANEL_CARD: StylePreset = style!(
     width: Dimension::FULL,

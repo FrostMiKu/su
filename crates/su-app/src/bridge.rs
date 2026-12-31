@@ -4,6 +4,7 @@ use crossbeam_channel::Sender;
 use mirui::app::plugins::KeymapTriggered;
 use mirui::ecs::DeltaTimeMs;
 use mirui::prelude::*;
+use mirui::input::event::scroll::ScrollOffset;
 use mirui::render::font::FontManager;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
@@ -17,6 +18,7 @@ use crate::models::{
     format_completion,
 };
 use crate::theme::theme_for_dark_mode;
+use crate::views::{page::title_opacity, toolbar::DocumentScroll};
 
 /// Local filesystem directories exposed to Settings and export flows (single source of truth).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +74,7 @@ pub fn bridge_tick(
     fonts: res!(FontManager),
     applied_fonts: res!(mut AppliedFonts),
     font_hosts: query!(FontHost, mut Style),
+    documents: query!(Entity, DocumentScroll, ScrollOffset),
 
     bus: model!(CoreBus),
     state: model!(AppState),
@@ -88,8 +91,33 @@ pub fn bridge_tick(
     }
     state.sync_active_page_with_route(expected_page_name(nav).as_deref());
 
+    let route = nav.top();
+    if let Some((menu, _)) = state.toolbar_menu()
+        && !menu.supports(route.as_ref())
+    {
+        state.set_toolbar_menu(None);
+    }
+    if route == Some(Route::AllPages) {
+        state.sync_directory_query();
+    }
+    for (entity, doc, offset) in documents {
+        if doc.0 != nav.len() {
+            continue;
+        }
+        if state.scroll_to_top() {
+            commands.scroll_to(entity, ScrollOffset::default());
+            state.set_scroll_to_top(false);
+        }
+        if doc.0 > 0 {
+            let color = theme.resolve(ColorToken::OnSurface).scale_alpha(title_opacity(offset.y));
+            if state.toolbar_title_color() != color {
+                state.set_toolbar_title_color(color);
+            }
+        }
+    }
+
     // Read after queued edits, only when the graph is visible and its index is stale.
-    match (nav.top(), state.graph()) {
+    match (route, state.graph()) {
         (Some(Route::Graph), GraphStatus::Idle) => {
             state.set_graph(GraphStatus::Loading);
             bus.send(CoreCmd::LoadGraph);
@@ -613,6 +641,7 @@ pub fn navigate_home(
 ) {
     flush_and_exit_editor(bus, editor, suggest);
     let _ = nav.clear();
+    state.set_scroll_to_top(true);
     state.clear_active_page();
     bus.send(CoreCmd::LoadJournalStream {
         limit_days: usize::from(prefs.journal_days_limit()),

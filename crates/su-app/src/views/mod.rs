@@ -7,13 +7,14 @@ pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod styles;
+pub mod toolbar;
 
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition};
 use mirui::ui::widgets::split_pane::resolve_split;
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged};
+use mirui::ui::widgets::{SplitDirection, SplitRatioChanged};
 
-use crate::bridge::{CoreBus, navigate_back, navigate_home, open_workspace_route};
+use crate::bridge::CoreBus;
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
@@ -27,14 +28,13 @@ use crate::views::page::page_detail_view;
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
-use crate::views::styles::{CANVAS_HEADER, GHOST_BTN, KBD_BADGE, search_shortcut_label};
 use crate::widgets::block_editor::{block_action_menu_popover, block_preview};
-use crate::widgets::lucide::{Lucide, LucideIcon};
+use toolbar::{toolbar_panel, workspace_toolbar};
 
 const SIDEBAR_DEFAULT_RATIO: f32 = 0.21;
 const SIDEBAR_MIN_FIRST: i32 = 210;
 const SIDEBAR_MIN_SECOND: i32 = 420;
-const SIDEBAR_HANDLE_SIZE: i32 = 1;
+pub(crate) const SIDEBAR_HANDLE_SIZE: i32 = 1;
 
 /// Compute the exact first-pane width produced by MirUI's `SplitPane` solver so
 /// standard flexbox matches `SplitPane` geometry on pass 0 without triggering
@@ -57,9 +57,7 @@ fn resolved_sidebar_pane_width(split_width: Fixed, ratio: Fixed) -> Dimension {
     Dimension::Px(geom.first.w)
 }
 
-/// Root workspace shell:
-/// Persistent resizable `SplitPane` (left navigation & index rail + centered editorial canvas)
-/// with native `NavigationStack` and contextual top strip.
+/// Persistent sidebar and workspace toolbar above the navigation stack.
 #[compose]
 pub fn app_shell(
     bus: model!(CoreBus),
@@ -96,7 +94,7 @@ pub fn app_shell(
                     height: Dimension::FULL,
                     visible: ${ prefs.sidebar_open() },
                     clip_children: true
-                ) {
+                ) [crate::window::SidebarPane] {
                     sidebar_panel(
                         bus.clone(),
                         state.clone(),
@@ -113,7 +111,7 @@ pub fn app_shell(
                     bg_color: tokens::CANVAS,
                     clip_children: true
                 ) {
-                    canvas_top_strip(
+                    workspace_toolbar(
                         bus.clone(),
                         state.clone(),
                         editor.clone(),
@@ -151,6 +149,9 @@ pub fn app_shell(
                 prefs.set_sidebar_ratio(ev.new);
             })
 
+            walk ${ state.toolbar_menu().into_iter().collect::<Vec<_>>() } with popup by (popup.0, popup.1.id, popup.1.generation) {
+                toolbar_panel(popup.0, popup.1, bus.clone(), state.clone(), editor.clone(), suggest.clone(), nav.clone())
+            }
             walk ${
                 suggest
                     .open()
@@ -220,148 +221,6 @@ fn create_route_page(
         }
         Route::Settings => {
             ui! { settings_page(bus, state, prefs) }
-        }
-    }
-}
-
-/// Quiet contextual workspace header with route breadcrumb and collapsed-sidebar quick actions.
-#[compose]
-fn canvas_top_strip(
-    bus: model!(CoreBus),
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-    prefs: model!(UiPrefs),
-    nav: model!(NavigationPath<Route>),
-) -> Entity {
-    ui! {
-        Row (
-            style: CANVAS_HEADER,
-            justify: JustifyContent::SpaceBetween,
-            align: AlignItems::Center
-        ) {
-            Row (gap: 8, align: AlignItems::Center) [PointerFocus::Preserve] {
-                if ${ !prefs.sidebar_open() } {
-                    Button (
-                        style: GHOST_BTN,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        prefs.toggle_sidebar();
-                    } {
-                        Row (gap: 6, align: AlignItems::Center) {
-                            View (frame: 15, shrink: 0) [
-                                LucideIcon::new(Lucide::PanelLeft, ColorToken::OnSurfaceVariant)
-                            ]
-                            Text (
-                                "展开侧栏",
-                                font_size: 12,
-                                text_color: ColorToken::OnSurfaceVariant,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                        }
-                    }
-                }
-
-                if ${ !nav.is_empty() } {
-                    Button (
-                        style: GHOST_BTN,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
-                    } {
-                        Row (gap: 5, align: AlignItems::Center) {
-                            View (frame: 14, shrink: 0) [
-                                LucideIcon::new(Lucide::ArrowLeft, ColorToken::OnSurfaceVariant)
-                            ]
-                            Text (
-                                "返回",
-                                font_size: 12,
-                                text_color: ColorToken::OnSurfaceVariant,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                        }
-                    }
-                }
-
-                Text (
-                    text: ${
-                        match nav.top() {
-                            None => "日记".to_string(),
-                            Some(Route::Page(name)) => format!("页面 / {name}"),
-                            Some(route) => route.title().to_string(),
-                        }
-                    },
-                    font_size: 12,
-                    text_color: tokens::TEXT_FAINT,
-                    paragraph: ParagraphStyle::label_start()
-                )
-            }
-
-            Row (gap: 6, align: AlignItems::Center) [PointerFocus::Preserve] {
-                if ${ !prefs.sidebar_open() } {
-                    Button (
-                        style: GHOST_BTN,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
-                    } {
-                        Row (gap: 6, align: AlignItems::Center) {
-                            View (frame: 13, shrink: 0) [
-                                LucideIcon::new(Lucide::Search, ColorToken::OnSurfaceVariant)
-                            ]
-                            Text (
-                                "搜索",
-                                font_size: 12,
-                                text_color: ColorToken::OnSurfaceVariant,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                            View (style: KBD_BADGE) {
-                                Text (
-                                    search_shortcut_label(),
-                                    font: FontToken::Mono,
-                                    font_size: 10,
-                                    text_color: tokens::TEXT_FAINT,
-                                    paragraph: ParagraphStyle::label()
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if ${ !prefs.sidebar_open() && !matches!(nav.top(), Some(Route::Settings)) } {
-                    Button (
-                        style: GHOST_BTN,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        open_workspace_route(&bus, &nav, &editor, &suggest, Route::Settings);
-                    } {
-                        View (frame: 14, shrink: 0) [
-                            LucideIcon::new(Lucide::Settings, ColorToken::OnSurfaceVariant)
-                        ]
-                    }
-                }
-
-                if ${ !nav.is_empty() } {
-                    Button (
-                        style: GHOST_BTN,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        navigate_home(&bus, &state, &nav, &editor, &suggest, &prefs);
-                    } {
-                        Row (gap: 5, align: AlignItems::Center) {
-                            View (frame: 14, shrink: 0) [
-                                LucideIcon::new(Lucide::Home, ColorToken::Primary)
-                            ]
-                            Text (
-                                "回到今日",
-                                font_size: 12,
-                                text_color: ColorToken::Primary,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -1,4 +1,4 @@
-use mirui::input::event::input::{Key, PhysicalKey, PointerButton, PointerDown};
+use mirui::input::event::input::{PointerButton, PointerDown};
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::lazy_list::CreateCell;
@@ -16,11 +16,11 @@ use crate::models::{
     NavPathRef, PageContextSource, Route, UiPrefs,
 };
 use crate::theme::tokens;
-use crate::views::styles::{PRIMARY_BTN, TWO_LINE_SNIPPET};
+use crate::views::styles::TWO_LINE_SNIPPET;
 use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
-fn submit_new_page_input(
+pub(super) fn submit_new_page_input(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
@@ -32,30 +32,12 @@ fn submit_new_page_input(
         return;
     }
     let _ = state.new_page_input().set_text("");
-    bus.send(CoreCmd::CreatePage {
-        page_name: name.clone(),
-    });
+    if !state.has_canonical_page(&name) {
+        bus.send(CoreCmd::CreatePage {
+            page_name: name.clone(),
+        });
+    }
     open_page(bus, nav, editor, suggest, name);
-}
-
-#[event]
-fn on_new_page_input_key(
-    ev: event!(Key),
-    bus: model!(CoreBus),
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-    nav: model!(NavigationPath<Route>),
-) -> bool {
-    if !ev.pressed {
-        return false;
-    }
-    let mods = ev.modifiers.unwrap_or_default();
-    if mods == Default::default() && matches!(ev.physical, Some(PhysicalKey::Enter | PhysicalKey::NumpadEnter)) {
-        submit_new_page_input(bus, state, editor, suggest, nav);
-        return true;
-    }
-    false
 }
 
 /// Global full-text search view across all journal entries and standalone pages.
@@ -334,7 +316,7 @@ fn search_hit_row(
     }
 }
 
-/// Complete unified Page directory with inline "New / Open Page" bar and clean tabular list.
+/// Directory rows filtered by the workspace toolbar.
 #[compose]
 pub fn all_pages_page(
     bus: model!(CoreBus),
@@ -358,80 +340,8 @@ pub fn all_pages_page(
                 grow: 1.0,
                 gap: 16
             ) {
-                // Header
-                Row (
-                    width: Dimension::FULL,
-                    justify: JustifyContent::SpaceBetween,
-                    align: AlignItems::Center,
-                    shrink: 0
-                ) {
-                    Text (
-                        "全部页面",
-                        font_size: 24,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                    View (
-                        padding: (10, 3),
-                        bg_color: tokens::CARD_BG,
-                        border: (tokens::HAIRLINE, 1),
-                        border_radius: 12,
-                        shrink: 0
-                    ) {
-                        Text (
-                            text: ${ format!("共 {} 个页面", state.all_pages_len()) },
-                            font: FontToken::Mono,
-                            font_size: 11,
-                            text_color: ColorToken::OnSurfaceVariant,
-                            paragraph: ParagraphStyle::label()
-                        )
-                    }
-                }
-
-                // Sleek unified quick-create / open bar
-                Row (
-                    width: Dimension::FULL,
-                    height: 42,
-                    padding: (12, 4),
-                    gap: 8,
-                    align: AlignItems::Center,
-                    bg_color: tokens::INPUT_BG,
-                    border: (tokens::HAIRLINE, 1),
-                    border_radius: 10,
-                    shrink: 0
-                ) {
-                    View (frame: 14, shrink: 0) [
-                        LucideIcon::new(Lucide::Plus, tokens::TEXT_FAINT)
-                    ]
-                    TextInput (
-                        grow: 1.0,
-                        height: 30,
-                        padding: (2, 4),
-                        bg_color: tokens::INPUT_BG,
-                        font_size: 14
-                    ) [
-                        TextEditing::new(state.new_page_input()),
-                        TextInputCaret::new(),
-                        Placeholder::new("输入页面名以新建或打开（如：项目/名称、2026-12-31）…"),
-                    ] on Key(on_new_page_input_key::callback(
-                        bus.clone(),
-                        state.clone(),
-                        editor.clone(),
-                        suggest.clone(),
-                        nav.clone(),
-                    ))
-                    Button (
-                        text: "新建 / 打开",
-                        style: PRIMARY_BTN,
-                        height: 28,
-                        size: ButtonSize::Compact
-                    ) on Tap {
-                        submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
-                    }
-                }
-
                 // Clean hairline-separated directory table
-                if ${ state.all_pages_len() == 0 } {
+                if ${ state.directory_len() == 0 } {
                     Column (
                         width: Dimension::FULL,
                         padding: (32, 44),
@@ -446,13 +356,13 @@ pub fn all_pages_page(
                             LucideIcon::new(Lucide::Files, tokens::TEXT_FAINT)
                         ]
                         Text (
-                            "工作区尚无页面",
+                            "暂无匹配页面",
                             font_size: 14,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label()
                         )
                         Text (
-                            "在上方输入页面名直接创建，或返回日记写下第一条记录",
+                            "在上方输入页面名，按回车新建或打开",
                             font_size: 12,
                             text_color: tokens::TEXT_FAINT,
                             paragraph: ParagraphStyle::label()
@@ -505,7 +415,7 @@ pub fn all_pages_page(
                         Divider (color: tokens::HAIRLINE)
 
                         LazyList (
-                            items: state.all_pages(),
+                            items: state.directory_pages(),
                             width: Dimension::FULL,
                             grow: 1.0,
                             item_extent: Fixed::from_int(46)
@@ -513,7 +423,7 @@ pub fn all_pages_page(
                             ListSelection::single(),
                             Scrollbar::vertical().with_track_color(None),
                         ] on ListSelection::Activated(|ev: event!(ListActivated)| {
-                            if let Some(p) = state.all_pages().get(ev.index as usize) {
+                            if let Some(p) = state.directory_pages().get(ev.index as usize) {
                                 open_page(&bus, &nav, &editor, &suggest, p.page_name());
                             }
                         }) on CreateCell(|ev: event!(CreateCell)| {
@@ -560,7 +470,7 @@ fn page_directory_row(
                 bg_color: ${
                     let is_ctx = cell
                         .id()
-                        .and_then(|id| state.all_pages().get_by_id(id))
+                        .and_then(|id| state.directory_pages().get_by_id(id))
                         .is_some_and(|p| {
                             state
                                 .page_context_menu()
@@ -575,7 +485,7 @@ fn page_directory_row(
                 border_color: ${
                     let is_ctx = cell
                         .id()
-                        .and_then(|id| state.all_pages().get_by_id(id))
+                        .and_then(|id| state.directory_pages().get_by_id(id))
                         .is_some_and(|p| {
                             state
                                 .page_context_menu()
@@ -594,14 +504,14 @@ fn page_directory_row(
                         frame: 14,
                         shrink: 0,
                         icon: ${
-                            match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                            match cell.id().and_then(|id| state.directory_pages().get_by_id(id)) {
                                 Some(p) if p.pinned() => Lucide::Star,
                                 Some(p) if p.journal_day().is_some() => Lucide::Calendar,
                                 _ => Lucide::FileText,
                             }
                         },
                         color: ${
-                            match cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                            match cell.id().and_then(|id| state.directory_pages().get_by_id(id)) {
                                 Some(p) if p.pinned() => ThemedColor::from(ColorToken::Tertiary),
                                 Some(p) if p.journal_day().is_some() => {
                                     ThemedColor::from(ColorToken::Primary)
@@ -614,7 +524,7 @@ fn page_directory_row(
                         Text (
                             text: ${
                                 cell.id()
-                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .and_then(|id| state.directory_pages().get_by_id(id))
                                     .map(|p| p.page_name())
                                     .unwrap_or_default()
                             },
@@ -623,7 +533,7 @@ fn page_directory_row(
                             text_color: ${
                                 let is_ctx = cell
                                     .id()
-                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .and_then(|id| state.directory_pages().get_by_id(id))
                                     .is_some_and(|p| {
                                         state.page_context_menu().is_some_and(|m| {
                                             m.targets(PageContextSource::AllPages, &p.page_name())
@@ -641,7 +551,7 @@ fn page_directory_row(
                         Text (
                             text: ${
                                 cell.id()
-                                    .and_then(|id| state.all_pages().get_by_id(id))
+                                    .and_then(|id| state.directory_pages().get_by_id(id))
                                     .map(|p| p.alias_suffix())
                                     .unwrap_or_default()
                             },
@@ -656,7 +566,7 @@ fn page_directory_row(
                 Text (
                     text: ${
                         cell.id()
-                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .and_then(|id| state.directory_pages().get_by_id(id))
                             .map(|p| {
                                 let n = p.block_count();
                                 if n > 0 { n.to_string() } else { "—".to_string() }
@@ -670,7 +580,7 @@ fn page_directory_row(
                     text_color: ${
                         if cell
                             .id()
-                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .and_then(|id| state.directory_pages().get_by_id(id))
                             .is_some_and(|p| p.block_count() > 0)
                         {
                             ColorToken::OnSurfaceVariant
@@ -683,7 +593,7 @@ fn page_directory_row(
                 Text (
                     text: ${
                         cell.id()
-                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .and_then(|id| state.directory_pages().get_by_id(id))
                             .map(|p| {
                                 let n = p.backlink_count();
                                 if n > 0 { n.to_string() } else { "—".to_string() }
@@ -697,7 +607,7 @@ fn page_directory_row(
                     text_color: ${
                         if cell
                             .id()
-                            .and_then(|id| state.all_pages().get_by_id(id))
+                            .and_then(|id| state.directory_pages().get_by_id(id))
                             .is_some_and(|p| p.backlink_count() > 0)
                         {
                             ColorToken::Primary
@@ -708,12 +618,12 @@ fn page_directory_row(
                     paragraph: ParagraphStyle::label_end()
                 )
             } on Tap {
-                if let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id)) {
+                if let Some(p) = cell.id().and_then(|id| state.directory_pages().get_by_id(id)) {
                     open_page(&bus, &nav, &editor, &suggest, p.page_name());
                 }
             } on PointerDown(|ev: event!(PointerDown)| {
                 if ev.button == PointerButton::Secondary
-                    && let Some(p) = cell.id().and_then(|id| state.all_pages().get_by_id(id))
+                    && let Some(p) = cell.id().and_then(|id| state.directory_pages().get_by_id(id))
                 {
                     state.open_page_context_menu(
                         p.page_name(),

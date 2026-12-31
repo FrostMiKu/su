@@ -56,6 +56,44 @@ pub fn relative_subpage_label<'a>(parent_name: &str, child_name: &'a str) -> &'a
         .unwrap_or(child_name)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GraphForces {
+    pub center: i32,
+    pub repulsion: i32,
+    pub distance: i32,
+    pub strength: i32,
+}
+
+impl Default for GraphForces {
+    fn default() -> Self {
+        Self {
+            center: 4,
+            repulsion: 46,
+            distance: 78,
+            strength: 32,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ToolbarMenu {
+    Journal,
+    Page,
+    Filters,
+    Layout,
+}
+
+impl ToolbarMenu {
+    pub fn supports(self, route: Option<&Route>) -> bool {
+        matches!(
+            (self, route),
+            (Self::Journal, None)
+                | (Self::Page, Some(Route::Page(_)))
+                | (Self::Filters | Self::Layout, Some(Route::Graph))
+        )
+    }
+}
+
 /// Prepared navigation stack depth shared across runtime and tests.
 pub const NAV_PATH_CAPACITY: usize = 4096;
 
@@ -212,7 +250,6 @@ fn clean_search_snippet(raw: &str) -> String {
 #[model]
 #[derive(Clone)]
 pub struct PageRowItem {
-    pub page_id: i64,
     #[observe]
     pub page_name: String,
     #[observe]
@@ -230,7 +267,6 @@ pub struct PageRowItem {
 impl PageRowItem {
     pub fn from_page(p: Page) -> Self {
         Self {
-            page_id: p.id,
             page_name: p.name,
             journal_day: p.journal_day,
             block_count: p.block_count,
@@ -238,14 +274,6 @@ impl PageRowItem {
             pinned: p.pinned,
             aliases: p.aliases,
         }
-    }
-
-    pub fn page_id(&self) -> i64 {
-        self.page_id
-    }
-
-    pub fn aliases(&self) -> Vec<String> {
-        self.aliases.clone()
     }
 
     pub fn alias_suffix(&self) -> String {

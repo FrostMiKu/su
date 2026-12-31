@@ -13,8 +13,8 @@ use su_core::model::{
 
 use crate::fonts::{FontChoice, FontRole, system_font_families};
 use crate::models::items::{
-    CalendarDayItem, FontOptionItem, OnThisDayItem, PageContextMenu, PageContextSource,
-    PageRowItem, PendingDangerAction, SearchHitItem, SidebarPageEntry,
+    CalendarDayItem, FontOptionItem, GraphForces, OnThisDayItem, PageContextMenu, PageContextSource,
+    PageRowItem, PendingDangerAction, SearchHitItem, SidebarPageEntry, ToolbarMenu,
 };
 
 const MAX_RECENT_PAGES: usize = 8;
@@ -54,6 +54,20 @@ pub struct AppState {
     #[observe]
     pub unlinked_mentions: Vec<UnlinkedMention>,
 
+    #[observe]
+    pub toolbar_menu: Option<(ToolbarMenu, Entity)>,
+    #[observe]
+    pub toolbar_title_color: Color,
+    #[observe]
+    pub scroll_to_top: bool,
+    #[observe]
+    pub graph_journals: bool,
+    #[observe]
+    pub graph_isolated: bool,
+    #[observe]
+    pub graph_focus: Option<i64>,
+    #[observe]
+    pub graph_forces: GraphForces,
     graph: GraphStatus,
     pub graph_query: model!(owned TextDocument),
 
@@ -69,7 +83,11 @@ pub struct AppState {
     pub day_pages: model!(owned ModelList<PageRowItem>),
     #[observe]
     pub day_pages_len: usize,
-    pub all_pages: model!(owned ModelList<PageRowItem>),
+    pub directory_pages: model!(owned ModelList<PageRowItem>),
+    #[observe]
+    pub directory_len: usize,
+    page_index: Vec<Page>,
+    directory_revision: u64,
     #[observe]
     pub all_pages_len: usize,
 
@@ -161,6 +179,13 @@ impl Default for AppState {
             unlinked_mentions_open: false,
             unlinked_mentions_page: None,
             unlinked_mentions: Vec::new(),
+            toolbar_menu: None,
+            toolbar_title_color: Color::rgba(0, 0, 0, 0),
+            scroll_to_top: false,
+            graph_journals: true,
+            graph_isolated: true,
+            graph_focus: None,
+            graph_forces: GraphForces::default(),
             graph: GraphStatus::Idle,
             graph_query: graph_query.into(),
             search_hits: ModelList::new().into(),
@@ -171,7 +196,10 @@ impl Default for AppState {
             new_page_input: new_page_input.into(),
             day_pages: ModelList::new().into(),
             day_pages_len: 0,
-            all_pages: ModelList::new().into(),
+            directory_pages: ModelList::new().into(),
+            directory_len: 0,
+            page_index: Vec::new(),
+            directory_revision: 0,
             all_pages_len: 0,
             focus_day: today_journal_day(),
             on_this_day: ModelList::new().into(),
@@ -208,6 +236,34 @@ impl Default for AppState {
 
 #[model]
 impl AppState {
+    pub fn set_toolbar_menu(&mut self, menu: Option<(ToolbarMenu, Entity)>) {
+        self.toolbar_menu = menu;
+    }
+
+    pub fn set_toolbar_title_color(&mut self, color: Color) {
+        self.toolbar_title_color = color;
+    }
+
+    pub fn set_scroll_to_top(&mut self, value: bool) {
+        self.scroll_to_top = value;
+    }
+
+    pub fn set_graph_focus(&mut self, page: Option<i64>) {
+        self.graph_focus = page;
+    }
+
+    pub fn set_graph_forces(&mut self, forces: GraphForces) {
+        self.graph_forces = forces;
+    }
+
+    pub fn toggle_graph_journals(&mut self) {
+        self.graph_journals = !self.graph_journals;
+    }
+
+    pub fn toggle_graph_isolated(&mut self) {
+        self.graph_isolated = !self.graph_isolated;
+    }
+
     pub fn graph(&self) -> GraphStatus {
         self.graph.clone()
     }
@@ -271,11 +327,7 @@ impl AppState {
         if self.journal_days.iter().any(|d| d.page.name == target) {
             return true;
         }
-        (0..self.all_pages.len()).any(|i| {
-            self.all_pages
-                .get(i)
-                .is_some_and(|item| item.page_name() == target)
-        })
+        self.page_index.iter().any(|page| page.name == target)
     }
 
     /// Single source of truth for whether `view` is valid for the route `expected_page_name`.
@@ -347,9 +399,15 @@ impl AppState {
             self.reset_unlinked_mentions();
         }
         self.missing_page_name = None;
-        let aliases_csv = view.page.aliases.join(", ");
-        let _ = self.page_aliases_doc.set_text(&aliases_csv);
-        let _ = self.rename_input_doc.set_text(&view.page.name);
+        // Pinning a page refreshes its metadata while the management form can be open.
+        if !same_page
+            || self.active_page.as_ref().is_some_and(|cur| cur.page.aliases != view.page.aliases)
+        {
+            let _ = self.page_aliases_doc.set_text(&view.page.aliases.join(", "));
+        }
+        if !same_page {
+            let _ = self.rename_input_doc.set_text(&view.page.name);
+        }
         self.record_recent_entry(SidebarPageEntry {
             page_name: view.page.name.clone(),
             is_journal_day: view.page.journal_day.is_some(),
@@ -571,9 +629,31 @@ impl AppState {
             self.recent_pages = synced;
         }
 
-        let all_models: Vec<PageRowItem> =
-            all_pages.into_iter().map(PageRowItem::from_page).collect();
-        self.all_pages_len = replace_model_list(&mut self.all_pages, all_models);
+        self.all_pages_len = all_pages.len();
+        self.page_index = all_pages;
+        self.filter_directory();
+    }
+
+    pub fn sync_directory_query(&mut self) {
+        if self.new_page_input.revision() != self.directory_revision {
+            self.filter_directory();
+        }
+    }
+
+    fn filter_directory(&mut self) {
+        self.directory_revision = self.new_page_input.revision();
+        let query = self.new_page_input.read(|s| s.trim().to_string().to_lowercase());
+        let rows = self.page_index
+            .iter()
+            .filter(|p| {
+                query.is_empty()
+                    || p.name.to_lowercase().contains(&query)
+                    || p.aliases.iter().any(|alias| alias.to_lowercase().contains(&query))
+            })
+            .cloned()
+            .map(PageRowItem::from_page)
+            .collect();
+        self.directory_len = replace_model_list(&mut self.directory_pages, rows);
     }
 
     /// Record a visited page at the front of the Recent trail (deduplicated, bounded).
@@ -582,13 +662,10 @@ impl AppState {
         if trimmed.is_empty() {
             return;
         }
-        let existing = (0..self.all_pages.len())
-            .filter_map(|i| self.all_pages.get(i))
-            .find(|p| p.page_name() == trimmed);
-        let entry = match existing {
+        let entry = match self.page_index.iter().find(|p| p.name == trimmed) {
             Some(p) => SidebarPageEntry {
-                page_name: p.page_name(),
-                is_journal_day: p.journal_day().is_some(),
+                page_name: p.name.clone(),
+                is_journal_day: p.journal_day.is_some(),
             },
             None => SidebarPageEntry {
                 page_name: trimmed.to_string(),
@@ -689,11 +766,11 @@ impl AppState {
             .retain(|entry| entry.page_name != page_name);
     }
 
-    /// Look up live metadata `(page_id, pinned, aliases, block_count, backlink_count)` for `page_name`.
+    /// Look up live metadata `(page_id, pinned, block_count, backlink_count)` for `page_name`.
     pub fn find_page_meta(
         &self,
         page_name: &str,
-    ) -> Option<(i64, bool, Vec<String>, usize, usize)> {
+    ) -> Option<(i64, bool, usize, usize)> {
         let trimmed = page_name.trim();
         if let Some(view) = self
             .active_page
@@ -703,28 +780,18 @@ impl AppState {
             return Some((
                 view.page.id,
                 view.page.pinned,
-                view.page.aliases.clone(),
                 view.blocks.len(),
                 view.backlinks.len(),
             ));
         }
-        (0..self.all_pages.len())
-            .filter_map(|i| self.all_pages.get(i))
-            .find(|p| p.page_name() == trimmed && p.page_id() > 0)
-            .map(|p| {
-                (
-                    p.page_id(),
-                    p.pinned(),
-                    p.aliases(),
-                    p.block_count(),
-                    p.backlink_count(),
-                )
-            })
+        self.page_index.iter()
+            .find(|p| p.name == trimmed && p.id > 0)
+            .map(|p| (p.id, p.pinned, p.block_count, p.backlink_count))
     }
 
     pub fn request_delete_page(&mut self, page_name: &str) {
         self.page_context_menu = None;
-        if let Some((page_id, _, _, block_count, backlink_count)) = self.find_page_meta(page_name) {
+        if let Some((page_id, _, block_count, backlink_count)) = self.find_page_meta(page_name) {
             self.pending_danger = Some(PendingDangerAction::DeletePage {
                 page_id,
                 page_name: page_name.trim().to_string(),

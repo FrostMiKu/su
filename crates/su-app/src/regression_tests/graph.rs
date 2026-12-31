@@ -1,14 +1,12 @@
-use super::{HeadlessHarness, mouse_click, text_rect, text_rects};
+use super::{
+    HeadlessHarness, click_label, click_tool, mouse_click, snapshot, text_rect, text_rects,
+    toolbar_rect,
+};
 use crate::{models::Route, views::graph::GraphCanvas};
 use mirui::input::event::input::{PointerButton, PointerKind};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use std::time::Duration;
-
-fn click_label(h: &mut HeadlessHarness, name: &str) {
-    let r = text_rect(h, name);
-    mouse_click(&mut h.app, r.x + r.w / 2, r.y + r.h / 2);
-}
 
 fn open_graph(h: &mut HeadlessHarness) -> GraphCanvas {
     h.app.try_step().unwrap();
@@ -38,17 +36,6 @@ fn open_graph(h: &mut HeadlessHarness) -> GraphCanvas {
     assert!(graph.settled());
     assert!(h.app.last_text_layout_failure().is_none());
     graph
-}
-
-fn snapshot(h: &mut HeadlessHarness, name: &str) {
-    if let Ok(dir) = std::env::var("SU_GRAPH_SNAPSHOTS") {
-        h.app.render().unwrap();
-        std::fs::write(
-            std::path::Path::new(&dir).join(format!("{name}.rgba")),
-            &*h.fb.borrow(),
-        )
-        .unwrap();
-    }
 }
 
 #[test]
@@ -189,9 +176,9 @@ fn graph_layout_popover_preserves_view_and_consumes_outside_clicks() {
     h.app.try_step().unwrap();
     let zoomed = positions();
     assert_ne!(zoomed, start);
-    click_label(&mut h, "布局");
+    click_tool(&mut h, "布局");
     h.app.try_step().unwrap();
-    let trigger = text_rect(&h, "布局");
+    let trigger = toolbar_rect(&h, "布局");
     let slider = text_rect(&h, "中心引力");
     assert!(slider.y > trigger.y + trigger.h);
     assert_eq!(positions(), zoomed);
@@ -199,7 +186,7 @@ fn graph_layout_popover_preserves_view_and_consumes_outside_clicks() {
     assert!(text_rects(&h, "中心引力").is_empty());
     assert_eq!(positions(), zoomed);
 
-    click_label(&mut h, "布局");
+    click_tool(&mut h, "布局");
     h.app.try_step().unwrap();
     assert!(!text_rects(&h, "中心引力").is_empty());
     mouse_click(&mut h.app, zoomed[0].x, zoomed[0].y);
@@ -221,7 +208,7 @@ fn graph_controls_update_layout_and_filter_visible_pages() {
     assert!(h.wait_until(Duration::from_secs(5), |h| h.state.all_pages_len() >= 10));
     h.state.dismiss_toast();
     let graph = open_graph(&mut h);
-    click_label(&mut h, "布局");
+    click_tool(&mut h, "布局");
     h.app.try_step().unwrap();
     h.app.try_step().unwrap();
     snapshot(&mut h, "graph-settings");
@@ -239,9 +226,11 @@ fn graph_controls_update_layout_and_filter_visible_pages() {
     assert_ne!(graph.page_point("TODO"), Some(start));
     click_label(&mut h, "恢复默认");
     h.app.try_step().unwrap();
-    click_label(&mut h, "布局");
+    click_tool(&mut h, "布局");
     h.app.try_step().unwrap();
     assert!(text_rects(&h, "中心引力").is_empty());
+    click_tool(&mut h, "筛选");
+    h.app.try_step().unwrap();
     let isolated = text_rect(&h, "孤立页面");
     mouse_click(
         &mut h.app,

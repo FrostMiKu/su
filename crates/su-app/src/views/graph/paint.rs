@@ -60,9 +60,9 @@ pub fn sync_graph(
             }
         };
         let mut filter = Filter {
-            journals: view.journals.get_untracked(),
-            isolated: view.isolated.get_untracked(),
-            focus: view.focus.get_untracked(),
+            journals: view.state.graph_journals(),
+            isolated: view.state.graph_isolated(),
+            focus: view.state.graph_focus(),
             revision: view.state.graph_query().revision(),
         };
         let changed = !Rc::ptr_eq(&data, &scene.graph) && data != scene.graph;
@@ -74,14 +74,14 @@ pub fn sync_graph(
                     .any(|p| p.id == id && (filter.journals || !p.is_journal))
             {
                 filter.focus = None;
-                view.focus.set(None);
+                view.state.set_graph_focus(None);
             }
             let query = view
                 .state
                 .graph_query()
                 .read(|s| s.trim().to_string().to_lowercase());
             scene.size = size;
-            scene.rebuild(data, filter, &query, view.forces.get_untracked());
+            scene.rebuild(data, filter, &query, view.state.graph_forces());
             view.labels.borrow_mut().layouts.clear();
             view.summary.set(format!(
                 "{} 个页面  ·  {} 条关联",
@@ -99,7 +99,7 @@ pub fn sync_graph(
         } else {
             scene.graph = data;
         }
-        scene.sim.configure(view.forces.get_untracked());
+        scene.sim.configure(view.state.graph_forces());
         if scene.step(size) {
             let hint = if let Some(i) = scene.hover {
                 format!(

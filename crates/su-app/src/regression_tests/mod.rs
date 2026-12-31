@@ -9,6 +9,7 @@ mod rework;
 mod sidebar_and_settings;
 mod split_and_save;
 mod surface;
+mod toolbar;
 mod typography;
 
 use std::cell::RefCell;
@@ -91,7 +92,7 @@ pub(super) struct HeadlessHarness {
 
 impl HeadlessHarness {
     pub(super) fn new(seed_demo: bool) -> Self {
-        Self::build(seed_demo, None)
+        Self::build(seed_demo, None, TEST_W)
     }
 
     pub(super) fn new_with_cmd_proxy(
@@ -103,7 +104,7 @@ impl HeadlessHarness {
     ) {
         let (ui_cmd_tx, ui_cmd_rx) = crossbeam_channel::unbounded::<CoreCmd>();
         let worker_tx_slot = Rc::new(RefCell::new(None));
-        let h = Self::build(seed_demo, Some((ui_cmd_tx, worker_tx_slot.clone())));
+        let h = Self::build(seed_demo, Some((ui_cmd_tx, worker_tx_slot.clone())), TEST_W);
         let worker_tx = worker_tx_slot
             .borrow_mut()
             .take()
@@ -111,7 +112,7 @@ impl HeadlessHarness {
         (h, ui_cmd_rx, worker_tx)
     }
 
-    fn build(seed_demo: bool, proxy: Option<TestCommandProxy>) -> Self {
+    fn build(seed_demo: bool, proxy: Option<TestCommandProxy>, width: usize) -> Self {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_dir = std::env::temp_dir().join(format!(
@@ -140,10 +141,10 @@ impl HeadlessHarness {
             None => worker_tx,
         };
 
-        let fb = Rc::new(RefCell::new(vec![0u8; TEST_W * TEST_H * 4]));
+        let fb = Rc::new(RefCell::new(vec![0u8; width * TEST_H * 4]));
         let fb_write = fb.clone();
         let surface = FramebufSurface::builder(
-            TEST_W as u16,
+            width as u16,
             TEST_H as u16,
             Box::new(move |bytes: &[u8], area: PhysicalRect| {
                 let mut dst = fb_write.borrow_mut();
@@ -153,7 +154,7 @@ impl HeadlessHarness {
                 let y0 = area.y() as usize;
                 for row in 0..h {
                     let src_off = row * w * 4;
-                    let dst_off = ((y0 + row) * TEST_W + x0) * 4;
+                    let dst_off = ((y0 + row) * width + x0) * 4;
                     if src_off + w * 4 <= bytes.len() && dst_off + w * 4 <= dst.len() {
                         dst[dst_off..dst_off + w * 4]
                             .copy_from_slice(&bytes[src_off..src_off + w * 4]);
@@ -249,7 +250,10 @@ impl HeadlessHarness {
 
     fn key(&mut self, key: PhysicalKey, mods: mirui::input::event::input::KeyModifiers) {
         self.app.send_input(InputEvent::Key {
-            code: 0,
+            code: match key {
+                PhysicalKey::Enter | PhysicalKey::NumpadEnter => mirui::input::event::input::KEY_RETURN,
+                _ => 0,
+            },
             physical: Some(key),
             pressed: true,
             modifiers: Some(mods),
@@ -390,9 +394,40 @@ impl HeadlessHarness {
     }
 }
 
+fn snapshot(h: &mut HeadlessHarness, name: &str) {
+    if let Ok(dir) = std::env::var("SU_GRAPH_SNAPSHOTS") {
+        h.app.render().unwrap();
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("{name}.rgba")),
+            &*h.fb.borrow(),
+        )
+        .unwrap();
+    }
+}
+
+fn toolbar_rect(h: &HeadlessHarness, name: &str) -> Rect {
+    h.app.world.query::<crate::window::ToolbarControl>().iter()
+        .filter(|(_, control)| control.label == name)
+        .filter(|(entity, _)| !mirui::ui::branch::is_hidden_in_tree(&h.app.world, *entity))
+        .filter_map(|(entity, _)| h.app.rect_of(entity))
+        .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO && r.x >= Fixed::ZERO)
+        .unwrap_or_else(|| panic!("missing toolbar action {name}"))
+}
+
+fn click_label(h: &mut HeadlessHarness, name: &str) {
+    let r = text_rect(h, name);
+    mouse_click(&mut h.app, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+fn click_tool(h: &mut HeadlessHarness, name: &str) {
+    let r = toolbar_rect(h, name);
+    mouse_click(&mut h.app, r.x + r.w / 2, r.y + r.h / 2);
+}
+
 fn text_rects(h: &HeadlessHarness, value: &str) -> Vec<Rect> {
     let mut rects: Vec<_> = h.app.world.query::<Text>().iter()
         .filter(|(_, text)| text.resolve(None).as_ref() == value)
+        .filter(|(entity, _)| !mirui::ui::branch::is_hidden_in_tree(&h.app.world, *entity))
         .filter_map(|(entity, _)| h.app.rect_of(entity))
         .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
         .collect();
@@ -597,10 +632,10 @@ fn sidebar_all_pages_accepts_2300_pages_without_dropping_items() {
     );
 
     assert_eq!(h.state.all_pages_len(), 2300);
-    assert_eq!(h.state.all_pages().len(), 2300);
+    assert_eq!(h.state.directory_pages().len(), 2300);
     let last = h
         .state
-        .all_pages()
+        .directory_pages()
         .get(2299)
         .expect("2300th page must be present");
     assert_eq!(last.page_name(), "page-2299");

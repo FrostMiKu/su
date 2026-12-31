@@ -1,3 +1,4 @@
+use crate::models::GraphForces;
 use std::ops::{Add, Mul, Sub};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -62,25 +63,6 @@ pub(super) struct Edge {
     pub weight: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Forces {
-    pub center: i32,
-    pub repulsion: i32,
-    pub distance: i32,
-    pub strength: i32,
-}
-
-impl Default for Forces {
-    fn default() -> Self {
-        Self {
-            center: 4,
-            repulsion: 46,
-            distance: 78,
-            strength: 32,
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Simulation {
     pub bodies: Vec<Body>,
@@ -92,7 +74,7 @@ pub(super) struct Simulation {
     force: Vec<Vec2>,
     tree: Vec<Cell>,
     heat: f32,
-    forces: Forces,
+    forces: GraphForces,
 }
 
 impl Simulation {
@@ -100,7 +82,7 @@ impl Simulation {
     pub fn new(
         bodies: Vec<Body>,
         edges: Vec<Edge>,
-        forces: Forces,
+        forces: GraphForces,
         priority: impl Fn(usize) -> bool,
     ) -> Self {
         let count = bodies.len();
@@ -174,7 +156,7 @@ impl Simulation {
         (min, max)
     }
 
-    pub fn configure(&mut self, forces: Forces) {
+    pub fn configure(&mut self, forces: GraphForces) {
         if self.forces != forces {
             self.forces = forces;
             self.wake();
@@ -334,7 +316,7 @@ mod tests {
                     b: 1,
                     weight: 1.,
                 }],
-                Forces::default(),
+                GraphForces::default(),
                 |_| false,
             );
             let left = Vec2::new(-100., 0.);
@@ -361,7 +343,7 @@ mod tests {
                 b: 1,
                 weight: 1.,
             }],
-            Forces::default(),
+            GraphForces::default(),
             |_| false,
         );
         sim.move_node(0, Vec2::new(400., 10.));
@@ -385,7 +367,7 @@ mod tests {
         let mut sim = Simulation::new(
             vec![Body::from_referring_pages(0); 1000],
             vec![],
-            Forces::default(),
+            GraphForces::default(),
             |_| false,
         );
         sim.move_node(23, sim.positions[22]);
