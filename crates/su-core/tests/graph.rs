@@ -20,9 +20,11 @@ fn graph_groups_references_by_resolved_page_pair() {
         [GraphLink {
             a,
             b,
-            references: 4
+            a_to_b: 3,
+            b_to_a: 1,
         }]
     );
+    assert_eq!(graph.links[0].references(), 4);
 }
 
 #[test]
@@ -35,6 +37,8 @@ fn graph_tracks_implicit_pages_as_links_are_edited() {
     assert_eq!(graph.pages.len(), 2);
     assert!(!graph.pages[1].is_explicit);
     assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].a_to_b, 1);
+    assert_eq!(graph.links[0].b_to_a, 0);
     db.update_block(block.id, "正文").unwrap();
     let graph = db.load_graph().unwrap();
     assert_eq!(graph.pages.len(), 1);

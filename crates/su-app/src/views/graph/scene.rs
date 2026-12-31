@@ -1,7 +1,7 @@
 use std::{collections::HashMap, rc::Rc};
 use su_core::model::{GraphPage, PageGraph};
 
-use super::physics::{Edge, Forces, Simulation, Vec2};
+use super::physics::{Body, Edge, Forces, Simulation, Vec2};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Filter {
@@ -68,8 +68,12 @@ impl Scene {
             .collect();
         let mut visible = vec![false; graph.pages.len()];
         let mut linked = vec![false; graph.pages.len()];
+        let mut referring_pages = vec![0; graph.pages.len()];
         for l in &graph.links {
             let (a, b) = (by_id[&l.a], by_id[&l.b]);
+            // Each pair occurs once. Count sources across the whole graph before filtering.
+            referring_pages[a] += usize::from(l.b_to_a > 0);
+            referring_pages[b] += usize::from(l.a_to_b > 0);
             if allowed(a) && allowed(b) {
                 linked[a] = true;
                 linked[b] = true;
@@ -99,11 +103,15 @@ impl Scene {
                 edges.push(Edge {
                     a,
                     b,
-                    weight: 1. + (l.references as f32).log2().min(5.) * 0.25,
+                    weight: 1. + (l.references() as f32).log2().min(5.) * 0.25,
                 });
             }
         }
-        let mut sim = Simulation::new(nodes.len(), edges, forces, |i| nodes[i].matched);
+        let bodies = nodes
+            .iter()
+            .map(|node| Body::from_referring_pages(referring_pages[node.page]))
+            .collect();
+        let mut sim = Simulation::new(bodies, edges, forces, |i| nodes[i].matched);
         // Relax the initial spiral before the first frame. Large graphs warm up incrementally.
         for _ in 0..if nodes.len() > LARGE_GRAPH { 1 } else { 22 } {
             sim.tick(None);
@@ -172,9 +180,7 @@ impl Scene {
     }
 
     pub fn radius(&self, i: usize) -> f32 {
-        let degree = self.sim.neighbors[i].len() as f32;
-        let r = 4.2 + degree.sqrt().min(6.) * 1.7;
-        (r * self.zoom.sqrt()).clamp(2.4, 17.)
+        (self.sim.bodies[i].radius * self.zoom.sqrt()).clamp(2.4, 26.)
     }
 
     pub fn hit(&self, p: Vec2) -> Option<usize> {
@@ -236,5 +242,44 @@ impl Scene {
         self.drag = None;
         self.set_hover(None);
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use su_core::storage::SuStorage;
+
+    #[test]
+    fn radius_tracks_distinct_referring_pages_across_filters() {
+        let mut db = SuStorage::open_in_memory().unwrap();
+        db.create_block("目录", "[[单次]] [[重复]] #重复 [[主题]] [[目录]]")
+            .unwrap();
+        db.create_block("目录", "[[重复]]").unwrap();
+        db.create_block("2026-12-31", "[[主题]]").unwrap();
+        let graph = Rc::new(db.load_graph().unwrap());
+        let mut scene = Scene::default();
+        let mut filter = Filter {
+            journals: true,
+            isolated: true,
+            ..Filter::default()
+        };
+        let radius = |scene: &Scene, name: &str| {
+            let i = (0..scene.nodes.len())
+                .find(|&i| scene.page(i).name == name)
+                .unwrap();
+            scene.radius(i)
+        };
+        scene.rebuild(graph.clone(), filter, "", Forces::default());
+        scene.zoom = 1.;
+        let topic = radius(&scene, "主题");
+        assert!(radius(&scene, "目录") < radius(&scene, "单次"));
+        assert_eq!(radius(&scene, "单次"), radius(&scene, "重复"));
+        assert!(topic > radius(&scene, "重复"));
+
+        filter.journals = false;
+        scene.rebuild(graph, filter, "目录", Forces::default());
+        scene.zoom = 1.;
+        assert_eq!(radius(&scene, "主题"), topic);
     }
 }

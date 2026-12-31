@@ -20,18 +20,24 @@ impl SuStorage {
             .collect::<Result<Vec<_>, _>>()?;
 
         // Use the same resolved page IDs as backlinks, including aliases and tags.
-        let links = tx.prepare(
-            "SELECT MIN(b.page_id, l.target_page_id), MAX(b.page_id, l.target_page_id), COUNT(*)
-             FROM block_links l JOIN blocks b ON b.id = l.block_id
-             WHERE b.page_id != l.target_page_id
-             GROUP BY 1, 2 ORDER BY 1, 2",
-        )?.query_map([], |row| {
-            Ok(GraphLink {
-                a: row.get(0)?,
-                b: row.get(1)?,
-                references: row.get(2)?,
-            })
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let links = tx
+            .prepare(
+                "SELECT MIN(b.page_id, l.target_page_id), MAX(b.page_id, l.target_page_id),
+                        COUNT(*) FILTER (WHERE b.page_id < l.target_page_id),
+                        COUNT(*) FILTER (WHERE b.page_id > l.target_page_id)
+                 FROM block_links l JOIN blocks b ON b.id = l.block_id
+                 WHERE b.page_id != l.target_page_id
+                 GROUP BY 1, 2 ORDER BY 1, 2",
+            )?
+            .query_map([], |row| {
+                Ok(GraphLink {
+                    a: row.get(0)?,
+                    b: row.get(1)?,
+                    a_to_b: row.get(2)?,
+                    b_to_a: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         tx.commit()?;
         Ok(PageGraph { pages, links })
     }

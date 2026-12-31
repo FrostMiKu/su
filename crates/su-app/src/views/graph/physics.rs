@@ -38,6 +38,24 @@ impl Mul<f32> for Vec2 {
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct Body {
+    pub radius: f32,
+    inverse_mass: f32,
+}
+
+impl Body {
+    pub fn from_referring_pages(count: usize) -> Self {
+        // Square-root growth with a soft limit keeps even large hubs responsive.
+        let root = (count as f32).sqrt();
+        let growth = root / (1. + root / 24.);
+        Self {
+            radius: 4.2 + 2. * growth,
+            inverse_mass: (1. + 0.35 * growth).recip(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Edge {
     pub a: usize,
     pub b: usize,
@@ -65,6 +83,7 @@ impl Default for Forces {
 
 #[derive(Default)]
 pub(super) struct Simulation {
+    pub bodies: Vec<Body>,
     pub positions: Vec<Vec2>,
     pub edges: Vec<Edge>,
     pub neighbors: Vec<Vec<usize>>,
@@ -79,11 +98,12 @@ pub(super) struct Simulation {
 impl Simulation {
     /// Start on a golden-angle spiral, with the most connected pages near the center.
     pub fn new(
-        count: usize,
+        bodies: Vec<Body>,
         edges: Vec<Edge>,
         forces: Forces,
         priority: impl Fn(usize) -> bool,
     ) -> Self {
+        let count = bodies.len();
         let mut neighbors = vec![vec![]; count];
         for &Edge { a, b, .. } in &edges {
             neighbors[a].push(b);
@@ -112,6 +132,7 @@ impl Simulation {
             }
         }
         Self {
+            bodies,
             neighbors,
             velocity: vec![Vec2::default(); order.len()],
             force: vec![Vec2::default(); order.len()],
@@ -225,7 +246,8 @@ impl Simulation {
             if Some(i) == pinned {
                 continue;
             }
-            let v = (self.velocity[i] + self.force[i]) * 0.72;
+            let acceleration = self.force[i] * self.bodies[i].inverse_mass;
+            let v = (self.velocity[i] + acceleration) * 0.72;
             // Limit individual displacements, including hubs with many springs.
             self.velocity[i] = v * (14. / v.length_sq().sqrt().max(14.));
             *p = *p + self.velocity[i] * self.heat;
@@ -234,13 +256,13 @@ impl Simulation {
     }
 }
 
-fn repel(delta: Vec2, mass: f32) -> Vec2 {
-    delta * (mass / delta.length_sq().max(64.))
+fn repel(delta: Vec2, count: f32) -> Vec2 {
+    delta * (count / delta.length_sq().max(64.))
 }
 
 #[derive(Default, Clone, Copy)]
 struct Cell {
-    mass: f32,
+    count: f32,
     center: Vec2,
     children: Option<usize>,
 }
@@ -253,10 +275,10 @@ impl Cell {
         let mut mid = Vec2::default();
         loop {
             let old = tree[i];
-            let mass = old.mass + 1.;
-            tree[i].center = old.center + (p - old.center) * (1. / mass);
-            tree[i].mass = mass;
-            if old.mass == 0. || half < 0.5 {
+            let count = old.count + 1.;
+            tree[i].center = old.center + (p - old.center) * (1. / count);
+            tree[i].count = count;
+            if old.count == 0. || half < 0.5 {
                 return;
             }
             let base = old.children.unwrap_or_else(|| {
@@ -281,13 +303,13 @@ impl Cell {
         {
             let mut force = Vec2::default();
             for child in &tree[base..base + 4] {
-                if child.mass > 0. {
+                if child.count > 0. {
                     force = force + child.repulsion(tree, p, half * 0.5);
                 }
             }
             return force;
         }
-        repel(delta, self.mass)
+        repel(delta, self.count)
     }
 }
 
@@ -300,9 +322,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn greater_mass_reduces_acceleration_without_changing_the_neighbors_motion() {
+        let step = |count| {
+            let mut sim = Simulation::new(
+                vec![
+                    Body::from_referring_pages(count),
+                    Body::from_referring_pages(0),
+                ],
+                vec![Edge {
+                    a: 0,
+                    b: 1,
+                    weight: 1.,
+                }],
+                Forces::default(),
+                |_| false,
+            );
+            let left = Vec2::new(-100., 0.);
+            let right = Vec2::new(100., 0.);
+            sim.move_node(0, left);
+            sim.move_node(1, right);
+            sim.tick(None);
+            (sim.positions[0].x - left.x, right.x - sim.positions[1].x)
+        };
+        let light = step(0);
+        let medium = step(4);
+        let heavy = step(100);
+        assert!(light.0 > medium.0 && medium.0 > heavy.0 && heavy.0 > 0.);
+        assert_eq!(light.1, medium.1);
+        assert_eq!(light.1, heavy.1);
+    }
+
+    #[test]
     fn springs_pull_connected_pages_together_and_drag_restarts_motion() {
         let mut sim = Simulation::new(
-            3,
+            vec![Body::from_referring_pages(0); 3],
             vec![Edge {
                 a: 0,
                 b: 1,
@@ -329,7 +382,12 @@ mod tests {
 
     #[test]
     fn large_graph_settles_even_when_nodes_overlap() {
-        let mut sim = Simulation::new(1000, vec![], Forces::default(), |_| false);
+        let mut sim = Simulation::new(
+            vec![Body::from_referring_pages(0); 1000],
+            vec![],
+            Forces::default(),
+            |_| false,
+        );
         sim.move_node(23, sim.positions[22]);
         for _ in 0..220 {
             sim.tick(None);
