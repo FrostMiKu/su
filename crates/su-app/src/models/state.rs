@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use mirui::core::history::HistoryLimits;
@@ -91,6 +92,8 @@ pub struct AppState {
     #[observe]
     pub directory_len: usize,
     page_index: Vec<Page>,
+    #[observe]
+    pub parent_page_names: Rc<HashSet<String>>,
     directory_revision: u64,
     #[observe]
     pub directory_day: chrono::NaiveDate,
@@ -206,6 +209,7 @@ impl Default for AppState {
             directory_pages: ModelList::new().into(),
             directory_len: 0,
             page_index: Vec::new(),
+            parent_page_names: Rc::default(),
             directory_revision: 0,
             directory_day: chrono::Local::now().date_naive(),
             all_pages_len: 0,
@@ -666,6 +670,14 @@ impl AppState {
         }
 
         self.all_pages_len = all_pages.len();
+        // Match the full "name/" prefix used by the child list, even for virtual ancestors.
+        let mut parents = HashSet::new();
+        for page in &all_pages {
+            for (index, _) in page.name.match_indices('/') {
+                parents.insert(page.name[..index].to_owned());
+            }
+        }
+        self.parent_page_names = Rc::new(parents);
         self.page_index = all_pages;
         self.filter_directory();
     }

@@ -473,6 +473,7 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
         retained_blocks: Vec::new(),
         backlink_order: Vec::new(),
         child_pages: Vec::new(),
+        descendant_count: 0,
         heatmap: Vec::new(),
         shadowed_aliases: Vec::new(),
     }

@@ -6,6 +6,106 @@ use su_core::model::{CoreCmd, today_journal_day};
 use super::HeadlessHarness;
 use crate::bridge::{navigate_back, navigate_home, open_page, open_workspace_route};
 use crate::models::Route;
+use crate::widgets::lucide::{Lucide, LucideIcon};
+
+fn page_icons(h: &HeadlessHarness, label: &str) -> Vec<Lucide> {
+    super::text_rects(h, label)
+        .into_iter()
+        .filter_map(|text| {
+            let midline = text.y + text.h / 2;
+            h.app
+                .world
+                .query::<LucideIcon>()
+                .iter()
+                .filter(|(node, _)| !mirui::ui::branch::is_hidden_in_tree(&h.app.world, *node))
+                .filter_map(|(node, icon)| Some((h.app.rect_of(node)?, icon.icon)))
+                .filter(|(r, _)| r.x + r.w <= text.x && (r.y..r.y + r.h).contains(&midline))
+                .max_by_key(|(r, _)| r.x)
+                .map(|(_, icon)| icon)
+        })
+        .collect()
+}
+
+#[test]
+fn recent_and_directory_icons_follow_the_first_and_last_subpage() {
+    let mut h = HeadlessHarness::new(false);
+    let timeout = Duration::from_secs(3);
+    h.create_block("项目", "计划");
+    h.create_block("项目集/笔记", "同名前缀");
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::AllPages);
+    assert!(h.wait_until(timeout, |h| h.state.has_canonical_page("项目集/笔记")));
+    h.app.advance_ms(1000);
+    h.app.try_step().unwrap();
+    assert_eq!(page_icons(&h, "项目"), [Lucide::FileText; 2]);
+
+    // A deeper page also belongs to 项目 when the intermediate page is virtual.
+    let leaf = "项目/设计/草图";
+    h.bus.send(CoreCmd::CreatePage { page_name: leaf.into() });
+    assert!(h.wait_until(timeout, |h| h.state.has_canonical_page(leaf)));
+    h.app.try_step().unwrap();
+    assert_eq!(page_icons(&h, "项目"), [Lucide::Files; 2]);
+    assert_eq!(page_icons(&h, leaf), [Lucide::FileText]);
+
+    let (page_id, _) = h.state.find_page_meta(leaf).unwrap();
+    h.bus.send(CoreCmd::DeletePage { page_id });
+    assert!(h.wait_until(timeout, |h| !h.state.has_canonical_page(leaf)));
+    h.app.try_step().unwrap();
+    assert_eq!(page_icons(&h, "项目"), [Lucide::FileText; 2]);
+}
+
+#[test]
+fn search_and_child_lists_distinguish_nested_parents_from_leaves() {
+    let mut h = HeadlessHarness::new(false);
+    h.create_block("项目/设计", "设计笔记");
+    h.create_block("项目/设计/草图", "线稿");
+    h.open_detail("项目");
+    h.app.try_step().unwrap();
+    super::text_rect(&h, "子页面 · 1");
+    assert_eq!(page_icons(&h, "设计"), [Lucide::Files]);
+    assert!(super::text_rects(&h, "设计/草图").is_empty());
+    assert!(super::text_rects(&h, "草图").is_empty());
+
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Search);
+    let _ = h.state.search_query().set_text("设计笔记");
+    assert!(h.wait_until(Duration::from_secs(3), |h| h.state.search_hits_len() == 1));
+    h.app.advance_ms(1000);
+    h.app.try_step().unwrap();
+    assert_eq!(page_icons(&h, "项目/设计"), [Lucide::Files; 2]);
+}
+
+#[test]
+fn subpage_navigation_opens_virtual_parents_one_level_at_a_time() {
+    let mut h = HeadlessHarness::new(false);
+    h.create_block("项目", "计划");
+    h.create_block("项目/设计/草图", "线稿");
+    h.create_block("项目/设计/原型", "交互");
+    h.create_block("项目/开发", "迭代");
+    h.open_detail("项目");
+    h.app.try_step().unwrap();
+    super::text_rect(&h, "子页面 · 2");
+    assert_eq!(page_icons(&h, "设计"), [Lucide::Files]);
+    assert_eq!(page_icons(&h, "开发"), [Lucide::FileText]);
+    super::snapshot(&mut h, "subpages-root");
+
+    super::click_label(&mut h, "设计");
+    assert!(h.wait_until(Duration::from_secs(3), |h| {
+        h.state.active_page().is_some_and(|d| d.page.name == "项目/设计")
+    }));
+    h.app.advance_ms(1000);
+    h.app.try_step().unwrap();
+    super::text_rect(&h, "子页面 · 2");
+    assert_eq!(page_icons(&h, "草图"), [Lucide::FileText]);
+    assert_eq!(page_icons(&h, "原型"), [Lucide::FileText]);
+    super::snapshot(&mut h, "subpages-design");
+
+    super::click_label(&mut h, "草图");
+    assert!(h.wait_until(Duration::from_secs(3), |h| {
+        h.state.active_page().is_some_and(|d| d.page.name == "项目/设计/草图")
+    }));
+    h.app.advance_ms(1000);
+    h.app.try_step().unwrap();
+    assert!(super::text_rects(&h, "子页面 · 2").is_empty());
+}
 
 #[test]
 fn settings_route_opens_without_duplicate_stacking_and_renders_all_tabs() {
@@ -622,7 +722,7 @@ fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
         .min_by_key(|r| r.y.to_bits())
         .expect("clickable 项目 parent breadcrumb rendered");
 
-    // 2. Clicking parent breadcrumb navigates directly to `项目`, showing `子层级页面 · 1`
+    // 2. Clicking the breadcrumb opens 项目 and its direct child.
     super::mouse_click(
         &mut h.app,
         crumb_rect.x + crumb_rect.w / 2,
@@ -641,7 +741,7 @@ fn subpage_breadcrumbs_inline_creator_and_context_menu_work_end_to_end() {
     let page = h.state.active_page().unwrap();
     let child = &page.child_pages[0];
     super::text_rect(&h, &format!("{} 条反向链接", child.backlink_count));
-    super::text_rect(&h, "子层级页面 · 1");
+    super::text_rect(&h, "子页面 · 1");
     super::snapshot(&mut h, "child-pages");
 
     // 3. Create a child page through the page menu.

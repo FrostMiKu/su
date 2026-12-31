@@ -17,7 +17,7 @@ const PAGE_FIELDS: &str = "p.id, p.name, p.journal_day, p.is_explicit, p.pinned,
     p.has_content,
     COUNT(DISTINCT l.block_id) AS backlink_count, p.updated_at";
 const PAGE_ORDER: &str =
-    "p.pinned DESC, backlink_count DESC, p.updated_at DESC, p.name ASC";
+    "COALESCE(p.pinned, 0) DESC, backlink_count DESC, COALESCE(p.updated_at, 0) DESC";
 
 struct BacklinkSectionData {
     backlinks: Vec<Block>,
@@ -33,7 +33,7 @@ impl SuStorage {
              FROM page_documents p
              LEFT JOIN block_links l ON l.target_page_id = p.id
              GROUP BY p.id
-             ORDER BY {PAGE_ORDER}",
+             ORDER BY {PAGE_ORDER}, p.name",
         ))?;
 
         let aliases_map = self.load_all_aliases_map()?;
@@ -63,36 +63,51 @@ impl SuStorage {
         Ok(Some(page))
     }
 
-    /// Fetch hierarchical child pages whose canonical name starts with `"{canonical_name}/"`
-    /// using an exact UTF-8 B-Tree index range scan on `pages(name)`.
-    fn list_child_pages(&self, canonical_name: &str) -> Result<Vec<Page>, RefactorError> {
+    /// Group descendants by their first path segment. Missing intermediate pages stay virtual.
+    /// The rename preview covers every stored descendant, including deeper levels.
+    fn list_child_pages(&self, canonical_name: &str) -> Result<(Vec<Page>, usize), RefactorError> {
         let lower_bound = format!("{canonical_name}/");
         // ASCII '/' (0x2F) + 1 == '0' (0x30), so `[prefix, upper)` matches exact UTF-8 prefix.
         let upper_bound = format!("{canonical_name}0");
+        // A stored child has its own backlink count. A virtual child gathers distinct
+        // referring blocks from its descendants, just as when opening that page.
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {PAGE_FIELDS}
-             FROM page_documents p
-             LEFT JOIN block_links l ON l.target_page_id = p.id
-             WHERE p.name >= ?1 AND p.name < ?2
-             GROUP BY p.id
-             ORDER BY {PAGE_ORDER}",
+            "WITH paths AS (
+                 SELECT id, substr(name, length(?1) + 1) AS suffix
+                 FROM pages WHERE name >= ?1 AND name < ?2
+             ), children AS (
+                 SELECT id, ?1 || substr(suffix, 1, instr(suffix || '/', '/') - 1) AS child_name
+                 FROM paths WHERE suffix <> '' AND substr(suffix, 1, 1) <> '/'
+             )
+             SELECT {PAGE_FIELDS}, c.child_name, COUNT(DISTINCT c.id) AS subtree_size
+             FROM children c
+             LEFT JOIN page_documents p ON p.name = c.child_name
+             LEFT JOIN block_links l ON l.target_page_id = c.id AND (p.id IS NULL OR p.id = c.id)
+             GROUP BY c.child_name
+             ORDER BY {PAGE_ORDER}, c.child_name",
         ))?;
         let empty_aliases = HashMap::new();
-        let mut rows = stmt
-            .query_map(params![&lower_bound, &upper_bound], |row| {
-                map_page_row(row, &empty_aliases)
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        if !rows.is_empty() {
-            let ids: Vec<i64> = rows.iter().map(|p| p.id).collect();
-            let mut aliases_map = self.load_aliases_for_page_ids(&ids)?;
-            for page in &mut rows {
-                if let Some(aliases) = aliases_map.remove(&page.id) {
-                    page.aliases = aliases;
-                }
-            }
+        let mut rows = stmt.query(params![lower_bound, upper_bound])?;
+        let mut children = Vec::new();
+        let mut descendant_count = 0;
+        while let Some(row) = rows.next()? {
+            descendant_count += row.get::<_, usize>("subtree_size")?;
+            let child = if row.get::<_, Option<i64>>("id")?.is_some() {
+                map_page_row(row, &empty_aliases)?
+            } else {
+                Page::virtual_page(
+                    &row.get::<_, String>("child_name")?,
+                    row.get("backlink_count")?,
+                )
+            };
+            children.push(child);
         }
-        Ok(rows)
+        let ids: Vec<_> = children.iter().map(|p| p.id).filter(|&id| id > 0).collect();
+        let mut aliases = self.load_aliases_for_page_ids(&ids)?;
+        for page in &mut children {
+            page.aliases = aliases.remove(&page.id).unwrap_or_default();
+        }
+        Ok((children, descendant_count))
     }
 
     /// Fetch pages referenced from blocks on a specific journal day.
@@ -258,7 +273,7 @@ impl SuStorage {
         let canonical = self.canonical_page_name(name_or_alias)?;
 
         let direct_page = self.find_page_by_name(&canonical)?;
-        let child_pages = self.list_child_pages(&canonical)?;
+        let (child_pages, descendant_count) = self.list_child_pages(&canonical)?;
         let BacklinkSectionData {
             backlinks,
             retained_blocks,
@@ -293,6 +308,7 @@ impl SuStorage {
             retained_blocks,
             backlink_order,
             child_pages,
+            descendant_count,
             heatmap,
             shadowed_aliases,
         })

@@ -266,7 +266,10 @@ pub struct PageViewData {
     /// following source-page document order.
     #[serde(default)]
     pub backlink_order: Vec<i64>,
+    /// Direct children, including virtual parents of deeper pages.
     pub child_pages: Vec<Page>,
+    /// Stored pages at every level below this page, used for cascade renames.
+    pub descendant_count: usize,
     pub heatmap: Vec<HeatmapDay>,
     /// Aliases configured on `page` that equal another existing page's canonical name,
     /// so route matching treats those names as belonging to that other page.

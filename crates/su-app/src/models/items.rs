@@ -47,15 +47,6 @@ pub fn compose_subpage_name(parent_name: &str, raw_child: &str) -> Option<String
     Some(format!("{parent}/{child}"))
 }
 
-/// Relative display label for `child_name` listed under `parent_name`.
-pub fn relative_subpage_label<'a>(parent_name: &str, child_name: &'a str) -> &'a str {
-    child_name
-        .strip_prefix(parent_name)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|rest| !rest.is_empty())
-        .unwrap_or(child_name)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct GraphForces {
     pub center: i32,

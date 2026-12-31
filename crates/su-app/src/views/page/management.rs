@@ -571,7 +571,7 @@ fn page_basics_tab(
                         }
                     }
 
-                    if ${ state.active_page().is_some_and(|d| !d.child_pages.is_empty()) } {
+                    if ${ state.active_page().is_some_and(|d| d.descendant_count > 0) } {
                         Row (gap: 7, align: AlignItems::Center) [PointerFocus::Preserve] {
                             Checkbox (
                                 frame: (15, 15),
@@ -596,9 +596,9 @@ fn page_basics_tab(
                                 text: ${
                                     let count = state
                                         .active_page()
-                                        .map(|d| d.child_pages.len())
+                                        .map(|d| d.descendant_count)
                                         .unwrap_or(0);
-                                    format!("同步重命名 {count} 个子页面")
+                                    format!("同步重命名各级子页面（共 {count} 个）")
                                 },
                                 font_size: 12,
                                 text_color: ColorToken::OnSurfaceVariant,
