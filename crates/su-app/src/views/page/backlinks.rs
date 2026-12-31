@@ -8,7 +8,7 @@ use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::{Block, PageViewData};
 
 use crate::bridge::{CoreBus, append_backlink_to_page, open_page};
-use crate::models::{ActiveEditor, AppState, DocumentKey, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, DocumentKey, EditorSuggestion, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::GHOST_BTN;
 use crate::widgets::block_editor::page_editor;
@@ -67,7 +67,7 @@ pub(super) fn backlinks_section(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
     requested_name: String,
@@ -155,7 +155,7 @@ fn backlink_page_group(
     groups: Computed<Rc<BacklinkGroups>>,
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -226,7 +226,7 @@ fn backlink_block_row(
     groups: Computed<Rc<BacklinkGroups>>,
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {

@@ -5,7 +5,7 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Scrollbar};
 
 use crate::bridge::{CoreBus, navigate_home, open_workspace_route};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, EditorSuggestion, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::sidebar::sections::{favorites_section, recent_section};
 use crate::views::toolbar::sidebar_toggle;
@@ -23,7 +23,7 @@ pub fn sidebar_panel(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -225,7 +225,7 @@ fn workspace_button(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
     route: &'static Route,
     icon: Lucide,

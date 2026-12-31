@@ -8,6 +8,7 @@ mod highlighting;
 mod markdown_blocks;
 mod rework;
 mod sidebar_and_settings;
+mod slash_commands;
 mod split_and_save;
 mod surface;
 mod toolbar;
@@ -37,7 +38,7 @@ use crate::bridge::{
 };
 use crate::fonts::build_font_manager;
 use crate::models::{
-    ActiveEditor, ActiveEditorHandle, AppState, AppStateHandle, LinkSuggest, LinkSuggestHandle,
+    ActiveEditor, ActiveEditorHandle, AppState, AppStateHandle, EditorSuggestion, EditorSuggestionHandle,
     NAV_PATH_CAPACITY, Route, UiPrefs, UiPrefsHandle,
 };
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
@@ -84,7 +85,7 @@ pub(super) struct HeadlessHarness {
     pub(super) bus: CoreBusHandle,
     pub(super) state: AppStateHandle,
     pub(super) editor: ActiveEditorHandle,
-    pub(super) suggest: LinkSuggestHandle,
+    pub(super) suggest: EditorSuggestionHandle,
     pub(super) prefs: UiPrefsHandle,
     pub(super) nav: <NavigationPath<Route> as mirui::core::model::BindType>::Shared,
     pub(super) tmp_dir: PathBuf,
@@ -190,7 +191,7 @@ impl HeadlessHarness {
         let _ = app.set_theme(theme_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
         let editor = app.add_model(ActiveEditor::default()).finish();
-        let suggest = app.add_model(LinkSuggest::default()).finish();
+        let suggest = app.add_model(EditorSuggestion::default()).finish();
         let nav = app
             .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
             .finish();

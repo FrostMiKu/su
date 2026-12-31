@@ -28,7 +28,7 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_keymap};
 use crate::fonts::build_font_manager;
-use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, EditorSuggestion, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
@@ -40,6 +40,7 @@ fn register_widgets<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     app.with_widget(rich_paragraph_render::view());
     app.with_widget(lucide_icon_render::view());
     app.with_widget(page_editor_render::view());
+    app.add_system(views::suggestion::sync_command_menu::system());
     app.with_widget(block_preview_render::view());
     app.with_widget(views::graph::graph_render::view());
 }
@@ -153,7 +154,7 @@ fn main() -> Result<(), SoftbufferError> {
 
             let state = app.add_model(AppState::default()).finish();
             let editor = app.add_model(ActiveEditor::default()).finish();
-            let suggest = app.add_model(LinkSuggest::default()).finish();
+            let suggest = app.add_model(EditorSuggestion::default()).finish();
             let nav = app
                 .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
                 .finish();
@@ -333,7 +334,7 @@ mod tests {
         let _ = app.set_theme(theme_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
         let editor = app.add_model(ActiveEditor::default()).finish();
-        let suggest = app.add_model(LinkSuggest::default()).finish();
+        let suggest = app.add_model(EditorSuggestion::default()).finish();
         let nav = app
             .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
             .finish();

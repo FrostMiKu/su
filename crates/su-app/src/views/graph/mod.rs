@@ -13,7 +13,7 @@ use mirui::ui::widgets::{ParagraphStyle, TextOverflow};
 
 use crate::bridge::CoreBus;
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, EditorSuggestion, EditorSuggestionRef,
     NavPathRef, Route,
 };
 use crate::theme::tokens;
@@ -33,7 +33,7 @@ pub struct GraphCanvas {
     bus: CoreBusRef,
     state: AppStateRef,
     editor: ActiveEditorRef,
-    suggest: LinkSuggestRef,
+    suggest: EditorSuggestionRef,
     nav: NavPathRef,
 }
 
@@ -42,7 +42,7 @@ pub fn graph_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let scene = Rc::new(RefCell::new(Scene::default()));

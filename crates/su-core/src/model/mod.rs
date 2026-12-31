@@ -14,6 +14,20 @@ pub fn today_journal_day() -> i32 {
     now.year() * 10000 + (now.month() as i32) * 100 + (now.day() as i32)
 }
 
+/// Offset a local calendar day, keeping the original day for out-of-range dates.
+pub fn shift_journal_day(day: i32, delta_days: i64) -> i32 {
+    let y = day / 10000;
+    let m = ((day / 100) % 100) as u32;
+    let d = (day % 100) as u32;
+    if let Some(date) = NaiveDate::from_ymd_opt(y, m, d)
+        && let Some(delta) = chrono::Duration::try_days(delta_days)
+        && let Some(shifted) = date.checked_add_signed(delta)
+    {
+        return shifted.year() * 10000 + (shifted.month() as i32) * 100 + (shifted.day() as i32);
+    }
+    day
+}
+
 /// Canonical page name for today's daily journal page, e.g. `"2026-12-29"`.
 pub fn today_page_name() -> String {
     format_journal_day(today_journal_day())

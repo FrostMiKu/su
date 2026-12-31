@@ -307,6 +307,9 @@ fn composing_key(ev: event!(Key), state: res!(TestInputMethod), commands: comman
     };
     match ev.physical {
         Some(KeyN) => commands.text_input().preedit(session, "ni", Some(2..2)),
+        Some(Slash) => commands.text_input().commit(session, "/"),
+        Some(KeyD) => commands.text_input().preedit(session, "daiban", Some(6..6)),
+        Some(KeyB) => commands.text_input().commit(session, "待办"),
         Some(Enter) => commands.text_input().commit(session, "你"),
         Some(Escape) => commands.text_input().cancel(session),
         _ => return false,

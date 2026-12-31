@@ -1,5 +1,6 @@
+use super::commands::SlashInput;
 use super::{PageEditor, code_block, layout::Hit};
-use crate::bridge::open_page;
+use crate::bridge::{open_page, update_suggestions};
 use mirui::input::event::input::TextCommitted;
 use mirui::prelude::*;
 use mirui::ui::text_input::{CompositionEnded, CompositionUpdated};
@@ -19,7 +20,9 @@ pub fn committed(node: entity!(), ev: event!(TextCommitted), editors: query!(Pag
         return true;
     }
     if !text.is_empty() && text != "\r" && !code_block::complete_marker(&mut doc, text) {
+        let typed = SlashInput::from_commit(&doc, text);
         doc.insert(text, TextEditKind::Insert);
+        update_suggestions(&editor.bus, &editor.suggest, &mut doc, typed);
     }
     true
 }
@@ -33,8 +36,9 @@ pub fn preedit(node: entity!(), ev: event!(CompositionUpdated), editors: query!(
             text.floor_char_boundary(s.end.min(text.len()))
         });
         doc.preedit = (!text.is_empty()).then(|| (text.to_owned(), at));
+        doc.suggestion_pending = doc.preedit.is_none();
         doc.touch();
-        e.suggest.close();
+        e.suggest.suspend();
     }
 }
 #[event]
@@ -46,6 +50,7 @@ pub fn composition_end(
     if let Some(e) = editors.get(node) {
         let mut doc = e.session.borrow_mut();
         if doc.preedit.take().is_some() {
+            doc.suggestion_pending = true;
             doc.touch();
         }
     }

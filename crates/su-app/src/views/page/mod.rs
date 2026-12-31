@@ -11,7 +11,7 @@ use crate::bridge::{CoreBus, navigate_back, open_page};
 use crate::fonts::{FontHost, FontRole};
 use crate::models::DocumentKey;
 use crate::models::{
-    ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs, page_leaf_heading,
+    ActiveEditor, AppState, AppStateRef, EditorSuggestion, Route, UiPrefs, page_leaf_heading,
     relative_subpage_label,
 };
 use crate::theme::tokens;
@@ -51,7 +51,7 @@ pub fn page_detail_view(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
     requested_name: String,
@@ -241,7 +241,7 @@ fn child_page_row(
     child: su_core::model::Page,
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let target_name = child.name.clone();

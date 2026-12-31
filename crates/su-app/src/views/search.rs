@@ -14,7 +14,7 @@ use su_core::model::CoreCmd;
 
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, EditorSuggestion, EditorSuggestionRef,
     NavPathRef, PageContextSource, Route, UiPrefs,
 };
 use crate::theme::tokens;
@@ -51,7 +51,7 @@ fn submit_new_page_input(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     nav: &NavPathRef,
 ) {
     let name = state.new_page_input().read(|s| s.trim().to_string());
@@ -73,7 +73,7 @@ pub fn search_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -264,7 +264,7 @@ fn search_hit_row(
     cell: model!(ListItem),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
@@ -362,7 +362,7 @@ pub fn all_pages_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -663,7 +663,7 @@ fn page_directory_row(
     cell: model!(ListItem),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {

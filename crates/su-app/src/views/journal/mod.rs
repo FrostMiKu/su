@@ -6,7 +6,7 @@ use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
 use crate::bridge::{CoreBus, open_page};
 use crate::fonts::{FontHost, FontRole};
 use crate::models::DocumentKey;
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, EditorSuggestion, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::block_editor::page_editor;
@@ -18,7 +18,7 @@ pub fn journal_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -109,7 +109,7 @@ fn journal_day_section(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {

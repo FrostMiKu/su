@@ -8,6 +8,19 @@ use mirui::types::Transform;
 /// Authentic Lucide (24x24 viewBox, round cap/join) stroke icon set for Su.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lucide {
+    SquareCheck,
+    Heading1,
+    Heading2,
+    Heading3,
+    List,
+    ListOrdered,
+    Quote,
+    Code,
+    Table,
+    Link,
+    Hash,
+    Clock,
+    CalendarPlus,
     Search,
     PanelLeft,
     Calendar,
@@ -46,6 +59,141 @@ impl Lucide {
     /// Return a lazily-built, zero-allocation static `Path` in Lucide's 24x24 coordinate space.
     pub fn path(self) -> &'static Path {
         match self {
+            Self::SquareCheck => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_rounded_rect(&mut p, 3., 3., 18., 18., 3.);
+                    polyline(&mut p, &[(8., 12.), (11., 15.), (16., 9.)]);
+                    p
+                })
+            }
+            Self::Heading1 | Self::Heading2 | Self::Heading3 => {
+                static PATHS: [OnceLock<Path>; 3] = [const { OnceLock::new() }; 3];
+                let level = match self {
+                    Self::Heading1 => 1,
+                    Self::Heading2 => 2,
+                    _ => 3,
+                };
+                PATHS[level - 1].get_or_init(|| {
+                    let mut p = Path::new();
+                    line(&mut p, 3., 5., 3., 19.);
+                    line(&mut p, 12., 5., 12., 19.);
+                    line(&mut p, 3., 12., 12., 12.);
+                    match level {
+                        1 => polyline(&mut p, &[(17., 13.), (20., 11.), (20., 19.)]),
+                        2 => {
+                            p.move_to(pt(16., 13.))
+                                .cubic_to(pt(16., 10.), pt(22., 10.), pt(21., 14.))
+                                .line_to(pt(16., 19.))
+                                .line_to(pt(22., 19.));
+                        }
+                        _ => {
+                            p.move_to(pt(16., 11.))
+                                .line_to(pt(21., 11.))
+                                .line_to(pt(18., 14.))
+                                .cubic_to(pt(24., 14.), pt(21., 22.), pt(16., 18.));
+                        }
+                    }
+                    p
+                })
+            }
+            Self::List | Self::ListOrdered => {
+                static PATHS: [OnceLock<Path>; 2] = [const { OnceLock::new() }; 2];
+                let ordered = self == Self::ListOrdered;
+                PATHS[usize::from(ordered)].get_or_init(|| {
+                    let mut p = Path::new();
+                    for y in [6., 12., 18.] {
+                        line(&mut p, 9., y, 21., y);
+                        if !ordered {
+                            line(&mut p, 3., y, 4., y);
+                        }
+                    }
+                    if ordered {
+                        polyline(&mut p, &[(2., 5.), (4., 4.), (4., 9.)]);
+                        p.move_to(pt(2., 15.))
+                            .cubic_to(pt(2., 13.), pt(6., 13.), pt(5., 16.))
+                            .line_to(pt(2., 20.))
+                            .line_to(pt(6., 20.));
+                    }
+                    p
+                })
+            }
+            Self::Quote => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for x in [3., 14.] {
+                        p.move_to(pt(x, 5.))
+                            .line_to(pt(x + 7., 5.))
+                            .line_to(pt(x + 7., 12.))
+                            .cubic_to(pt(x + 7., 16.), pt(x + 5., 19.), pt(x + 1., 19.))
+                            .line_to(pt(x + 1., 16.))
+                            .line_to(pt(x + 4., 12.))
+                            .line_to(pt(x, 12.))
+                            .close();
+                    }
+                    p
+                })
+            }
+            Self::Code => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    polyline(&mut p, &[(7., 7.), (2., 12.), (7., 17.)]);
+                    line(&mut p, 14., 4., 10., 20.);
+                    polyline(&mut p, &[(17., 7.), (22., 12.), (17., 17.)]);
+                    p
+                })
+            }
+            Self::Table => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_rounded_rect(&mut p, 3., 3., 18., 18., 2.);
+                    line(&mut p, 3., 9., 21., 9.);
+                    line(&mut p, 3., 15., 21., 15.);
+                    line(&mut p, 12., 9., 12., 21.);
+                    p
+                })
+            }
+            Self::Link => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    p.move_to(pt(10., 13.))
+                        .cubic_to(pt(12., 16.), pt(15., 15.), pt(17., 13.))
+                        .line_to(pt(20., 10.))
+                        .cubic_to(pt(25., 5.), pt(18., -1.), pt(13., 4.))
+                        .line_to(pt(11., 6.));
+                    p.move_to(pt(14., 11.))
+                        .cubic_to(pt(12., 8.), pt(9., 9.), pt(7., 11.))
+                        .line_to(pt(4., 14.))
+                        .cubic_to(pt(-1., 19.), pt(6., 25.), pt(11., 20.))
+                        .line_to(pt(13., 18.));
+                    p
+                })
+            }
+            Self::Hash => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    for i in [8., 16.] {
+                        line(&mut p, 4., i, 20., i);
+                        line(&mut p, i + 2., 3., i - 2., 21.);
+                    }
+                    p
+                })
+            }
+            Self::Clock => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_circle(&mut p, 12., 12., 9.5);
+                    polyline(&mut p, &[(12., 6.), (12., 12.), (16., 14.)]);
+                    p
+                })
+            }
             Self::Search => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
@@ -64,14 +212,19 @@ impl Lucide {
                     p
                 })
             }
-            Self::Calendar => {
-                static P: OnceLock<Path> = OnceLock::new();
-                P.get_or_init(|| {
+            Self::Calendar | Self::CalendarPlus => {
+                static PATHS: [OnceLock<Path>; 2] = [const { OnceLock::new() }; 2];
+                let plus = self == Self::CalendarPlus;
+                PATHS[usize::from(plus)].get_or_init(|| {
                     let mut p = Path::new();
                     line(&mut p, 8.0, 2.0, 8.0, 6.0);
                     line(&mut p, 16.0, 2.0, 16.0, 6.0);
                     add_rounded_rect(&mut p, 3.0, 4.0, 18.0, 18.0, 2.0);
                     line(&mut p, 3.0, 10.0, 21.0, 10.0);
+                    if plus {
+                        line(&mut p, 12., 13., 12., 18.);
+                        line(&mut p, 9.5, 15.5, 14.5, 15.5);
+                    }
                     p
                 })
             }

@@ -1,7 +1,7 @@
 use super::{BlockAction, Document, DocumentKey, Session};
 use mirui::prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
-use su_core::model::{Block, CoreCmd, SuggestItem, SuggestMode};
+use su_core::model::{Block, CoreCmd};
 
 pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 
@@ -199,113 +199,5 @@ impl ActiveEditor {
             doc.borrow_mut().block_action(idx, action);
         }
         self.close_block_menu();
-    }
-}
-/// Dual-mode inline autocomplete popover state (WikiLink `[[`/`【【` and Hashtag `#`/`＃`).
-#[model]
-#[derive(Default)]
-pub struct LinkSuggest {
-    #[observe]
-    pub open: bool,
-    #[observe]
-    pub mode_is_hashtag: bool,
-    #[observe]
-    pub query: String,
-    #[observe]
-    pub selected_idx: usize,
-    #[observe]
-    pub items: Vec<SuggestItem>,
-    pub trigger_start_byte: usize,
-    pub trigger_end_byte: usize,
-    pub latest_request_id: u64,
-}
-
-#[model]
-impl LinkSuggest {
-    pub fn begin_query(
-        &mut self,
-        mode: SuggestMode,
-        trigger_start: usize,
-        trigger_end: usize,
-        query: String,
-    ) {
-        self.latest_request_id = self.latest_request_id.wrapping_add(1);
-        self.open = true;
-        self.mode_is_hashtag = matches!(mode, SuggestMode::Hashtag);
-        self.trigger_start_byte = trigger_start;
-        self.trigger_end_byte = trigger_end;
-        self.query = query;
-        self.selected_idx = 0;
-    }
-
-    pub fn latest_request_id(&self) -> u64 {
-        self.latest_request_id
-    }
-
-    pub fn trigger_start_byte(&self) -> usize {
-        self.trigger_start_byte
-    }
-
-    pub fn trigger_end_byte(&self) -> usize {
-        self.trigger_end_byte
-    }
-
-    pub fn set_results(&mut self, request_id: u64, mode: SuggestMode, items: Vec<SuggestItem>) {
-        if request_id != self.latest_request_id || !self.open {
-            return;
-        }
-        self.mode_is_hashtag = matches!(mode, SuggestMode::Hashtag);
-        self.items = items;
-        if self.selected_idx >= self.items.len() {
-            self.selected_idx = 0;
-        }
-    }
-
-    pub fn close(&mut self) {
-        self.open = false;
-        self.items.clear();
-        self.selected_idx = 0;
-    }
-
-    pub fn move_up(&mut self) {
-        if self.items.is_empty() {
-            return;
-        }
-        if self.selected_idx == 0 {
-            self.selected_idx = self.items.len() - 1;
-        } else {
-            self.selected_idx -= 1;
-        }
-    }
-
-    pub fn move_down(&mut self) {
-        if self.items.is_empty() {
-            return;
-        }
-        self.selected_idx = (self.selected_idx + 1) % self.items.len();
-    }
-
-    pub fn mode(&self) -> SuggestMode {
-        if self.mode_is_hashtag {
-            SuggestMode::Hashtag
-        } else {
-            SuggestMode::WikiLink
-        }
-    }
-
-    pub fn selected_page_name(&self) -> Option<String> {
-        self.items
-            .get(self.selected_idx)
-            .map(|it| it.page_name.clone())
-    }
-
-    /// Completion target when accepting autocomplete via keyboard (`Enter` / `Tab`):
-    /// the highlighted candidate if present, or the trimmed non-empty query for new creation.
-    pub fn active_completion_target(&self) -> Option<String> {
-        if let Some(name) = self.selected_page_name() {
-            return Some(name);
-        }
-        let query = self.query.trim();
-        (!query.is_empty()).then(|| query.to_string())
     }
 }

@@ -2,10 +2,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use chrono::Datelike;
-
 use crate::model::{
-    Block, format_journal_day, format_time_hm, now_millis, today_journal_day,
+    Block, format_journal_day, format_time_hm, now_millis, shift_journal_day, today_journal_day,
 };
 use crate::refactor::RefactorError;
 use crate::storage::{SuStorage, row_to_block};
@@ -309,18 +307,4 @@ fn encode_export_filename(page_name: &str) -> String {
         }
     }
     encoded
-}
-
-fn shift_journal_day(day: i32, delta_days: i64) -> i32 {
-    let y = day / 10000;
-    let m = ((day / 100) % 100) as u32;
-    let d = (day % 100) as u32;
-    if let Some(nd) = chrono::NaiveDate::from_ymd_opt(y, m, d) {
-        if let Some(shifted) = nd.checked_add_signed(chrono::Duration::days(delta_days)) {
-            return shifted.year() * 10000
-                + (shifted.month() as i32) * 100
-                + (shifted.day() as i32);
-        }
-    }
-    day
 }

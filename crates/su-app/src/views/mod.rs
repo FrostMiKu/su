@@ -7,6 +7,7 @@ pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod styles;
+pub(crate) mod suggestion;
 pub mod toolbar;
 
 use mirui::prelude::*;
@@ -16,19 +17,19 @@ use mirui::ui::widgets::{SplitDirection, SplitRatioChanged};
 
 use crate::bridge::CoreBus;
 use crate::fonts::{FontHost, FontRole};
-use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
+use crate::models::{ActiveEditor, AppState, EditorSuggestion, SuggestionMenu, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::graph::graph_page;
 use crate::views::journal::journal_page;
 use crate::views::overlays::{
-    danger_confirm_modal, page_context_menu_popover, refactor_modal_card, suggest_popover_card,
-    toast_banner,
+    danger_confirm_modal, page_context_menu_popover, refactor_modal_card, toast_banner,
 };
 use crate::views::page::{page_detail_view, page_management_modal, subpage_creator_modal};
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
 use crate::widgets::block_editor::{block_action_menu_popover, block_preview};
+use suggestion::suggest_popover_card;
 use toolbar::{toolbar_panel, workspace_toolbar};
 
 const SIDEBAR_DEFAULT_RATIO: f32 = 0.21;
@@ -63,7 +64,7 @@ pub fn app_shell(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) {
@@ -153,13 +154,12 @@ pub fn app_shell(
                 toolbar_panel(popup.0, popup.1, state.clone())
             }
             walk ${
-                suggest
-                    .open()
-                    .then(|| editor.focused_editor_entity())
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            } with target by target.map(|e| (e.id, e.generation)) {
-                suggest_popover_card(target, editor.clone(), suggest.clone())
+                let menu = suggest.menu();
+                (menu != SuggestionMenu::Closed)
+                    .then(|| (editor.focused_editor_entity(), menu == SuggestionMenu::Slash))
+                    .into_iter().collect::<Vec<_>>()
+            } with target by (target.0.map(|e| (e.id, e.generation)), target.1) {
+                suggest_popover_card(target.0, target.1, editor.clone(), suggest.clone())
             }
             walk ${ editor.block_menu_target().into_iter().collect::<Vec<_>>() } with target by target.0 {
                 block_action_menu_popover(editor.clone())
@@ -219,7 +219,7 @@ fn create_route_page(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {

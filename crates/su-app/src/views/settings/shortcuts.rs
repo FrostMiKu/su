@@ -61,6 +61,10 @@ pub fn shortcuts_settings_tab() -> Entity {
                     }
                 }
                 Divider (color: tokens::HAIRLINE)
+                shortcut_row("打开快捷命令", "/ 或 ／")
+                shortcut_row("选择快捷命令", "↑ / ↓")
+                shortcut_row("执行快捷命令", "Enter 或 Tab")
+                shortcut_row("关闭快捷命令并保留原文", "Esc")
                 shortcut_row("插入页面双链", "[[ 或 【【")
                 shortcut_row("插入多级标签", "# 或 ＃")
                 shortcut_row("分段或续写列表、引用与代码", "Enter")

@@ -1,5 +1,6 @@
 mod clipboard;
 mod code_block;
+pub(crate) mod commands;
 mod drag;
 mod handle;
 mod highlight;
@@ -13,7 +14,7 @@ mod table;
 use crate::bridge::{CoreBus, expected_page_name, flush_and_exit_editor};
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, CoreBusRef, DocumentKey, LinkSuggest, LinkSuggestRef,
+    ActiveEditor, ActiveEditorRef, CoreBusRef, DocumentKey, EditorSuggestion, EditorSuggestionRef,
     NavPathRef, Route, Session, UiPrefs,
 };
 use handle::{BLOCK_DRAG_GROUP, block_grip_handle};
@@ -39,7 +40,7 @@ pub struct PageEditor {
     code_headers: Signal<Vec<(usize, i32, i32)>>,
     editor: ActiveEditorRef,
     bus: CoreBusRef,
-    suggest: LinkSuggestRef,
+    suggest: EditorSuggestionRef,
     nav: NavPathRef,
 }
 
@@ -95,7 +96,7 @@ fn hover(
 pub fn page_editor(
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
     key: DocumentKey,

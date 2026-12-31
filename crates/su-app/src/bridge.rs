@@ -14,12 +14,13 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::fonts::{FontChoice, FontHost, FontRole};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, DocumentKey, GraphStatus,
-    LinkSuggest, LinkSuggestRef, NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end,
-    detect_trigger, format_completion,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, Document, DocumentKey,
+    EditorSuggestion, EditorSuggestionRef, GraphStatus, NavPathRef, Route, UiPrefs, UiPrefsRef,
+    completion_replace_end, detect_trigger, format_completion,
 };
 use crate::theme::theme_for_dark_mode;
 use crate::views::{page::title_opacity, toolbar::DocumentScroll};
+use crate::widgets::block_editor::commands::SlashInput;
 
 /// Local filesystem directories exposed to Settings and export flows (single source of truth).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +81,7 @@ pub fn bridge_tick(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
     commands: commands!(),
@@ -169,20 +170,10 @@ pub fn bridge_tick(
 
     if let Some(doc) = editor.active() {
         // Desktop backends can send a text commit alongside a shortcut in this input batch.
-        let pending = {
-            let mut doc = doc.borrow_mut();
-            doc.suppressed = None;
-            std::mem::take(&mut doc.suggestion_pending)
-        };
-        if pending {
-            let doc = doc.borrow();
-            let line = &doc.syntax.lines[doc.line()];
-            if doc.selection.is_empty() && !line.code && doc.preedit.is_none() {
-                doc.buffer
-                    .read_str(|text| update_suggest_for_text(bus, editor, suggest, text));
-            } else {
-                suggest.close();
-            }
+        let mut doc = doc.borrow_mut();
+        doc.suppressed = None;
+        if doc.suggestion_pending {
+            update_suggestions(bus, suggest, &mut doc, None);
         }
     }
     let dt_ms = u32::from(delta.0.min(100));
@@ -212,24 +203,35 @@ pub fn bridge_tick(
     state.tick_toast(dt_ms);
 }
 
-fn update_suggest_for_text(
+pub(crate) fn update_suggestions(
     bus: &CoreBusRef,
-    editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
-    text: &str,
+    suggest: &EditorSuggestionRef,
+    doc: &mut Document,
+    typed_slash: Option<SlashInput>,
 ) {
-    let cursor = editor.cursor_byte().min(text.len());
-    if let Some((mode, trig_start, query)) = detect_trigger(text, cursor) {
-        suggest.begin_query(mode, trig_start, cursor, query.clone());
-        let req_id = suggest.latest_request_id();
+    doc.suggestion_pending = false;
+    if doc.preedit.is_some() {
+        suggest.suspend();
+        return;
+    }
+    if !doc.selection.is_empty() || doc.syntax.lines[doc.line()].code {
+        suggest.close();
+        return;
+    }
+
+    // A slash inside a page name or hierarchical tag belongs to that query.
+    let cursor = doc.selection.cursor;
+    let link = doc.buffer.read_str(|text| detect_trigger(text, cursor));
+    if let Some((mode, start, query)) = link {
+        suggest.begin_query(mode, start, cursor, query.clone());
         bus.send(CoreCmd::QuerySuggest {
-            request_id: req_id,
+            request_id: suggest.latest_request_id(),
             mode,
             query,
             limit: 8,
         });
-    } else if suggest.open() {
-        suggest.close();
+    } else {
+        suggest.update_slash(doc, typed_slash);
     }
 }
 
@@ -238,7 +240,7 @@ pub(crate) fn apply_core_event(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     nav: &NavPathRef,
 ) {
     match event {
@@ -492,7 +494,11 @@ pub(crate) fn apply_core_event(
     }
 }
 
-pub fn flush_and_exit_editor(bus: &CoreBusRef, editor: &ActiveEditorRef, suggest: &LinkSuggestRef) {
+pub fn flush_and_exit_editor(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &EditorSuggestionRef,
+) {
     suggest.close();
     for cmd in editor.poll_saves(u32::MAX) {
         bus.send(cmd);
@@ -508,7 +514,7 @@ pub fn flush_and_exit_editor(bus: &CoreBusRef, editor: &ActiveEditorRef, suggest
 pub fn append_backlink_to_page(
     bus: &CoreBusRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     key: DocumentKey,
     fallback_content: String,
     target_page: String,
@@ -554,7 +560,7 @@ pub fn on_app_quit(
     _ev: event!(mirui::input::event::lifecycle::Quit),
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
 ) {
     flush_and_exit_editor(bus, editor, suggest);
 }
@@ -563,13 +569,15 @@ pub fn on_app_quit(
 /// the new UTF-8 byte offset right at the end of the inserted link/tag.
 pub fn accept_suggest_candidate(
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     page_name: &str,
 ) -> usize {
-    let mode = suggest.mode();
-    let start = suggest.trigger_start_byte();
+    let Some((mode, range)) = suggest.link_target() else {
+        return editor.cursor_byte();
+    };
+    let start = range.start;
     let text = editor.edit_draft_text();
-    let end = completion_replace_end(mode, &text, suggest.trigger_end_byte());
+    let end = completion_replace_end(mode, &text, range.end);
     let replacement = format_completion(mode, page_name);
     editor.apply_completion(start, end, &replacement);
     let new_cursor = editor.cursor_byte();
@@ -583,7 +591,7 @@ pub fn on_keymap(
     ev: event!(KeymapTriggered),
     bus: model!(CoreBus),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) {
@@ -607,7 +615,7 @@ pub fn open_workspace_route(
     bus: &CoreBusRef,
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     route: Route,
 ) {
     if nav.top().as_ref() == Some(&route) {
@@ -634,7 +642,7 @@ pub fn open_page(
     bus: &CoreBusRef,
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     page_name: String,
 ) {
     let trimmed = page_name.trim().to_string();
@@ -652,7 +660,7 @@ pub fn navigate_back(
     state: &AppStateRef,
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     prefs: &UiPrefsRef,
 ) {
     flush_and_exit_editor(bus, editor, suggest);
@@ -681,7 +689,7 @@ pub fn navigate_home(
     state: &AppStateRef,
     nav: &NavPathRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     prefs: &UiPrefsRef,
 ) {
     flush_and_exit_editor(bus, editor, suggest);

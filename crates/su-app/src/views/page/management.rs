@@ -11,7 +11,7 @@ use su_core::model::{CoreCmd, DeleteMode, PageViewData, RefactorAction};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor, open_page};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, LinkSuggest, LinkSuggestRef,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, EditorSuggestion, EditorSuggestionRef,
     NavPathRef, Route, compose_subpage_name,
 };
 use crate::theme::tokens;
@@ -23,7 +23,7 @@ fn submit_subpage_creation(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
     nav: &NavPathRef,
 ) {
     let Some(parent_name) = state.active_page().map(|v| v.page.name) else {
@@ -46,7 +46,7 @@ fn submit_page_rename(
     bus: &CoreBusRef,
     state: &AppStateRef,
     editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
+    suggest: &EditorSuggestionRef,
 ) {
     let Some(view) = state.active_page().filter(|v| v.page.id > 0) else {
         return;
@@ -138,7 +138,7 @@ pub fn subpage_creator_modal(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let focused = Signal::new(false);
@@ -274,7 +274,7 @@ pub fn page_management_modal(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
 ) -> Entity {
     ui! {
         Stack (style: [StylePreset::OVERLAY, StylePreset::CENTER]) {
@@ -412,7 +412,7 @@ fn page_basics_tab(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
 ) -> Entity {
     let rename_focused = Signal::new(false);
     let rename_border = rename_focused.clone();
@@ -769,7 +769,7 @@ fn page_references_tab(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
 ) -> Entity {
     ui! {
         Column (width: Dimension::FULL, gap: 12) {

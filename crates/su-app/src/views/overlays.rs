@@ -4,187 +4,14 @@ use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popove
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::CoreCmd;
 
-use crate::bridge::{CoreBus, accept_suggest_candidate, flush_and_exit_editor, open_page};
+use crate::bridge::{CoreBus, flush_and_exit_editor, open_page};
 use crate::models::{
-    ActiveEditor, AppState, LinkSuggest, PageContextMenu, PageContextSource, PendingDangerAction,
+    ActiveEditor, AppState, EditorSuggestion, PageContextMenu, PageContextSource, PendingDangerAction,
     Route,
 };
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, DANGER_BTN, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::lucide::{Lucide, LucideIcon};
-
-/// Dual-mode WikiLink (`[[`/`【【`) & Hashtag (`#`/`＃`) autocomplete popover card.
-///
-/// Annotated with `[PointerFocus::Preserve]` so clicking a candidate never steals focus
-/// from the active `TextInput` or interrupts an active CJK IME session.
-#[compose]
-pub fn suggest_popover_card(
-    anchor_entity: Option<Entity>,
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-) -> Entity {
-    let anchor = match anchor_entity {
-        Some(target) => AnchorTarget::Caret(target),
-        None => AnchorTarget::Point(Point {
-            x: Fixed::from_int(284),
-            y: Fixed::from_int(220),
-        }),
-    };
-    let popover = Popover::new(anchor)
-        .with_placement(Placement::BottomStart)
-        .with_offset(Fixed::from_int(4))
-        .with_dismiss(DismissPolicy::PassThrough);
-
-    ui! {
-        View (
-            width: 332,
-            padding: (12, 10),
-            bg_color: tokens::CANVAS,
-            border: (ColorToken::Outline, 1),
-            border_radius: 10
-        ) [PointerFocus::Preserve, popover] on Popover::Dismissed {
-            suggest.close();
-        } {
-            Column (width: Dimension::FULL, gap: 6) [PointerFocus::Preserve] {
-                    Row (
-                        width: Dimension::FULL,
-                        justify: JustifyContent::SpaceBetween,
-                        align: AlignItems::Center
-                    ) [PointerFocus::Preserve] {
-                        Text (
-                            text: ${
-                                if suggest.mode_is_hashtag() {
-                                    format!("# 标签补全 · {}", suggest.query())
-                                } else {
-                                    format!("[[ 双链补全 · {}", suggest.query())
-                                }
-                            },
-                            font_size: 12,
-                            text_color: ColorToken::Primary,
-                            paragraph: ParagraphStyle::label_start()
-                        )
-                        Button (
-                            style: SUBTLE_BTN,
-                            height: 22,
-                            padding: (6, 2),
-                            size: ButtonSize::Compact
-                        ) [PointerFocus::Preserve] on Tap {
-                            suggest.close();
-                        } {
-                            View (frame: 12, shrink: 0) [
-                                LucideIcon::new(Lucide::X, ColorToken::OnSurfaceVariant)
-                            ]
-                        }
-                    }
-
-                    Divider (color: tokens::HAIRLINE)
-
-                    if ${ suggest.items().is_empty() } {
-                        Row (
-                            width: Dimension::FULL,
-                            justify: JustifyContent::SpaceBetween,
-                            align: AlignItems::Center
-                        ) [PointerFocus::Preserve] {
-                            Text (
-                                "暂无已有页面，可直接创建：",
-                                font_size: 12,
-                                text_color: ColorToken::OnSurfaceVariant,
-                                paragraph: ParagraphStyle::label_start()
-                            )
-                            if ${ !suggest.query().trim().is_empty() } {
-                                Button (
-                                    text: ${ format!("插入「{}」", suggest.query().trim()) },
-                                    style: PRIMARY_BTN,
-                                    size: ButtonSize::Compact
-                                ) [PointerFocus::Preserve] on Tap {
-                                    let q = suggest.query().trim().to_string();
-                                    if !q.is_empty() {
-                                        let _ = accept_suggest_candidate(&editor, &suggest, &q);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Column (width: Dimension::FULL, gap: 3) [PointerFocus::Preserve] {
-                            walk ${ suggest.items().into_iter().enumerate().collect::<Vec<_>>() } with pair {
-                                suggest_candidate_row(
-                                    pair.0,
-                                    pair.1,
-                                    editor.clone(),
-                                    suggest.clone(),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-#[compose]
-fn suggest_candidate_row(
-    idx: usize,
-    item: su_core::model::SuggestItem,
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-) -> Entity {
-    let alias_hint = item
-        .matched_alias
-        .as_ref()
-        .map(|a| format!(" ({a})"))
-        .unwrap_or_default();
-    let prefix = if suggest.mode_is_hashtag() { "# " } else { "" };
-    let label = format!("{prefix}{}{alias_hint}", item.page_name);
-    let count_label = format!("{}", item.backlink_count);
-    let target_name = item.page_name;
-
-    ui! {
-        Button (
-            width: Dimension::FULL,
-            height: 30,
-            padding: (10, 4),
-            justify: JustifyContent::SpaceBetween,
-            align: AlignItems::Center,
-            border_radius: 6,
-            size: ButtonSize::Custom,
-            normal_color: ${
-                if idx == suggest.selected_idx() {
-                    ColorToken::Primary
-                } else {
-                    tokens::CARD_BG
-                }
-            }
-        ) [PointerFocus::Preserve] {
-            Text (
-                label,
-                font_size: 13,
-                text_color: ${
-                    if idx == suggest.selected_idx() {
-                        ColorToken::OnPrimary
-                    } else {
-                        ColorToken::OnSurface
-                    }
-                },
-                paragraph: ParagraphStyle::label_start()
-            )
-            Text (
-                count_label,
-                font: FontToken::Mono,
-                font_size: 11,
-                text_color: ${
-                    if idx == suggest.selected_idx() {
-                        ColorToken::OnPrimary
-                    } else {
-                        tokens::TEXT_FAINT
-                    }
-                },
-                paragraph: ParagraphStyle::label_end()
-            )
-        } on Tap {
-            let _ = accept_suggest_candidate(&editor, &suggest, &target_name);
-        }
-    }
-}
 
 /// Global Refactor Preview Confirmation Dialog overlay.
 #[compose]
@@ -356,7 +183,7 @@ pub fn page_context_menu_popover(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let page_name = menu.page_name.clone();
@@ -555,7 +382,7 @@ pub fn danger_confirm_modal(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
 ) -> Entity {
     ui! {
         View (

@@ -20,6 +20,7 @@ pub struct MarkdownDocument {
     pub blocks: Vec<Range<usize>>,
     pub lines: Vec<MarkdownLine>,
     fences: Vec<FencedCode>,
+    inline_code: Vec<Range<usize>>,
 }
 
 #[derive(Debug)]
@@ -175,6 +176,7 @@ impl MarkdownDocument {
         let links = parse_inline_spans(source);
         let mut blocks: Vec<Range<usize>> = Vec::new();
         let mut fences = Vec::new();
+        let mut inline_code = Vec::new();
         let mut depth = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
         let mut style = InlineStyle::default();
@@ -194,6 +196,9 @@ impl MarkdownDocument {
                 }
             }
             let code = matches!(event, Event::Code(_));
+            if code {
+                inline_code.push(range.clone());
+            }
             match event {
                 Event::Start(tag) => {
                     depth += 1;
@@ -376,7 +381,15 @@ impl MarkdownDocument {
             blocks,
             lines,
             fences,
+            inline_code,
         }
+    }
+
+    pub fn is_inline_code(&self, byte: usize) -> bool {
+        let index = self.inline_code.partition_point(|span| span.end <= byte);
+        self.inline_code
+            .get(index)
+            .is_some_and(|span| span.contains(&byte))
     }
 
     pub fn code_body(&self, fence: &FencedCode) -> &[MarkdownLine] {

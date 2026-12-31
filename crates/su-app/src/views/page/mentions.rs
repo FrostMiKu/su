@@ -4,7 +4,7 @@ use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 use su_core::model::{CoreCmd, UnlinkedMention};
 
 use crate::bridge::{CoreBus, flush_and_exit_editor, open_page};
-use crate::models::{ActiveEditor, AppState, AppStateRef, LinkSuggest, Route};
+use crate::models::{ActiveEditor, AppState, AppStateRef, EditorSuggestion, Route};
 use crate::theme::tokens;
 use crate::views::styles::{SUBTLE_BTN, TWO_LINE_SNIPPET};
 use crate::widgets::lucide::{Lucide, LucideIcon};
@@ -34,7 +34,7 @@ pub fn unlinked_mentions_panel(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
     requested_name: String,
 ) -> Entity {

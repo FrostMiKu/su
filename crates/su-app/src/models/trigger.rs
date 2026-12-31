@@ -1,6 +1,25 @@
 use su_core::model::SuggestMode;
 use su_core::parser::{is_valid_tag_char, is_valid_wikilink_target};
 
+/// Canonical marker inserted by completions and the command menu.
+pub fn completion_marker(mode: SuggestMode) -> &'static str {
+    match mode {
+        SuggestMode::WikiLink => "[[",
+        SuggestMode::Hashtag => "#",
+    }
+}
+
+fn last_marker(line: &str, mode: SuggestMode) -> Option<(usize, usize)> {
+    let full_width = match mode {
+        SuggestMode::WikiLink => "【【",
+        SuggestMode::Hashtag => "＃",
+    };
+    [completion_marker(mode), full_width]
+        .into_iter()
+        .filter_map(|marker| Some((line.rfind(marker)?, marker.len())))
+        .max_by_key(|&(start, _)| start)
+}
+
 /// Detect whether the cursor sits immediately after a WikiLink (`[[` / `【【`)
 /// or Hashtag (`#` / `＃`) autocomplete trigger.
 ///
@@ -14,21 +33,7 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
     let line_start = prefix.rfind('\n').map(|p| p + 1).unwrap_or(0);
     let line = &prefix[line_start..];
 
-    // 1. Check WikiLink trigger `[[` or full-width `【【`
-    let wl_half = line.rfind("[[");
-    let wl_full = line.rfind("【【");
-    let wl_pos = match (wl_half, wl_full) {
-        (Some(a), Some(b)) => Some(if a >= b {
-            (a, 2usize)
-        } else {
-            (b, "【【".len())
-        }),
-        (Some(a), None) => Some((a, 2)),
-        (None, Some(b)) => Some((b, "【【".len())),
-        (None, None) => None,
-    };
-
-    if let Some((rel_pos, trig_len)) = wl_pos {
+    if let Some((rel_pos, trig_len)) = last_marker(line, SuggestMode::WikiLink) {
         let after = &line[rel_pos + trig_len..];
         if (after.is_empty() || is_valid_wikilink_target(after)) && !after.contains("】】") {
             return Some((
@@ -39,21 +44,7 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
         }
     }
 
-    // 2. Check Hashtag trigger `#` or full-width `＃`
-    let ht_half = line.rfind('#');
-    let ht_full = line.rfind('＃');
-    let ht_pos = match (ht_half, ht_full) {
-        (Some(a), Some(b)) => Some(if a >= b {
-            (a, 1usize)
-        } else {
-            (b, '＃'.len_utf8())
-        }),
-        (Some(a), None) => Some((a, 1)),
-        (None, Some(b)) => Some((b, '＃'.len_utf8())),
-        (None, None) => None,
-    };
-
-    if let Some((rel_pos, trig_len)) = ht_pos {
+    if let Some((rel_pos, trig_len)) = last_marker(line, SuggestMode::Hashtag) {
         let abs_pos = line_start + rel_pos;
         let left_ok = if abs_pos == 0 {
             true
@@ -77,10 +68,12 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
 /// - WikiLink -> `[[实体名]]`
 /// - Hashtag  -> `#标签名 ` (with trailing half-width space so subsequent CJK text stays separate)
 pub fn format_completion(mode: SuggestMode, canonical_name: &str) -> String {
-    match mode {
-        SuggestMode::WikiLink => format!("[[{canonical_name}]]"),
-        SuggestMode::Hashtag => format!("#{canonical_name} "),
-    }
+    let marker = completion_marker(mode);
+    let suffix = match mode {
+        SuggestMode::WikiLink => "]]",
+        SuggestMode::Hashtag => " ",
+    };
+    format!("{marker}{canonical_name}{suffix}")
 }
 
 /// Extend `trigger_end` past auto-paired closing WikiLink brackets (`]]` / `】】`)

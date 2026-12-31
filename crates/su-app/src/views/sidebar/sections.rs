@@ -5,7 +5,7 @@ use mirui::ui::widgets::{ButtonSize, ParagraphStyle, TextOverflow};
 
 use crate::bridge::{CoreBus, open_page};
 use crate::models::{
-    ActiveEditor, AppState, LinkSuggest, PageContextSource, Route, SidebarPageEntry, UiPrefs,
+    ActiveEditor, AppState, EditorSuggestion, PageContextSource, Route, SidebarPageEntry, UiPrefs,
 };
 use crate::theme::tokens;
 use crate::views::styles::SIDEBAR_ROW_BTN;
@@ -23,7 +23,7 @@ pub fn favorites_section(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -97,7 +97,7 @@ pub fn recent_section(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -188,7 +188,7 @@ fn sidebar_page_row(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let target_name = entry.page_name.clone();

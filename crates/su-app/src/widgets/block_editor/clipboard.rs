@@ -72,6 +72,7 @@ pub fn paste(
         .find(|f| f.mime().eq_ignore_ascii_case("text/plain"))
         .ok_or(ClipboardError::Unsupported)?;
     let text = std::str::from_utf8(format.bytes()).map_err(|_| ClipboardError::InvalidData)?;
+    editor.suggest.close();
     editor.session.borrow_mut().insert(
         &text.replace("\r\n", "\n").replace('\r', "\n"),
         TextEditKind::Other,

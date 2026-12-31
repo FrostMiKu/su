@@ -3,7 +3,7 @@ use super::{
     layout::Layout,
     markdown_edit::{EnterAction, resolve_enter, resolve_tab},
 };
-use crate::bridge::accept_suggest_candidate;
+use crate::bridge::{accept_suggest_candidate, update_suggestions};
 use crate::models::Document;
 use mirui::input::event::input::{
     KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
@@ -292,13 +292,16 @@ pub fn key(
         }
         return true;
     }
+    if e.session.borrow().suggestion_pending {
+        update_suggestions(&e.bus, &e.suggest, &mut e.session.borrow_mut(), None);
+    }
     if e.suggest.open() {
         match k {
-            ArrowUp => {
+            ArrowUp if mods == KeyModifiers::default() => {
                 e.suggest.move_up();
                 return true;
             }
-            ArrowDown => {
+            ArrowDown if mods == KeyModifiers::default() => {
                 e.suggest.move_down();
                 return true;
             }
@@ -307,6 +310,9 @@ pub fn key(
                 return true;
             }
             Enter | Tab if mods == KeyModifiers::default() => {
+                if let Some(command) = e.suggest.selected_command() {
+                    return super::commands::execute(&e.editor, &e.suggest, command);
+                }
                 if let Some(name) = e.suggest.active_completion_target() {
                     accept_suggest_candidate(&e.editor, &e.suggest, &name);
                     return true;

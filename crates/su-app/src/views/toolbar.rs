@@ -9,7 +9,7 @@ use su_core::model::CoreCmd;
 use super::graph::{graph_panel, graph_toolbar};
 use crate::bridge::{CoreBus, navigate_back, navigate_home, open_page, open_workspace_route};
 use crate::models::{
-    ActiveEditor, AppState, LinkSuggest, Route, ToolbarMenu, UiPrefs, page_leaf_heading,
+    ActiveEditor, AppState, EditorSuggestion, Route, ToolbarMenu, UiPrefs, page_leaf_heading,
     page_parent_breadcrumbs,
 };
 use crate::theme::tokens;
@@ -149,7 +149,7 @@ pub(super) fn workspace_toolbar(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -214,7 +214,7 @@ fn leading_zone(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
@@ -248,7 +248,7 @@ fn context_zone(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     ui! {
@@ -396,7 +396,7 @@ fn actions_zone(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
+    suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
