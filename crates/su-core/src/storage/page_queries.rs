@@ -18,6 +18,8 @@ const PAGE_FIELDS: &str = "p.id, p.name, p.journal_day, p.is_explicit, p.pinned,
     COUNT(DISTINCT l.block_id) AS backlink_count, p.updated_at";
 const PAGE_ORDER: &str =
     "COALESCE(p.pinned, 0) DESC, backlink_count DESC, COALESCE(p.updated_at, 0) DESC";
+const BACKLINK_ORDER: &str = "sp.journal_day DESC NULLS LAST, sp.created_at DESC, sp.name ASC,
+    b.sort_order ASC, b.created_at ASC, b.id ASC";
 
 struct BacklinkSectionData {
     backlinks: Vec<Block>,
@@ -160,7 +162,7 @@ impl SuStorage {
         canonical_name: &str,
     ) -> Result<Vec<Block>, RefactorError> {
         let like_pattern = format!("{}/%", escape_like(canonical_name));
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT DISTINCT b.id, b.page_id, sp.name, sp.journal_day, b.created_at, b.updated_at, b.content
              FROM blocks b
              INNER JOIN pages sp ON sp.id = b.page_id
@@ -168,8 +170,8 @@ impl SuStorage {
              INNER JOIN pages tp ON tp.id = l.target_page_id
              WHERE (tp.name = ?1 OR tp.name LIKE ?2 ESCAPE '\\')
                AND sp.name != ?1
-             ORDER BY COALESCE(sp.journal_day, 0) DESC, sp.name ASC, b.sort_order ASC, b.created_at ASC, b.id ASC",
-        )?;
+             ORDER BY {BACKLINK_ORDER}",
+        ))?;
         let rows = stmt
             .query_map(params![canonical_name, &like_pattern], row_to_block)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -220,7 +222,7 @@ impl SuStorage {
                    )
                    OR b.id IN ({placeholders})
                )
-             ORDER BY COALESCE(sp.journal_day, 0) DESC, sp.name ASC, b.sort_order ASC, b.created_at ASC, b.id ASC"
+             ORDER BY {BACKLINK_ORDER}"
         );
         let mut bind_values: Vec<rusqlite::types::Value> =
             Vec::with_capacity(2 + retained_ids.len());

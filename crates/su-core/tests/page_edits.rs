@@ -103,6 +103,44 @@ fn directory_and_subpages_order_by_pin_then_backlinks_then_edit_time_then_name()
 }
 
 #[test]
+fn backlinks_show_journals_by_date_then_pages_by_creation_time() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let today = db
+        .create_block_with_ts("2027-01-01", "[[读书]]", 10)
+        .unwrap();
+    let yesterday = db
+        .create_block_with_ts("2026-12-31", "[[读书]]", 20)
+        .unwrap();
+    db.create_block_with_ts("A", "旧笔记", 30).unwrap();
+    let first = db.create_block_with_ts("Z", "第一段 [[读书]]", 40).unwrap();
+    let tied = db.create_block_with_ts("B", "[[读书]]", 40).unwrap();
+    let middle = db.create_block_with_ts("Z", "摘录", 50).unwrap();
+    let last = db.create_block_with_ts("Z", "末段 [[读书]]", 60).unwrap();
+    let recent_link = db.create_block_with_ts("A", "[[读书]]", 70).unwrap();
+
+    let view = db.load_page_view("读书").unwrap();
+    assert_eq!(
+        view.backlinks.iter().collect::<Vec<_>>(),
+        [&today, &yesterday, &tied, &first, &last, &recent_link]
+    );
+    let retained = db
+        .load_page_view_with_retained("读书", &[middle.id].into())
+        .unwrap();
+    assert_eq!(
+        retained.backlink_section_items(),
+        [
+            (&today, true),
+            (&yesterday, true),
+            (&tied, true),
+            (&first, true),
+            (&middle, false),
+            (&last, true),
+            (&recent_link, true),
+        ]
+    );
+}
+
+#[test]
 fn edits_follow_the_source_page_through_backlinks_reordering_and_deletion() {
     let mut db = SuStorage::open_in_memory().unwrap();
     let a = db.create_block_with_ts("日记", "[[读书]]", 100).unwrap();
