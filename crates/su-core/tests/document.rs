@@ -95,9 +95,13 @@ fn editing_a_backlink_preserves_the_other_records_and_their_order() {
         .unwrap();
     let blocks = db.load_page_view("日记").unwrap().blocks;
     assert_eq!(blocks[0], a);
-    assert_eq!(blocks[1].id, b.id);
-    assert_eq!(blocks[1].content, "[[页面]]\n\n补充");
-    assert_eq!(blocks[2], c);
+    assert_eq!(blocks[1], b);
+    assert_eq!(blocks[2].content, "补充");
+    assert_eq!(blocks[3], c);
+    assert_eq!(
+        db.load_page_view("页面").unwrap().backlinks,
+        vec![b.clone()]
+    );
     assert!(
         db.save_document("日记", Some(b.id), "[[页面]]", "删除过期内容")
             .is_err()
@@ -105,6 +109,64 @@ fn editing_a_backlink_preserves_the_other_records_and_their_order() {
     db.save_document("日记", Some(b.id), "[[页面]]\n\n补充", "")
         .unwrap();
     assert_eq!(db.load_page_view("日记").unwrap().blocks, vec![a, c]);
+}
+
+#[test]
+fn excerpt_revisions_track_only_the_edited_range_even_after_clearing_it() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let start = db.create_block("来源", "重复").unwrap();
+    let b = db.create_block("来源", "甲 [[页面]]").unwrap();
+    let end = db.create_block("来源", "重复").unwrap();
+    let two = "甲 [[页面]]\n\n重复";
+    let three = "甲 [[页面]]\n\n重复\n\n乙 [[页面]]";
+    for (expected, draft) in [
+        (b.content.as_str(), two),
+        (two, three),
+        (three, ""),
+        ("", three),
+    ] {
+        db.save_document("来源", Some(b.id), expected, draft)
+            .unwrap();
+        let blocks = db.load_page_view("来源").unwrap().blocks;
+        assert_eq!(blocks.first(), Some(&start));
+        assert_eq!(blocks.last(), Some(&end));
+        assert_eq!(page_source(&blocks[1..blocks.len() - 1]), draft);
+    }
+    db.finish_excerpt(b.id);
+    let blocks = db.load_page_view("来源").unwrap().blocks;
+    let links = db.load_backlinks_for_page_name("页面").unwrap();
+    assert_eq!(links.len(), 2);
+    assert!(links.contains(&blocks[1]) && links.contains(&blocks[3]));
+    db.save_document("来源", Some(blocks[1].id), "甲 [[页面]]", "甲")
+        .unwrap();
+    assert_eq!(
+        db.load_backlinks_for_page_name("页面").unwrap(),
+        vec![blocks[3].clone()]
+    );
+    assert_eq!(
+        &db.load_page_view("来源").unwrap().blocks[2..],
+        &blocks[2..]
+    );
+}
+
+#[test]
+fn excerpt_rejects_concurrent_edits_and_preserves_markdown_containers() {
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let a = db.create_block("来源", "[[页面]]").unwrap();
+    let draft = "[[页面]]\n段内换行\n\n~~~\n代码\n\n[[页面]]\n~~~";
+    db.save_document("来源", Some(a.id), &a.content, draft)
+        .unwrap();
+    let blocks = db.load_page_view("来源").unwrap().blocks;
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(
+        db.load_backlinks_for_page_name("页面").unwrap(),
+        vec![blocks[0].clone()]
+    );
+    db.create_block_after("来源", Some(a.id), "插入内容")
+        .unwrap();
+    let before = db.load_page_view("来源").unwrap().blocks;
+    assert!(db.save_document("来源", Some(a.id), draft, "覆盖").is_err());
+    assert_eq!(db.load_page_view("来源").unwrap().blocks, before);
 }
 
 #[test]
@@ -343,4 +405,168 @@ fn fence_ranges_distinguish_literal_markers_and_the_last_empty_code_line() {
     let closed = MarkdownDocument::parse("~~~\n~~~\n");
     assert_eq!(closed.lines[1].marker, Some(LineMarker::FenceEnd));
     assert!(!closed.lines[2].code);
+}
+
+#[test]
+fn reopening_splits_combined_backlinks_once_and_preserves_source_and_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.db");
+    let mut db = SuStorage::open(&path).unwrap();
+    let first = db.create_block("笔记", "开头").unwrap();
+    let combined = db
+        .create_block_with_ts(
+            "笔记",
+            "读 [[书]]\n段内换行\n\n跑步三公里\n\n读 [[书]]",
+            100,
+        )
+        .unwrap();
+    let code = db
+        .create_block("笔记", "[[书]]\n\n~~~\n甲\n\n乙\n~~~")
+        .unwrap();
+    let last = db.create_block("笔记", "末尾").unwrap();
+    let before = page_source(&db.load_page_view("笔记").unwrap().blocks);
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    drop(conn);
+
+    let db = SuStorage::open(&path).unwrap();
+    let blocks = db.load_page_view("笔记").unwrap().blocks;
+    assert_eq!(page_source(&blocks), before);
+    assert_eq!(blocks.len(), 7);
+    assert_eq!(blocks[0], first);
+    assert_eq!(blocks[1].id, combined.id);
+    assert!(
+        blocks[1..4]
+            .iter()
+            .all(|b| b.created_at == combined.created_at && b.updated_at == combined.updated_at)
+    );
+    assert_eq!(blocks[4].id, code.id);
+    assert_eq!(blocks[5].content, "~~~\n甲\n\n乙\n~~~");
+    assert_eq!(blocks[6], last);
+    let hits = db.search_blocks("跑步三公里", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].block_id, blocks[2].id);
+    let links = db.load_backlinks_for_page_name("书").unwrap();
+    assert_eq!(links.len(), 3);
+    for i in [1, 3, 4] {
+        assert!(links.contains(&blocks[i]));
+    }
+    drop(db);
+    let db = SuStorage::open(&path).unwrap();
+    assert_eq!(db.load_page_view("笔记").unwrap().blocks, blocks);
+}
+
+#[test]
+fn retained_backlink_query_orders_by_source_document_and_excludes_invalid_candidates() {
+    use std::collections::BTreeSet;
+
+    let mut db = SuStorage::open_in_memory().unwrap();
+    let own = db.create_block("读书", "本页正文").unwrap();
+    let first = db.create_block("2026-12-31", "今天 [[读书]]").unwrap();
+    let middle = db.create_block("2026-12-31", "晚上跑步").unwrap();
+    let third = db.create_block("2026-12-31", "明天也 [[读书]]").unwrap();
+    let deleted = db.create_block("2026-12-31", "稍后删除").unwrap();
+    db.delete_block(deleted.id).unwrap();
+
+    let retained = BTreeSet::from([own.id, first.id, middle.id, deleted.id, 999_999]);
+    let view = db.load_page_view_with_retained("读书", &retained).unwrap();
+
+    assert_eq!(view.backlinks, vec![first.clone(), third.clone()]);
+    assert_eq!(view.retained_blocks, vec![middle.clone()]);
+    assert_eq!(view.page.backlink_count, 2);
+    assert_eq!(view.heatmap.len(), 1);
+    assert_eq!(view.heatmap[0].count, 2);
+    assert_eq!(
+        view.backlink_section_items(),
+        vec![(&first, true), (&middle, false), (&third, true)]
+    );
+
+    // An implicit page whose only link was removed stays open while its edited block is retained.
+    let implicit_ref = db.create_block("2026-12-31", "想到 [[临时主题]]").unwrap();
+    db.save_document(
+        "2026-12-31",
+        Some(implicit_ref.id),
+        &implicit_ref.content,
+        "改了主意",
+    )
+    .unwrap();
+    let ids = db.finish_excerpt(implicit_ref.id);
+    let kept = db
+        .load_page_view_with_retained("临时主题", &ids.into_iter().collect())
+        .unwrap();
+    assert!(kept.has_page_record());
+    assert!(kept.has_backlink_section());
+    assert!(kept.backlinks.is_empty());
+    assert_eq!(kept.retained_blocks.len(), 1);
+    assert_eq!(kept.retained_blocks[0].content, "改了主意");
+
+    let fresh = db.load_page_view("临时主题").unwrap();
+    assert!(!fresh.has_page_record());
+    assert!(!fresh.has_backlink_section());
+}
+
+#[test]
+fn worker_visit_retains_finished_excerpt_until_next_open_page() {
+    use std::time::Duration;
+    use su_core::model::{CoreCmd, CoreEvent};
+    use su_core::worker::SuWorkerHandle;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("visit.db");
+    let mut db = SuStorage::open(&db_path).unwrap();
+    let blk = db.create_block("2026-12-31", "今天 [[读书]]").unwrap();
+    drop(db);
+
+    let worker = SuWorkerHandle::spawn(db_path);
+    let recv_page = |expected: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if let Ok(CoreEvent::PageLoaded(view)) =
+                worker.event_rx.recv_timeout(Duration::from_millis(50))
+                && view.page.name == expected
+            {
+                return view;
+            }
+        }
+        panic!("timed out waiting for PageLoaded({expected})");
+    };
+
+    worker.send(CoreCmd::OpenPage {
+        page_name: "读书".into(),
+    });
+    let initial = recv_page("读书");
+    assert_eq!(initial.backlinks.len(), 1);
+    assert!(initial.retained_blocks.is_empty());
+
+    worker.send(CoreCmd::SaveDocument {
+        page_name: "2026-12-31".into(),
+        excerpt: Some(blk.id),
+        expected: "今天 [[读书]]".into(),
+        source: "今天 [[读书]]\n\n晚上跑步".into(),
+        sequence: 1,
+    });
+    worker.send(CoreCmd::FinishExcerpt {
+        block_id: blk.id,
+        target_page: "读书".into(),
+    });
+    let after_finish = recv_page("读书");
+    assert_eq!(after_finish.backlinks.len(), 1);
+    assert_eq!(after_finish.retained_blocks.len(), 1);
+    assert_eq!(after_finish.retained_blocks[0].content, "晚上跑步");
+
+    // LoadPage refreshes within the same visit and keeps retained blocks.
+    worker.send(CoreCmd::LoadPage {
+        page_name: "读书".into(),
+    });
+    let refreshed = recv_page("读书");
+    assert_eq!(refreshed.retained_blocks.len(), 1);
+
+    // OpenPage starts a fresh visit and clears retained blocks.
+    worker.send(CoreCmd::OpenPage {
+        page_name: "读书".into(),
+    });
+    let reopened = recv_page("读书");
+    assert_eq!(reopened.backlinks.len(), 1);
+    assert!(reopened.retained_blocks.is_empty());
 }

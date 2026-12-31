@@ -102,6 +102,10 @@ pub enum CoreCmd {
         source: String,
         sequence: u64,
     },
+    FinishExcerpt {
+        block_id: i64,
+        target_page: String,
+    },
     LoadJournalStream {
         limit_days: usize,
     },
@@ -109,6 +113,12 @@ pub enum CoreCmd {
         before_day: i32,
         limit_days: usize,
     },
+    /// Begin a new visit to `page_name`, clearing any retained backlink blocks
+    /// from an earlier page visit.
+    OpenPage {
+        page_name: String,
+    },
+    /// Refresh `page_name` within the active page visit.
     LoadPage {
         page_name: String,
     },

@@ -10,7 +10,7 @@ mod markdown_edit;
 mod paint;
 mod table;
 
-use crate::bridge::{CoreBus, flush_and_exit_editor};
+use crate::bridge::{CoreBus, expected_page_name, flush_and_exit_editor};
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{
     ActiveEditor, ActiveEditorRef, CoreBusRef, DocumentKey, LinkSuggest, LinkSuggestRef,
@@ -59,7 +59,8 @@ fn focus_changed(node: entity!(), ev: event!(FocusChanged), editors: query!(Page
         return;
     };
     if ev.focused {
-        e.editor.focus(node, e.session.clone());
+        e.editor
+            .focus(node, e.session.clone(), expected_page_name(&e.nav));
     } else if e.editor.focused_editor_entity() == Some(node) {
         flush_and_exit_editor(&e.bus, &e.editor, &e.suggest);
     }
@@ -78,11 +79,14 @@ fn hover(
     let Some(e) = editors.get(node) else {
         return false;
     };
-    let layout = e.layout.borrow();
-    let i = layout.block_at(ev.y - layout.origin.y);
     let doc = e.session.borrow();
-    if doc.key.excerpt.is_none() && e.editor.hovered().as_ref() != Some(&(doc.key.clone(), i)) {
-        e.editor.hover(doc.key.clone(), Some(i));
+    if doc.key.excerpt.is_some() {
+        return false;
+    }
+    let layout = e.layout.borrow();
+    let index = layout.block_at(&doc, ev.y - layout.origin.y);
+    if e.editor.hovered() != index.map(|i| (doc.key.clone(), i)) {
+        e.editor.hover(doc.key.clone(), index);
     }
     false
 }

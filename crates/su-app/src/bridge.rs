@@ -9,13 +9,14 @@ use mirui::render::font::FontManager;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
 use su_core::model::{CoreCmd, CoreEvent, today_journal_day};
+use su_core::parser::format_hashtag_or_wikilink;
 use su_core::worker::SuWorkerHandle;
 
 use crate::fonts::{FontChoice, FontHost, FontRole};
 use crate::models::{
-    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, GraphStatus, LinkSuggest, LinkSuggestRef,
-    NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end, detect_trigger,
-    format_completion,
+    ActiveEditor, ActiveEditorRef, AppState, AppStateRef, CoreBusRef, DocumentKey, GraphStatus,
+    LinkSuggest, LinkSuggestRef, NavPathRef, Route, UiPrefs, UiPrefsRef, completion_replace_end,
+    detect_trigger, format_completion,
 };
 use crate::theme::theme_for_dark_mode;
 use crate::views::{page::title_opacity, toolbar::DocumentScroll};
@@ -255,16 +256,18 @@ pub(crate) fn apply_core_event(
         CoreEvent::PageLoaded(data) => {
             editor.release_closed_pages();
             editor.refresh(&data.page.name, &data.blocks);
-            for b in &data.backlinks {
-                let key = crate::models::DocumentKey {
-                    page: b.page_name.clone(),
-                    excerpt: Some(b.id),
-                };
-                if let Some(doc) = editor.find_session(&key) {
-                    doc.borrow_mut().reconcile(b.content.clone());
-                }
-            }
             let expected = expected_page_name(nav);
+            if !expected
+                .as_deref()
+                .is_some_and(|name| state.view_matches_expected_page(&data, name))
+            {
+                return;
+            }
+            // Keep the current editor mounted even if the last link is removed.
+            // FinishExcerpt reloads the target after the final queued write.
+            if !editor.refresh_backlinks(&data.backlinks, &data.retained_blocks) {
+                return;
+            }
             let prev_page_name = state.active_page().map(|v| v.page.name);
             state.apply_page_loaded(data, expected.as_deref());
             if let Some(cur_name) = state.active_page().map(|v| v.page.name)
@@ -282,8 +285,10 @@ pub(crate) fn apply_core_event(
             state.apply_unlinked_mentions(page_name, mentions);
         }
         CoreEvent::DocumentSaved { sequence } => {
-            editor.acknowledge(sequence, true);
-            if let Some(page_name) = expected_page_name(nav) {
+            if let Some(key) = editor.acknowledge(sequence, true)
+                && key.excerpt.is_none()
+                && let Some(page_name) = expected_page_name(nav)
+            {
                 bus.send(CoreCmd::LoadPage { page_name });
             }
         }
@@ -395,7 +400,7 @@ pub(crate) fn apply_core_event(
                     let _ = nav.pop();
                     let _ = nav.push(Route::Page(target_name.clone()));
                     state.sync_active_page_with_route(Some(&target_name));
-                    bus.send(CoreCmd::LoadPage {
+                    bus.send(CoreCmd::OpenPage {
                         page_name: target_name,
                     });
                 } else {
@@ -454,7 +459,7 @@ pub(crate) fn apply_core_event(
                 let next_target = expected_page_name(nav);
                 state.sync_active_page_with_route(next_target.as_deref());
                 if let Some(next_page) = next_target {
-                    bus.send(CoreCmd::LoadPage {
+                    bus.send(CoreCmd::OpenPage {
                         page_name: next_page,
                     });
                 }
@@ -507,7 +512,54 @@ pub fn flush_and_exit_editor(bus: &CoreBusRef, editor: &ActiveEditorRef, suggest
     for cmd in editor.poll_saves(u32::MAX) {
         bus.send(cmd);
     }
+    if let Some(cmd) = editor.finish_excerpt() {
+        bus.send(cmd);
+    }
     editor.exit_inline_edit();
+}
+
+/// Append a hashtag link (falling back to a wikilink when the page name cannot be a hashtag)
+/// onto a retained backlink excerpt and save immediately, reusing the block's own editor session.
+pub fn append_backlink_to_page(
+    bus: &CoreBusRef,
+    editor: &ActiveEditorRef,
+    suggest: &LinkSuggestRef,
+    key: DocumentKey,
+    fallback_content: String,
+    target_page: String,
+) {
+    let is_active = editor.active().is_some_and(|doc| doc.borrow().key == key);
+    if !is_active {
+        flush_and_exit_editor(bus, editor, suggest);
+    }
+    let session = editor.session(key.clone(), fallback_content);
+    {
+        let mut doc = session.borrow_mut();
+        let text = doc.text();
+        let trimmed_end = text.trim_end_matches([' ', '\t']);
+        let link = format_hashtag_or_wikilink(&target_page);
+        let addition = if trimmed_end.is_empty() || trimmed_end.ends_with('\n') {
+            link
+        } else {
+            format!(" {link}")
+        };
+        let start = trimmed_end.len();
+        let end = text.len();
+        doc.edit(start..end, &addition, start + addition.len());
+    }
+    for cmd in editor.poll_saves(u32::MAX) {
+        bus.send(cmd);
+    }
+    if is_active {
+        bus.send(CoreCmd::LoadPage {
+            page_name: target_page,
+        });
+    } else if let Some(block_id) = key.excerpt {
+        bus.send(CoreCmd::FinishExcerpt {
+            block_id,
+            target_page,
+        });
+    }
 }
 
 /// Application lifecycle Quit handler: flushes any unsaved inline editor draft to the
@@ -606,7 +658,7 @@ pub fn open_page(
     }
     flush_and_exit_editor(bus, editor, suggest);
     let _ = nav.push(Route::Page(trimmed.clone()));
-    bus.send(CoreCmd::LoadPage { page_name: trimmed });
+    bus.send(CoreCmd::OpenPage { page_name: trimmed });
 }
 
 /// Pop the top route and load the newly exposed destination so header and body stay in sync.
@@ -624,7 +676,7 @@ pub fn navigate_back(
     state.sync_active_page_with_route(target.as_deref());
     match target {
         Some(page_name) => {
-            bus.send(CoreCmd::LoadPage { page_name });
+            bus.send(CoreCmd::OpenPage { page_name });
         }
         None if nav.is_empty() => {
             bus.send(CoreCmd::LoadJournalStream {

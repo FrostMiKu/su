@@ -347,6 +347,51 @@ fn composing_chinese_previews_at_the_caret_and_commits_once() {
 }
 
 #[test]
+fn hovering_the_continuation_clears_the_previous_block_grip() {
+    let mut h = HeadlessHarness::editing("小技巧：点击今天的日期标题，\n查看反向链接。", 0);
+    let node = h.app.focused().unwrap();
+    let point = h.continuation_point(node);
+    let body = h.app.rect_of(node).unwrap().y + Fixed::from_int(12);
+    let mut hover = |y| {
+        h.app.send_input(InputEvent::PointerMove {
+            kind: mirui::input::event::input::PointerKind::Mouse,
+            id: 0,
+            x: point.x,
+            y,
+        });
+        h.app.try_step().unwrap();
+        h.editor.hovered().map(|(_, i)| i)
+    };
+    assert_eq!(hover(body), Some(0));
+    assert_eq!(hover(point.y), None);
+}
+
+#[test]
+fn continuation_keeps_paragraph_spacing_when_return_creates_the_break() {
+    let mut h = HeadlessHarness::editing("甲\n\n乙\n丙", 0);
+    let node = h.app.focused().unwrap();
+    let point = h.continuation_point(node);
+    let gap_center = {
+        let layout = h.app.world.get::<PageEditor>(node).unwrap().layout.borrow();
+        let rows = &layout.rows;
+        let gap = rows[2].y - (rows[0].y + rows[0].height);
+        let bottom = rows[3].y + rows[3].height;
+        assert!(gap > Fixed::ZERO);
+        assert_eq!(rows.last().unwrap().y - bottom, gap);
+        layout.origin.y + bottom + gap / 2
+    };
+    mouse_click(&mut h.app, point.x, gap_center);
+    assert_eq!(h.editor.cursor_byte(), 0);
+    mouse_click(&mut h.app, point.x, point.y);
+    h.key(ArrowUp, Default::default());
+    assert_eq!(h.editor.cursor_byte(), "甲\n\n乙\n".len());
+    h.key(End, Default::default());
+    h.key(Enter, Default::default());
+    assert_eq!(h.editor.edit_draft_text(), "甲\n\n乙\n丙\n\n");
+    assert_eq!(h.continuation_point(node), point);
+}
+
+#[test]
 fn continuation_returns_after_cancelling_chinese_input() {
     let mut h = editing_with_input_method("甲\n\n乙", "甲\n\n".len());
     let node = h.app.focused().unwrap();
@@ -354,12 +399,19 @@ fn continuation_returns_after_cancelling_chinese_input() {
     mouse_click(&mut h.app, point.x, point.y);
     h.key(KeyN, Default::default());
     assert_eq!(visible(&h), ["甲", "", "乙", "ni"]);
+    let caret_center = |h: &HeadlessHarness| {
+        let layout = h.app.world.get::<PageEditor>(node).unwrap().layout.borrow();
+        let caret = layout.caret.unwrap();
+        layout.origin.y + caret.y + caret.h / 2
+    };
+    assert_eq!(caret_center(&h), point.y);
     h.key(Escape, Default::default());
     assert_eq!(h.continuation_point(node), point);
     assert_eq!(h.editor.edit_draft_text(), "甲\n\n乙");
     h.key(KeyN, Default::default());
     h.key(Enter, Default::default());
     assert_eq!(h.editor.edit_draft_text(), "甲\n\n乙\n\n你");
+    assert_eq!(caret_center(&h), point.y);
 }
 
 #[test]

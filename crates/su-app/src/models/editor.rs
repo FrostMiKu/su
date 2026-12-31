@@ -10,6 +10,7 @@ pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 pub struct ActiveEditor {
     sessions: RefCell<HashMap<DocumentKey, Session>>,
     active: Option<Session>,
+    excerpt_target: Option<String>,
     sequence: std::cell::Cell<u64>,
     #[observe]
     pub focused_editor_entity: Option<Entity>,
@@ -43,7 +44,27 @@ impl ActiveEditor {
             doc.borrow_mut()
                 .reconcile(su_core::parser::page_source(blocks));
         }
-        for b in blocks {
+    }
+
+    /// Only the backlink section supplies individual excerpts. Source page refreshes
+    /// can contain several records belonging to the same ongoing edit.
+    #[native(skip)]
+    pub fn refresh_backlinks(&self, backlinks: &[Block], retained: &[Block]) -> bool {
+        // A different excerpt may have just finished. Update its neighbours
+        // only if the focused editor still represents one unchanged record.
+        if let Some(active) = &self.active {
+            let doc = active.borrow();
+            if let Some(id) = doc.key.excerpt
+                && !backlinks
+                    .iter()
+                    .chain(retained.iter())
+                    .any(|b| b.id == id && doc.buffer.read_str(|text| text == b.content))
+            {
+                return false;
+            }
+        }
+        let sessions = self.sessions.borrow();
+        for b in backlinks.iter().chain(retained.iter()) {
             if let Some(doc) = sessions.get(&DocumentKey {
                 page: b.page_name.clone(),
                 excerpt: Some(b.id),
@@ -51,15 +72,20 @@ impl ActiveEditor {
                 doc.borrow_mut().reconcile(b.content.clone());
             }
         }
+        true
     }
 
-    pub fn focus(&mut self, node: Entity, doc: Session) {
+    pub fn focus(&mut self, node: Entity, doc: Session, target_page: Option<String>) {
+        self.excerpt_target = target_page.filter(|_| doc.borrow().key.excerpt.is_some());
         self.focused_editor_entity = Some(node);
         self.active = Some(doc);
     }
 
-    pub fn find_session(&self, key: &DocumentKey) -> Option<Session> {
-        self.sessions.borrow().get(key).cloned()
+    pub fn finish_excerpt(&self) -> Option<CoreCmd> {
+        Some(CoreCmd::FinishExcerpt {
+            block_id: self.active.as_ref()?.borrow().key.excerpt?,
+            target_page: self.excerpt_target.clone()?,
+        })
     }
 
     pub fn active(&self) -> Option<Session> {
@@ -67,6 +93,7 @@ impl ActiveEditor {
     }
 
     pub fn exit_inline_edit(&mut self) {
+        self.excerpt_target = None;
         if let Some(doc) = self.active.take() {
             let mut doc = doc.borrow_mut();
             doc.appending = false;
@@ -128,12 +155,14 @@ impl ActiveEditor {
         commands
     }
 
-    pub fn acknowledge(&self, seq: u64, success: bool) {
+    pub fn acknowledge(&self, seq: u64, success: bool) -> Option<DocumentKey> {
         for doc in self.sessions.borrow().values() {
-            if doc.borrow_mut().acknowledge(seq, success) {
-                break;
+            let mut doc = doc.borrow_mut();
+            if doc.acknowledge(seq, success) {
+                return Some(doc.key.clone());
             }
         }
+        None
     }
 
     pub fn apply_completion(&self, start: usize, end: usize, replacement: &str) {

@@ -60,9 +60,15 @@ impl Drop for SuWorkerHandle {
     }
 }
 
+struct BacklinkVisit {
+    canonical_page: String,
+    retained: BTreeSet<i64>,
+}
+
 struct WorkerState {
     loaded_journal_limit: usize,
     loaded_journal_days: BTreeSet<i32>,
+    visit: Option<BacklinkVisit>,
 }
 
 impl WorkerState {
@@ -70,7 +76,41 @@ impl WorkerState {
         Self {
             loaded_journal_limit: DEFAULT_JOURNAL_WINDOW_DAYS,
             loaded_journal_days: BTreeSet::new(),
+            visit: None,
         }
+    }
+
+    fn begin_visit(&mut self, canonical_page: String) {
+        self.visit = Some(BacklinkVisit {
+            canonical_page,
+            retained: BTreeSet::new(),
+        });
+    }
+
+    fn clear_visit(&mut self) {
+        self.visit = None;
+    }
+
+    fn retain_blocks(&mut self, canonical_page: String, block_ids: impl IntoIterator<Item = i64>) {
+        match &mut self.visit {
+            Some(visit) if visit.canonical_page == canonical_page => {
+                visit.retained.extend(block_ids);
+            }
+            _ => {
+                let retained: BTreeSet<i64> = block_ids.into_iter().collect();
+                self.visit = Some(BacklinkVisit {
+                    canonical_page,
+                    retained,
+                });
+            }
+        }
+    }
+
+    fn retained_for(&self, canonical_page: &str) -> Option<&BTreeSet<i64>> {
+        self.visit
+            .as_ref()
+            .filter(|visit| visit.canonical_page == canonical_page && !visit.retained.is_empty())
+            .map(|visit| &visit.retained)
     }
 
     fn record_stream_replace(&mut self, limit_days: usize, days: &[JournalPageBundle]) {
@@ -137,6 +177,7 @@ fn run_worker_loop(
                 matches!(
                     queued,
                     CoreCmd::Shutdown
+                        | CoreCmd::OpenPage { .. }
                         | CoreCmd::LoadPage { .. }
                         | CoreCmd::LoadUnlinkedMentions { .. }
                 )
@@ -158,6 +199,7 @@ fn handle_cmd(
 ) {
     match cmd {
         CoreCmd::LoadJournalStream { limit_days } => {
+            state.clear_visit();
             match storage.load_journal_stream(limit_days) {
                 Ok((days, has_more_older)) => {
                     state.record_stream_replace(limit_days, &days);
@@ -184,12 +226,25 @@ fn handle_cmd(
             }
             Err(e) => send_err(event_tx, e),
         },
-        CoreCmd::LoadPage { page_name } => match storage.load_page_view(&page_name) {
-            Ok(data) => {
-                let _ = event_tx.send(CoreEvent::PageLoaded(data));
-            }
-            Err(e) => send_err(event_tx, e),
-        },
+        CoreCmd::OpenPage { page_name } => {
+            let canonical = storage
+                .canonical_page_name(&page_name)
+                .unwrap_or_else(|_| page_name.trim().to_string());
+            state.begin_visit(canonical);
+            emit_page(storage, state, event_tx, &page_name);
+        }
+        CoreCmd::LoadPage { page_name } => emit_page(storage, state, event_tx, &page_name),
+        CoreCmd::FinishExcerpt {
+            block_id,
+            target_page,
+        } => {
+            let ids = storage.finish_excerpt(block_id);
+            let canonical = storage
+                .canonical_page_name(&target_page)
+                .unwrap_or_else(|_| target_page.trim().to_string());
+            state.retain_blocks(canonical, ids);
+            emit_page(storage, state, event_tx, &target_page);
+        }
         CoreCmd::LoadUnlinkedMentions { page_name } => {
             match storage.load_unlinked_mentions(&page_name) {
                 Ok((canonical_name, mentions)) => {
@@ -207,7 +262,7 @@ fn handle_cmd(
                 return;
             }
             match storage.ensure_page(trimmed, true) {
-                Ok(_) => emit_page_and_sidebar(storage, event_tx, trimmed),
+                Ok(_) => emit_page_and_sidebar(storage, state, event_tx, trimmed),
                 Err(e) => send_err(event_tx, e),
             }
         }
@@ -227,6 +282,7 @@ fn handle_cmd(
         CoreCmd::ClearAllData => match storage.clear_all_data() {
             Ok((deleted_pages, deleted_blocks)) => {
                 state.loaded_journal_days.clear();
+                state.clear_visit();
                 let _ = event_tx.send(CoreEvent::AllDataCleared {
                     deleted_pages,
                     deleted_blocks,
@@ -383,7 +439,7 @@ fn handle_cmd(
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::TogglePagePin { page_name } => match storage.toggle_page_pin(&page_name) {
-            Ok(()) => emit_page_and_sidebar(storage, event_tx, &page_name),
+            Ok(()) => emit_page_and_sidebar(storage, state, event_tx, &page_name),
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::UpdatePageMeta {
@@ -394,7 +450,7 @@ fn handle_cmd(
             Ok(page) => {
                 let name = page.name.clone();
                 let _ = event_tx.send(CoreEvent::PageMetaUpdated { page });
-                emit_page_and_sidebar(storage, event_tx, &name);
+                emit_page_and_sidebar(storage, state, event_tx, &name);
             }
             Err(e) => send_err(event_tx, e),
         },
@@ -500,13 +556,37 @@ fn emit_page_refresh(
     page_name: &str,
 ) {
     emit_journal_refresh(storage, state, event_tx);
-    emit_page_and_sidebar(storage, event_tx, page_name);
+    emit_page_and_sidebar(storage, state, event_tx, page_name);
 }
 
-fn emit_page_and_sidebar(storage: &SuStorage, event_tx: &Sender<CoreEvent>, page_name: &str) {
-    if let Ok(data) = storage.load_page_view(page_name) {
-        let _ = event_tx.send(CoreEvent::PageLoaded(data));
+fn emit_page(
+    storage: &SuStorage,
+    state: &WorkerState,
+    event_tx: &Sender<CoreEvent>,
+    page_name: &str,
+) {
+    let canonical = storage
+        .canonical_page_name(page_name)
+        .unwrap_or_else(|_| page_name.trim().to_string());
+    let result = match state.retained_for(&canonical) {
+        Some(retained) => storage.load_page_view_with_retained(page_name, retained),
+        None => storage.load_page_view(page_name),
+    };
+    match result {
+        Ok(data) => {
+            let _ = event_tx.send(CoreEvent::PageLoaded(data));
+        }
+        Err(e) => send_err(event_tx, e),
     }
+}
+
+fn emit_page_and_sidebar(
+    storage: &SuStorage,
+    state: &WorkerState,
+    event_tx: &Sender<CoreEvent>,
+    page_name: &str,
+) {
+    emit_page(storage, state, event_tx, page_name);
     emit_sidebar(storage, today_journal_day(), event_tx);
 }
 

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::model::{DeleteMode, LinkStyle};
-use crate::parser::{is_valid_hashtag_name, parse_inline_spans};
+use crate::parser::{format_hashtag_or_wikilink, parse_inline_spans};
 
 #[derive(Debug, Error)]
 pub enum RefactorError {
@@ -110,13 +110,7 @@ pub fn compute_rename_patches(
         };
 
         let replacement = match span.style {
-            LinkStyle::Hashtag => {
-                if is_valid_hashtag_name(new_name) {
-                    format!("#{new_name}")
-                } else {
-                    format!("[[{new_name}]]")
-                }
-            }
+            LinkStyle::Hashtag => format_hashtag_or_wikilink(new_name),
             LinkStyle::WikiLink => {
                 if let Some(disp) = &span.display_text {
                     // Alias protection: preserve explicit display text (`[[老王|他]]` -> `[[王先生|他]]`).

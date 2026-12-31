@@ -77,7 +77,7 @@ impl Document {
         }
         let lines = &self.syntax.lines;
         let last = lines.last()?;
-        Some(lines.len() - usize::from(last.source.is_empty() && !last.code))
+        Some(lines.len() - usize::from(last.is_empty_prose()))
     }
 
     /// Keep quote markers and the width of any enclosing list marker.

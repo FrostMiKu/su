@@ -16,7 +16,8 @@ pub use mentions::{
 };
 use syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
 pub use syntax::{
-    is_valid_hashtag_name, is_valid_tag_char, is_valid_wikilink_display, is_valid_wikilink_target,
+    format_hashtag_or_wikilink, is_valid_hashtag_name, is_valid_tag_char,
+    is_valid_wikilink_display, is_valid_wikilink_target,
 };
 
 /// Single source of truth for Markdown extensions across link scanning, mention discovery,

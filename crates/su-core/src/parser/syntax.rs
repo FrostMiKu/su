@@ -21,6 +21,16 @@ pub fn is_valid_hashtag_name(name: &str) -> bool {
     name.chars().all(is_valid_tag_char)
 }
 
+/// Format a page reference as `#name`, falling back to `[[name]]` when `name`
+/// contains characters that cannot appear inside a hashtag (such as spaces).
+pub fn format_hashtag_or_wikilink(name: &str) -> String {
+    if is_valid_hashtag_name(name) {
+        format!("#{name}")
+    } else {
+        format!("[[{name}]]")
+    }
+}
+
 /// Parse `[[target]]` or `[[target|display]]` starting at `start_in_slice`.
 pub(super) fn parse_wikilink_at(
     slice: &str,

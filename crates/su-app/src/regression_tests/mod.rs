@@ -1,4 +1,5 @@
 mod autocomplete;
+mod backlinks;
 mod block_boundaries;
 mod block_click;
 mod code_blocks;
@@ -462,6 +463,8 @@ fn make_page_view(name: &str, aliases: Vec<&str>) -> PageViewData {
             updated_at: 1,
         }],
         backlinks: Vec::new(),
+        retained_blocks: Vec::new(),
+        backlink_order: Vec::new(),
         child_pages: Vec::new(),
         heatmap: Vec::new(),
         shadowed_aliases: Vec::new(),

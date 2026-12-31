@@ -7,7 +7,7 @@ mod page_queries;
 mod refactor;
 mod search_queries;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -21,6 +21,7 @@ use crate::storage::links::{
 
 pub struct SuStorage {
     pub(crate) conn: Connection,
+    excerpts: HashMap<i64, document::Excerpt>,
 }
 
 impl SuStorage {
@@ -31,16 +32,19 @@ impl SuStorage {
                 let _ = fs::create_dir_all(parent);
             }
         }
-        let conn = Connection::open(path)?;
-        let mut storage = Self { conn };
-        storage.init_schema()?;
-        Ok(storage)
+        Self::from_connection(Connection::open(path)?)
     }
 
     /// Open an in-memory SQLite database (for unit tests).
     pub fn open_in_memory() -> Result<Self, RefactorError> {
-        let conn = Connection::open_in_memory()?;
-        let mut storage = Self { conn };
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(conn: Connection) -> Result<Self, RefactorError> {
+        let mut storage = Self {
+            conn,
+            excerpts: HashMap::new(),
+        };
         storage.init_schema()?;
         Ok(storage)
     }
@@ -118,6 +122,14 @@ impl SuStorage {
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             links::refresh_wikilink_index(&tx)?;
             tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
+        if version < 2 {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            document::split_linked_records(&tx)?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
         Ok(())

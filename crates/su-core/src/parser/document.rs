@@ -43,6 +43,13 @@ pub struct MarkdownLine {
     pub cells: Vec<RenderedText>,
 }
 
+impl MarkdownLine {
+    /// An empty line within code belongs to the code block.
+    pub fn is_empty_prose(&self) -> bool {
+        self.source.is_empty() && !self.code
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineMarker {
     Bullet,
@@ -358,7 +365,7 @@ impl MarkdownDocument {
                 for (offset, _) in gap.match_indices(BLOCK_BREAK) {
                     let index = lines.partition_point(|l| l.source.start <= gap_start + offset);
                     let line = &mut lines[index];
-                    if line.source.is_empty() && !line.code {
+                    if line.is_empty_prose() {
                         line.marker = Some(LineMarker::BlockSeparator);
                     }
                 }

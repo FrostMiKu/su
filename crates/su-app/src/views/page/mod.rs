@@ -1,3 +1,4 @@
+mod backlinks;
 mod management;
 mod mentions;
 
@@ -14,6 +15,7 @@ use crate::models::{
     relative_subpage_label,
 };
 use crate::theme::tokens;
+use crate::views::page::backlinks::backlinks_section;
 pub use crate::views::page::management::{page_management_modal, subpage_creator_modal};
 use crate::views::page::mentions::{active_page_unlinked_mentions, unlinked_mentions_panel};
 use crate::views::styles::{
@@ -33,7 +35,7 @@ pub(crate) fn title_opacity(scrolled: Fixed) -> u8 {
     (progress.clamp(0., 1.) * 255.).round() as u8
 }
 
-fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
+pub(super) fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
     state
         .active_page()
         .filter(|d| state.view_matches_expected_page(d, requested_name))
@@ -63,8 +65,7 @@ pub fn page_detail_view(
     let children_req = requested_name.clone();
     let ref_div_req = requested_name.clone();
     let bl_vis_req = requested_name.clone();
-    let bl_count_req = requested_name.clone();
-    let bl_list_req = requested_name.clone();
+    let bl_section_req = requested_name.clone();
     let mention_req = requested_name.clone();
     let mention_panel_req = requested_name.clone();
     let missing_body_req = requested_name.clone();
@@ -214,88 +215,23 @@ pub fn page_detail_view(
                     // Subtle hairline separator above Logseq-style borderless references
                     if ${
                         active_page_for(&state, &ref_div_req)
-                            .is_some_and(|d| !d.backlinks.is_empty())
+                            .is_some_and(|d| d.has_backlink_section())
                             || active_page_unlinked_mentions(&state, &ref_div_req).is_some()
                     } {
                         Divider (color: tokens::HAIRLINE)
                     }
 
                     // Backlinks (Linked References) — borderless Logseq-style collapsible section
-                    if ${ active_page_for(&state, &bl_vis_req).is_some_and(|d| !d.backlinks.is_empty()) } {
-                        Column (width: Dimension::FULL, gap: 10, shrink: 0) {
-                            Row (width: Dimension::FULL, align: AlignItems::Center) {
-                                Button (
-                                    padding: (4, 3),
-                                    border_radius: 6,
-                                    size: ButtonSize::Custom,
-                                    normal_color: tokens::CANVAS,
-                                    pressed_color: tokens::NAV_ACTIVE
-                                ) [PointerFocus::Preserve] on Tap {
-                                    state.toggle_backlinks();
-                                } {
-                                    Row (gap: 6, align: AlignItems::Center) {
-                                        if ${ state.backlinks_open() } {
-                                            View (frame: 13, shrink: 0) [
-                                                LucideIcon::new(Lucide::ChevronDown, tokens::TEXT_FAINT)
-                                            ]
-                                        } else {
-                                            View (frame: 13, shrink: 0) [
-                                                LucideIcon::new(Lucide::ChevronRight, tokens::TEXT_FAINT)
-                                            ]
-                                        }
-                                        Text (
-                                            text: ${
-                                                let count = active_page_for(&state, &bl_count_req)
-                                                    .map(|d| d.backlinks.len())
-                                                    .unwrap_or(0);
-                                                format!("反向链接 · {count}")
-                                            },
-                                            font_size: 13,
-                                            text_color: tokens::TEXT_FAINT,
-                                            paragraph: ParagraphStyle::label_start()
-                                        )
-                                    }
-                                }
-                            }
-
-                            if ${ state.backlinks_open() } {
-                                Column (
-                                    width: Dimension::FULL,
-                                    padding: Padding {
-                                        top: Dimension::px(2),
-                                        right: Dimension::px(0),
-                                        bottom: Dimension::px(2),
-                                        left: Dimension::px(4),
-                                    },
-                                    gap: 16,
-                                    shrink: 0
-                                ) {
-                                    walk ${
-                                        active_page_for(&state, &bl_list_req)
-                                            .map(|d| group_backlinks_by_page(d.backlinks))
-                                            .unwrap_or_default()
-                                    } with group by (
-                                        group.0.clone(),
-                                        group
-                                            .1
-                                            .iter()
-                                            .map(|b| b.id)
-                                            .collect::<Vec<_>>()
-                                    ) {
-                                        backlink_page_group(
-                                            group.0,
-                                            group.1,
-                                            bus.clone(),
-                                            state.clone(),
-                                            editor.clone(),
-                                            suggest.clone(),
-                                            prefs.clone(),
-                                            nav.clone(),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    if ${ active_page_for(&state, &bl_vis_req).is_some_and(|d| d.has_backlink_section()) } {
+                        backlinks_section(
+                            bus.clone(),
+                            state.clone(),
+                            editor.clone(),
+                            suggest.clone(),
+                            prefs.clone(),
+                            nav.clone(),
+                            bl_section_req.clone(),
+                        )
                     }
 
                     // Unlinked Mentions — hidden when empty, collapsed by default when present
@@ -313,88 +249,6 @@ pub fn page_detail_view(
                 }
 
                 View (width: Dimension::FULL, height: 64, shrink: 0)
-            }
-        }
-    }
-}
-
-fn group_backlinks_by_page(
-    backlinks: Vec<su_core::model::Block>,
-) -> Vec<(String, Vec<su_core::model::Block>)> {
-    let mut groups: Vec<(String, Vec<su_core::model::Block>)> = Vec::new();
-    for blk in backlinks {
-        if let Some((_, list)) = groups.iter_mut().find(|(name, _)| *name == blk.page_name) {
-            list.push(blk);
-        } else {
-            let name = blk.page_name.clone();
-            groups.push((name, vec![blk]));
-        }
-    }
-    groups
-}
-
-#[compose]
-#[allow(clippy::too_many_arguments)]
-fn backlink_page_group(
-    source_page: String,
-    blocks: Vec<su_core::model::Block>,
-    bus: model!(CoreBus),
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-    prefs: model!(UiPrefs),
-    nav: model!(NavigationPath<Route>),
-) -> Entity {
-    let source_page_tap = source_page.clone();
-    ui! {
-        Column (width: Dimension::FULL, gap: 6, shrink: 0) {
-            Row (width: Dimension::FULL, align: AlignItems::Center) {
-                Button (
-                    padding: (2, 2),
-                    border_radius: 5,
-                    size: ButtonSize::Custom,
-                    normal_color: tokens::CANVAS,
-                    pressed_color: tokens::NAV_ACTIVE
-                ) [PointerFocus::Preserve] on Tap {
-                    open_page(&bus, &nav, &editor, &suggest, source_page_tap.clone());
-                } {
-                    Text (
-                        source_page,
-                        font_size: ${ prefs.body_font_size().saturating_add(2) },
-                        text_color: tokens::LINK_FG,
-                        paragraph: ParagraphStyle::label_start()
-                    )
-                }
-            }
-
-            View (
-                width: Dimension::FULL,
-                padding: Padding {
-                    top: Dimension::px(0),
-                    right: Dimension::px(0),
-                    bottom: Dimension::px(2),
-                    left: Dimension::px(20),
-                },
-                shrink: 0
-            ) {
-                View (
-                    position: Position::Absolute,
-                    left: 6,
-                    top: 2,
-                    width: 2,
-                    height: Dimension::FULL,
-                    border_radius: 1,
-                    bg_color: tokens::HAIRLINE
-                )
-                Column (width: Dimension::FULL, gap: 8, shrink: 0) {
-                    walk blocks with bl {
-                        page_editor(
-                            bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(),
-                            DocumentKey { page: bl.page_name, excerpt: Some(bl.id) },
-                            bl.content,
-                        )
-                    }
-                }
             }
         }
     }

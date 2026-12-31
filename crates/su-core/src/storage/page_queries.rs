@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
@@ -12,6 +12,12 @@ use crate::parser::{
 };
 use crate::refactor::RefactorError;
 use crate::storage::{SuStorage, escape_like, infer_journal_day, row_to_block};
+
+struct BacklinkSectionData {
+    backlinks: Vec<Block>,
+    retained_blocks: Vec<Block>,
+    order: Vec<i64>,
+}
 
 impl SuStorage {
     /// Fetch all pages with alias lists, own block counts, and incoming backlink counts.
@@ -126,6 +132,14 @@ impl SuStorage {
         Ok(rows)
     }
 
+    /// Resolve `name_or_alias` to its stored canonical page name, falling back to
+    /// the trimmed input when the page has no persisted record yet.
+    pub fn canonical_page_name(&self, name_or_alias: &str) -> Result<String, RefactorError> {
+        Ok(self
+            .resolve_canonical_name(name_or_alias)?
+            .unwrap_or_else(|| name_or_alias.trim().to_string()))
+    }
+
     /// Load all incoming backlink blocks pointing to `canonical_name` (or its hierarchical sub-paths `name/...`),
     /// excluding blocks that already live on the exact same page.
     pub fn load_backlinks_for_page_name(
@@ -141,7 +155,7 @@ impl SuStorage {
              INNER JOIN pages tp ON tp.id = l.target_page_id
              WHERE (tp.name = ?1 OR tp.name LIKE ?2 ESCAPE '\\')
                AND sp.name != ?1
-             ORDER BY COALESCE(sp.journal_day, 0) DESC, b.created_at DESC",
+             ORDER BY COALESCE(sp.journal_day, 0) DESC, sp.name ASC, b.sort_order ASC, b.created_at ASC, b.id ASC",
         )?;
         let rows = stmt
             .query_map(params![canonical_name, &like_pattern], row_to_block)?
@@ -149,18 +163,109 @@ impl SuStorage {
         Ok(rows)
     }
 
+    /// Load linked backlinks together with any visit-retained unlinked blocks from other pages,
+    /// preserving a single authoritative source-page document order across both sets.
+    fn load_backlink_section(
+        &self,
+        canonical_name: &str,
+        retained_ids: &BTreeSet<i64>,
+    ) -> Result<BacklinkSectionData, RefactorError> {
+        if retained_ids.is_empty() {
+            let backlinks = self.load_backlinks_for_page_name(canonical_name)?;
+            let order = backlinks.iter().map(|b| b.id).collect();
+            return Ok(BacklinkSectionData {
+                backlinks,
+                retained_blocks: Vec::new(),
+                order,
+            });
+        }
+
+        let like_pattern = format!("{}/%", escape_like(canonical_name));
+        let placeholders = (0..retained_ids.len())
+            .map(|idx| format!("?{}", idx + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT b.id, b.page_id, sp.name, sp.journal_day, b.created_at, b.updated_at, b.content,
+                    EXISTS (
+                        SELECT 1
+                        FROM block_links l
+                        INNER JOIN pages tp ON tp.id = l.target_page_id
+                        WHERE l.block_id = b.id
+                          AND (tp.name = ?1 OR tp.name LIKE ?2 ESCAPE '\\')
+                    ) AS is_linked
+             FROM blocks b
+             INNER JOIN pages sp ON sp.id = b.page_id
+             WHERE sp.name != ?1
+               AND (
+                   EXISTS (
+                       SELECT 1
+                       FROM block_links l
+                       INNER JOIN pages tp ON tp.id = l.target_page_id
+                       WHERE l.block_id = b.id
+                         AND (tp.name = ?1 OR tp.name LIKE ?2 ESCAPE '\\')
+                   )
+                   OR b.id IN ({placeholders})
+               )
+             ORDER BY COALESCE(sp.journal_day, 0) DESC, sp.name ASC, b.sort_order ASC, b.created_at ASC, b.id ASC"
+        );
+        let mut bind_values: Vec<rusqlite::types::Value> =
+            Vec::with_capacity(2 + retained_ids.len());
+        bind_values.push(canonical_name.to_string().into());
+        bind_values.push(like_pattern.into());
+        for &id in retained_ids {
+            bind_values.push(id.into());
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(bind_values), |row| {
+                let block = row_to_block(row)?;
+                let is_linked = row.get::<_, i64>(7)? != 0;
+                Ok((block, is_linked))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut backlinks = Vec::new();
+        let mut retained_blocks = Vec::new();
+        let mut order = Vec::with_capacity(rows.len());
+        for (block, is_linked) in rows {
+            order.push(block.id);
+            if is_linked {
+                backlinks.push(block);
+            } else {
+                retained_blocks.push(block);
+            }
+        }
+        Ok(BacklinkSectionData {
+            backlinks,
+            retained_blocks,
+            order,
+        })
+    }
+
     /// Unified loader for opening any Page (journal date page or topic/entity page):
     /// returns the page metadata, its own blocks, incoming backlinks,
     /// child path pages, and backlink frequency heatmap.
     /// Unlinked mentions are queried lazily via `load_unlinked_mentions`.
     pub fn load_page_view(&self, name_or_alias: &str) -> Result<PageViewData, RefactorError> {
-        let canonical = self
-            .resolve_canonical_name(name_or_alias)?
-            .unwrap_or_else(|| name_or_alias.trim().to_string());
+        self.load_page_view_with_retained(name_or_alias, &BTreeSet::new())
+    }
+
+    /// Load a page view including any unlinked blocks retained during the current page visit.
+    pub fn load_page_view_with_retained(
+        &self,
+        name_or_alias: &str,
+        retained_ids: &BTreeSet<i64>,
+    ) -> Result<PageViewData, RefactorError> {
+        let canonical = self.canonical_page_name(name_or_alias)?;
 
         let direct_page = self.find_page_by_name(&canonical)?;
         let child_pages = self.list_child_pages(&canonical)?;
-        let backlinks = self.load_backlinks_for_page_name(&canonical)?;
+        let BacklinkSectionData {
+            backlinks,
+            retained_blocks,
+            order: backlink_order,
+        } = self.load_backlink_section(&canonical, retained_ids)?;
 
         let mut day_counts: BTreeMap<i32, usize> = BTreeMap::new();
         for blk in &backlinks {
@@ -197,6 +302,8 @@ impl SuStorage {
             page,
             blocks,
             backlinks,
+            retained_blocks,
+            backlink_order,
             child_pages,
             heatmap,
             shadowed_aliases,
@@ -209,9 +316,7 @@ impl SuStorage {
         &self,
         name_or_alias: &str,
     ) -> Result<(String, Vec<UnlinkedMention>), RefactorError> {
-        let canonical = self
-            .resolve_canonical_name(name_or_alias)?
-            .unwrap_or_else(|| name_or_alias.trim().to_string());
+        let canonical = self.canonical_page_name(name_or_alias)?;
         let page = self.find_page_by_name(&canonical)?.unwrap_or(Page {
             id: 0,
             name: canonical.clone(),

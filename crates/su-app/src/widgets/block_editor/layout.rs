@@ -11,6 +11,8 @@ use std::ops::Range;
 use su_core::model::{InlineStyle, RichSpan};
 use su_core::parser::{LineMarker, MarkdownLine, RenderedText};
 
+const BLOCK_GAP: Fixed = Fixed::from_int(10);
+
 pub struct Cell {
     pub x: Fixed,
     pub width: Fixed,
@@ -125,6 +127,10 @@ impl Cell {
 }
 
 impl Row {
+    fn bottom(&self) -> Fixed {
+        self.y + self.height
+    }
+
     /// Earlier edits shift UTF-8 offsets without changing the glyphs on this row.
     /// Keep the measured runs and replace just their source mapping.
     fn reuse_preview(&mut self, line: &MarkdownLine) -> bool {
@@ -284,8 +290,8 @@ impl Row {
                 height = Fixed::from_int(8);
             } else if marker == Some(&LineMarker::TableDivider) {
                 height = Fixed::from_int(5);
-            } else if spec.source.is_empty() && !spec.code {
-                height = Fixed::from_int(10);
+            } else if spec.is_empty_prose() {
+                height = BLOCK_GAP;
             }
         }
         Self {
@@ -345,12 +351,16 @@ impl Layout {
         let mut highlighter = Highlighter::default();
         let mut row = |idx: usize, line: &MarkdownLine| {
             highlighter.begin(idx, line, &doc.syntax);
+            // Reserve the paragraph break before typing, including during IME composition.
+            let is_continuation = Some(idx) == continuation;
+            if is_continuation && self.rows.last().is_some_and(|r| !r.spec.is_empty_prose()) {
+                y += BLOCK_GAP;
+            }
             if blocks.peek().is_some_and(|b| b.start == line.source.start) {
                 self.grips.push(y.to_int());
                 blocks.next();
             }
-            let placeholder =
-                Some(idx) == continuation && (Some(idx) != active || doc.preedit.is_none());
+            let placeholder = is_continuation && (Some(idx) != active || doc.preedit.is_none());
             let raw = if Some(idx) == active && !placeholder {
                 let mut s = doc
                     .buffer
@@ -405,7 +415,7 @@ impl Layout {
                 });
             highlighter.state.lex = r.lex_end;
             r.y = y;
-            y += r.height;
+            y = r.bottom();
             self.rows.push(r);
         };
         for (i, l) in doc.syntax.lines.iter().enumerate() {
@@ -441,7 +451,7 @@ impl Layout {
     }
 
     fn row_at(&self, y: Fixed) -> Option<&Row> {
-        let i = self.rows.partition_point(|r| r.y + r.height <= y);
+        let i = self.rows.partition_point(|r| r.bottom() <= y);
         self.rows.get(i).or_else(|| self.rows.last())
     }
 
@@ -449,6 +459,11 @@ impl Layout {
     pub fn vertical_offset(&self, x: Fixed, mut y: Fixed, up: bool) -> Option<usize> {
         while y >= Fixed::ZERO && y < self.height {
             let row = self.row_at(y)?;
+            // The gap before the continuation has no source row to step over.
+            if up && y < row.y {
+                y = row.y - BLOCK_GAP - Fixed::ONE;
+                continue;
+            }
             match row.spec.marker {
                 Some(LineMarker::BlockSeparator) => {}
                 Some(LineMarker::FenceEnd) if row.raw.is_none() => {}
@@ -458,7 +473,7 @@ impl Layout {
             y = if up {
                 row.y - Fixed::from_int(3)
             } else {
-                row.y + row.height + Fixed::from_int(3)
+                row.bottom() + Fixed::from_int(3)
             };
         }
         Some(self.offset(x, y))
@@ -468,7 +483,7 @@ impl Layout {
         let Some(row) = self.row_at(y) else {
             return Hit::Text(0);
         };
-        if interactive && row.spec.marker == Some(LineMarker::BlockSeparator) {
+        if interactive && (y < row.y || row.spec.marker == Some(LineMarker::BlockSeparator)) {
             return Hit::BlockSeparator;
         }
         if row.placeholder {
@@ -553,9 +568,9 @@ impl Layout {
     }
 
     pub fn block_bounds(&self, block: &Range<usize>) -> Range<Fixed> {
-        let rows = self.block_rows(block);
-        let top = self.rows.get(rows.start).map_or(self.height, |r| r.y);
-        let bottom = self.rows.get(rows.end).map_or(self.height, |r| r.y);
+        let rows = &self.rows[self.block_rows(block)];
+        let top = rows.first().map_or(self.height, |r| r.y);
+        let bottom = rows.last().map_or(top, Row::bottom);
         top..bottom
     }
 
@@ -581,9 +596,10 @@ impl Layout {
         y.max(Fixed::ONE).min(self.height - Fixed::ONE)
     }
 
-    pub fn block_at(&self, y: Fixed) -> usize {
-        self.grips
-            .partition_point(|&top| top <= y.to_int())
-            .saturating_sub(1)
+    pub fn block_at(&self, doc: &Document, y: Fixed) -> Option<usize> {
+        let offset = self.row_at(y)?.spec.source.start;
+        let blocks = &doc.syntax.blocks;
+        let index = blocks.partition_point(|block| block.end <= offset);
+        blocks.get(index)?.contains(&offset).then_some(index)
     }
 }

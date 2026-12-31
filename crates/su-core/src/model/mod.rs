@@ -214,7 +214,16 @@ pub struct JournalPageBundle {
 pub struct PageViewData {
     pub page: Page,
     pub blocks: Vec<Block>,
+    /// Blocks that directly link to this page.
     pub backlinks: Vec<Block>,
+    /// Blocks edited in this page's backlink section during the current visit
+    /// that currently have no link to this page.
+    #[serde(default)]
+    pub retained_blocks: Vec<Block>,
+    /// Display order (block IDs) across `backlinks` and `retained_blocks`
+    /// following source-page document order.
+    #[serde(default)]
+    pub backlink_order: Vec<i64>,
     pub child_pages: Vec<Page>,
     pub heatmap: Vec<HeatmapDay>,
     /// Aliases configured on `page` that equal another existing page's canonical name,
@@ -225,12 +234,49 @@ pub struct PageViewData {
 
 impl PageViewData {
     /// Returns true when the view represents a persisted page or an active virtual parent
-    /// with backlinks or child pages.
+    /// with backlinks, retained blocks, or child pages.
     pub fn has_page_record(&self) -> bool {
         self.page.id > 0
             || !self.blocks.is_empty()
-            || !self.backlinks.is_empty()
+            || self.has_backlink_section()
             || !self.child_pages.is_empty()
+    }
+
+    /// Single source of truth for whether the backlink section should be visible.
+    pub fn has_backlink_section(&self) -> bool {
+        !self.backlinks.is_empty() || !self.retained_blocks.is_empty()
+    }
+
+    /// All blocks shown in the backlink section in source-page document order,
+    /// paired with whether each block directly links to this page.
+    pub fn backlink_section_items(&self) -> Vec<(&Block, bool)> {
+        let mut by_id: std::collections::HashMap<i64, (&Block, bool)> =
+            std::collections::HashMap::with_capacity(
+                self.backlinks.len() + self.retained_blocks.len(),
+            );
+        for block in &self.backlinks {
+            by_id.insert(block.id, (block, true));
+        }
+        for block in &self.retained_blocks {
+            by_id.entry(block.id).or_insert((block, false));
+        }
+        let mut ordered = Vec::with_capacity(by_id.len());
+        for id in &self.backlink_order {
+            if let Some(item) = by_id.remove(id) {
+                ordered.push(item);
+            }
+        }
+        for block in &self.backlinks {
+            if let Some(item) = by_id.remove(&block.id) {
+                ordered.push(item);
+            }
+        }
+        for block in &self.retained_blocks {
+            if let Some(item) = by_id.remove(&block.id) {
+                ordered.push(item);
+            }
+        }
+        ordered
     }
 }
 
