@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use mirui::prelude::*;
-use mirui::ui::widgets::TextEditing;
+use mirui::ui::text_input::TextInputCaret;
 use su_core::model::today_page_name;
 
 use super::{HeadlessHarness, mouse_click};
 use crate::bridge::navigate_home;
-use crate::views::rich_text::RichParagraph;
+use crate::widgets::block_editor::PageEditor;
 
 fn with_block(page_name: &str, content: &str, check: impl FnOnce(&mut HeadlessHarness)) {
     let mut h = HeadlessHarness::new(false);
@@ -19,16 +19,22 @@ fn with_block(page_name: &str, content: &str, check: impl FnOnce(&mut HeadlessHa
 
 fn click_and_type(h: &mut HeadlessHarness, after_chars: i32, insert: &'static str, expected: &str) {
     // Each page in this fixture shows one paragraph, starting with full-width Chinese text.
+    for _ in 0..3 {
+        h.app.try_step().unwrap();
+    }
     let offset = Fixed::from_int(i32::from(h.prefs.body_font_size()) * after_chars);
     let (x, y) = h
         .app
         .world
-        .query::<RichParagraph>()
+        .query::<PageEditor>()
         .iter()
-        .find_map(|(node, _)| {
+        .find_map(|(node, e)| {
+            if e.session.borrow().buffer.is_empty() {
+                return None;
+            }
             let rect = h.app.rect_of(node)?;
             let x = rect.x + offset;
-            let y = rect.y + rect.h / 2;
+            let y = rect.y + Fixed::from_int(12);
             (h.app.hit_test(x, y) == Some(node)).then_some((x, y))
         })
         .expect("visible paragraph under the pointer");
@@ -40,7 +46,12 @@ fn click_and_type(h: &mut HeadlessHarness, after_chars: i32, insert: &'static st
         .app
         .focused()
         .expect("one click gives the block keyboard focus");
-    let caret = TextEditing::caret_rect(&h.app.world, focused).expect("visible caret");
+    let caret = h
+        .app
+        .world
+        .get::<TextInputCaret>(focused)
+        .and_then(|c| c.rect)
+        .expect("visible caret");
     assert!(
         (caret.x - x).abs() <= Fixed::ONE && caret.y <= y && y <= caret.y + caret.h,
         "expected a caret at ({x:?}, {y:?}), got {caret:?}"

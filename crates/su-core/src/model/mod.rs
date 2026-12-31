@@ -143,42 +143,6 @@ pub enum RichSpan {
     },
 }
 
-/// Pre-parsed block-level Markdown node for Logseq-style instant rendering.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MarkdownBlock {
-    Heading {
-        level: u8,
-        spans: Vec<RichSpan>,
-    },
-    Paragraph {
-        spans: Vec<RichSpan>,
-    },
-    BlockQuote {
-        blocks: Vec<MarkdownBlock>,
-    },
-    BulletItem {
-        depth: u8,
-        spans: Vec<RichSpan>,
-    },
-    OrderedItem {
-        depth: u8,
-        number: u64,
-        spans: Vec<RichSpan>,
-    },
-    TaskItem {
-        depth: u8,
-        checked: bool,
-        /// Exact UTF-8 byte offset of `[` in `Block::content` for direct checkbox toggling.
-        checkbox_byte: usize,
-        spans: Vec<RichSpan>,
-    },
-    CodeBlock {
-        lang: Option<String>,
-        code: String,
-    },
-    Rule,
-}
-
 /// Unified note Page: daily journals (`journal_day: Some(YYYYMMDD)`) and regular pages (`None`)
 /// share the exact same model, block storage, and bidirectional backlink graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +168,6 @@ pub struct Block {
     pub created_at: i64,
     pub updated_at: i64,
     pub content: String,
-    pub markdown: Vec<MarkdownBlock>,
 }
 
 /// One daily journal page rendered in the infinite-scrolling Journal stream,

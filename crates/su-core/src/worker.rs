@@ -4,11 +4,10 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::model::{Block, BlockWriteOp, CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
+use crate::model::{BlockWriteOp, CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
 use crate::storage::SuStorage;
 
 const DEFAULT_JOURNAL_WINDOW_DAYS: usize = 14;
-const MAX_TRACKED_EDIT_RESULTS: usize = 64;
 
 /// Handle held by the UI thread to communicate asynchronously with the `su-core` worker thread.
 pub struct SuWorkerHandle {
@@ -61,17 +60,9 @@ impl Drop for SuWorkerHandle {
     }
 }
 
-struct EditResult {
-    edit_id: u64,
-    block_id: i64,
-    content: String,
-    caret: usize,
-}
-
 struct WorkerState {
     loaded_journal_limit: usize,
     loaded_journal_days: BTreeSet<i32>,
-    completed_edits: VecDeque<EditResult>,
 }
 
 impl WorkerState {
@@ -79,26 +70,7 @@ impl WorkerState {
         Self {
             loaded_journal_limit: DEFAULT_JOURNAL_WINDOW_DAYS,
             loaded_journal_days: BTreeSet::new(),
-            completed_edits: VecDeque::new(),
         }
-    }
-
-    fn record_edit_result(&mut self, edit_id: u64, block: &Block, caret: usize) {
-        self.completed_edits.retain(|edit| edit.edit_id != edit_id);
-        self.completed_edits.push_back(EditResult {
-            edit_id,
-            block_id: block.id,
-            content: block.content.clone(),
-            caret,
-        });
-        while self.completed_edits.len() > MAX_TRACKED_EDIT_RESULTS {
-            self.completed_edits.pop_front();
-        }
-    }
-
-    fn take_edit_result(&mut self, edit_id: u64) -> Option<EditResult> {
-        let pos = self.completed_edits.iter().position(|edit| edit.edit_id == edit_id)?;
-        self.completed_edits.remove(pos)
     }
 
     fn record_stream_replace(&mut self, limit_days: usize, days: &[JournalPageBundle]) {
@@ -185,17 +157,19 @@ fn handle_cmd(
     event_tx: &Sender<CoreEvent>,
 ) {
     match cmd {
-        CoreCmd::LoadJournalStream { limit_days } => match storage.load_journal_stream(limit_days) {
-            Ok((days, has_more_older)) => {
-                state.record_stream_replace(limit_days, &days);
-                let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
-                    days,
-                    has_more_older,
-                    replace: true,
-                });
+        CoreCmd::LoadJournalStream { limit_days } => {
+            match storage.load_journal_stream(limit_days) {
+                Ok((days, has_more_older)) => {
+                    state.record_stream_replace(limit_days, &days);
+                    let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
+                        days,
+                        has_more_older,
+                        replace: true,
+                    });
+                }
+                Err(e) => send_err(event_tx, e),
             }
-            Err(e) => send_err(event_tx, e),
-        },
+        }
         CoreCmd::LoadMoreOlderDays {
             before_day,
             limit_days,
@@ -258,7 +232,6 @@ fn handle_cmd(
         CoreCmd::ClearAllData => match storage.clear_all_data() {
             Ok((deleted_pages, deleted_blocks)) => {
                 state.loaded_journal_days.clear();
-                state.completed_edits.clear();
                 let _ = event_tx.send(CoreEvent::AllDataCleared {
                     deleted_pages,
                     deleted_blocks,
@@ -267,6 +240,35 @@ fn handle_cmd(
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
             Err(e) => send_err(event_tx, e),
+        },
+        CoreCmd::TransferBlock {
+            from,
+            source,
+            index,
+            to,
+            target,
+            slot,
+        } => match storage.transfer_block(&from, &source, index, &to, &target, slot) {
+            Ok(()) => emit_page_refresh(storage, state, event_tx, &to),
+            Err(e) => send_err(event_tx, e),
+        },
+        CoreCmd::SaveDocument {
+            page_name,
+            excerpt,
+            expected,
+            source,
+            sequence,
+        } => match storage.save_document(&page_name, excerpt, &expected, &source) {
+            Ok(()) => {
+                let _ = event_tx.send(CoreEvent::DocumentSaved { sequence });
+                emit_page_refresh(storage, state, event_tx, &page_name);
+            }
+            Err(error) => {
+                let _ = event_tx.send(CoreEvent::DocumentSaveFailed {
+                    sequence,
+                    message: error.to_string(),
+                });
+            }
         },
         CoreCmd::CreateBlock {
             page_name,
@@ -301,12 +303,9 @@ fn handle_cmd(
                 emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
-            Err(e) => send_block_save_failed(
-                event_tx,
-                block_id,
-                BlockWriteOp::Update { save_seq },
-                e,
-            ),
+            Err(e) => {
+                send_block_save_failed(event_tx, block_id, BlockWriteOp::Update { save_seq }, e)
+            }
         },
         CoreCmd::SplitBlock {
             split_id,
@@ -317,7 +316,6 @@ fn handle_cmd(
         } => match storage.split_block(block_id, &left_content, &right_content) {
             Ok((original_block, new_block)) => {
                 let pname = new_block.page_name.clone();
-                state.record_edit_result(split_id, &new_block, 0);
                 let _ = event_tx.send(CoreEvent::BlockSplit {
                     split_id,
                     original_block,
@@ -326,12 +324,9 @@ fn handle_cmd(
                 });
                 emit_page_refresh(storage, state, event_tx, &pname);
             }
-            Err(e) => send_block_save_failed(
-                event_tx,
-                block_id,
-                BlockWriteOp::Split { split_id },
-                e,
-            ),
+            Err(e) => {
+                send_block_save_failed(event_tx, block_id, BlockWriteOp::Split { split_id }, e)
+            }
         },
         CoreCmd::MergeBlocks {
             edit_id,
@@ -342,7 +337,6 @@ fn handle_cmd(
         } => match storage.merge_blocks(block_id, neighbor_id, direction, &content) {
             Ok((block, caret)) => {
                 let page_name = block.page_name.clone();
-                state.record_edit_result(edit_id, &block, caret);
                 let _ = event_tx.send(CoreEvent::BlocksMerged {
                     edit_id,
                     source_block_id: block_id,
@@ -351,31 +345,10 @@ fn handle_cmd(
                 });
                 emit_page_refresh(storage, state, event_tx, &page_name);
             }
-            Err(e) => send_block_save_failed(event_tx, block_id, BlockWriteOp::Merge { edit_id }, e),
-        },
-        CoreCmd::FlushPendingEdit { edit_id, text } => {
-            if let Some(mut result) = state.take_edit_result(edit_id) {
-                result.content.insert_str(result.caret, &text);
-                match storage.update_block(result.block_id, &result.content) {
-                    Ok(block) => {
-                        let pname = block.page_name.clone();
-                        let _ = event_tx.send(CoreEvent::BlockSaved {
-                            block,
-                            is_new: false,
-                            focus_after_create: false,
-                            save_seq: None,
-                        });
-                        emit_page_refresh(storage, state, event_tx, &pname);
-                    }
-                    Err(e) => send_block_save_failed(
-                        event_tx,
-                        result.block_id,
-                        BlockWriteOp::Update { save_seq: None },
-                        e,
-                    ),
-                }
+            Err(e) => {
+                send_block_save_failed(event_tx, block_id, BlockWriteOp::Merge { edit_id }, e)
             }
-        }
+        },
         CoreCmd::DeleteBlock { block_id } => match storage.delete_block(block_id) {
             Ok(Some(page_name)) => {
                 let _ = event_tx.send(CoreEvent::BlockDeleted {

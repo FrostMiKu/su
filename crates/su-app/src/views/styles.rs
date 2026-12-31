@@ -173,3 +173,11 @@ pub const fn settings_shortcut_label() -> &'static str {
         "Ctrl+,"
     }
 }
+
+pub const fn exit_code_shortcut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd+Enter"
+    } else {
+        "Ctrl+Enter"
+    }
+}

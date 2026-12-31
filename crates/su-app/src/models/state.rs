@@ -1,13 +1,13 @@
-use su_core::model::{
-    Block, BlockDirection, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction,
-    RefactorLogEntry, RefactorPreview, SearchHit, UnlinkedMention, parse_journal_day_name,
-    today_journal_day, today_page_name,
-};
 use mirui::core::history::HistoryLimits;
 use mirui::core::model::ModelList;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use mirui::ui::widgets::recipes::{PickerFilter, ToastTone};
+use su_core::model::{
+    Block, DaySummary, JournalPageBundle, Page, PageViewData, RefactorAction, RefactorLogEntry,
+    RefactorPreview, SearchHit, UnlinkedMention, parse_journal_day_name, today_journal_day,
+    today_page_name,
+};
 
 use crate::fonts::{FontChoice, FontRole, system_font_families};
 use crate::models::items::{
@@ -216,9 +216,7 @@ impl AppState {
     }
 
     pub fn oldest_journal_day(&self) -> Option<i32> {
-        self.journal_days
-            .last()
-            .and_then(|b| b.page.journal_day)
+        self.journal_days.last().and_then(|b| b.page.journal_day)
     }
 
     pub fn total_journal_blocks(&self) -> usize {
@@ -228,77 +226,16 @@ impl AppState {
             .sum()
     }
 
-    pub fn journal_day_meta(&self, page_id: i64) -> Option<(String, Option<i32>, Option<i64>, usize)> {
-        self.journal_days
+    pub fn journal_document(&self, page_id: i64) -> Option<(String, Option<i32>, String)> {
+        let day = self
+            .journal_days
             .iter()
-            .find(|d| d.page.id == page_id)
-            .map(|d| {
-                (
-                    d.page.name.clone(),
-                    d.page.journal_day,
-                    d.blocks.last().map(|b| b.id),
-                    d.backlinks.len(),
-                )
-            })
-    }
-
-    /// Resolve the owning page name for `block_id` across active page & loaded journal stream.
-    pub fn page_name_for_block(&self, block_id: i64) -> Option<String> {
-        if let Some(ref view) = self.active_page {
-            if let Some(b) = view.blocks.iter().find(|b| b.id == block_id) {
-                return Some(b.page_name.clone());
-            }
-        }
-        for day in &self.journal_days {
-            if let Some(b) = day.blocks.iter().find(|b| b.id == block_id) {
-                return Some(b.page_name.clone());
-            }
-        }
-        None
-    }
-
-    /// A quick reverse arrow can revisit the block before the save reaches the UI.
-    pub fn set_block_draft(&mut self, block_id: i64, content: &str) {
-        let block = match &mut self.active_page {
-            Some(page) => page.blocks.iter_mut().find(|b| b.id == block_id),
-            None => self.journal_days.iter_mut().flat_map(|day| &mut day.blocks)
-                .find(|b| b.id == block_id),
-        };
-        if let Some(block) = block {
-            block.content = content.to_owned();
-            block.markdown = su_core::parser::parse_markdown_blocks(content);
-        }
-    }
-
-    /// Return the last block belonging to `page_name` in the currently visible view.
-    pub fn last_block_on_page(&self, page_name: &str) -> Option<Block> {
-        let blocks = if let Some(view) = &self.active_page {
-            (view.page.name == page_name).then_some(&view.blocks)?
-        } else {
-            &self.journal_days.iter().find(|d| d.page.name == page_name)?.blocks
-        };
-        blocks.last().cloned()
-    }
-
-    /// Only the current document's own blocks share editable boundaries.
-    /// A backlink can reference a journal day retained behind the current page.
-    pub fn neighbor_block(
-        &self,
-        page_name: &str,
-        block_id: i64,
-        direction: BlockDirection,
-    ) -> Option<Block> {
-        let blocks = if let Some(view) = &self.active_page {
-            (view.page.name == page_name).then_some(&view.blocks)?
-        } else {
-            &self.journal_days.iter().find(|d| d.page.name == page_name)?.blocks
-        };
-        let pos = blocks.iter().position(|b| b.id == block_id)?;
-        let target = match direction {
-            BlockDirection::Previous => pos.checked_sub(1)?,
-            BlockDirection::Next => pos + 1,
-        };
-        blocks.get(target).cloned()
+            .find(|day| day.page.id == page_id)?;
+        Some((
+            day.page.name.clone(),
+            day.page.journal_day,
+            su_core::parser::page_source(&day.blocks),
+        ))
     }
 
     /// Returns true when a canonical page with exact `name` exists in the loaded workspace index.
@@ -317,7 +254,11 @@ impl AppState {
     /// Single source of truth for whether `view` is valid for the route `expected_page_name`.
     /// Rejects alias matches whenever `expected_page_name` is already shown as its own canonical
     /// page or exists as a canonical page in storage/index.
-    pub fn view_matches_expected_page(&self, view: &PageViewData, expected_page_name: &str) -> bool {
+    pub fn view_matches_expected_page(
+        &self,
+        view: &PageViewData,
+        expected_page_name: &str,
+    ) -> bool {
         let target = expected_page_name.trim();
         if !page_view_matches_route(view, target) {
             return false;
@@ -338,11 +279,7 @@ impl AppState {
     /// `expected_page_name` derived from the active route; stale responses are ignored.
     /// If the page has no stored record (e.g. an old name after rename without alias), clears
     /// `active_page` and records `missing_page_name` instead of displaying a synthetic ID 0 page.
-    pub fn apply_page_loaded(
-        &mut self,
-        view: PageViewData,
-        expected_page_name: Option<&str>,
-    ) {
+    pub fn apply_page_loaded(&mut self, view: PageViewData, expected_page_name: Option<&str>) {
         let Some(expected) = expected_page_name else {
             return;
         };
@@ -509,7 +446,9 @@ impl AppState {
         let models = picker
             .matches()
             .iter()
-            .map(|&(index, _)| FontOptionItem { choice: choices[index] })
+            .map(|&(index, _)| FontOptionItem {
+                choice: choices[index],
+            })
             .collect();
         self.font_picker_items_len = replace_model_list(&mut self.font_picker_items, models);
     }
@@ -566,10 +505,8 @@ impl AppState {
             .collect();
         self.active_days_len = replace_model_list(&mut self.active_days, day_summary_models);
 
-        let day_models: Vec<PageRowItem> = day_pages
-            .into_iter()
-            .map(PageRowItem::from_page)
-            .collect();
+        let day_models: Vec<PageRowItem> =
+            day_pages.into_iter().map(PageRowItem::from_page).collect();
         self.day_pages_len = replace_model_list(&mut self.day_pages, day_models);
 
         self.pinned_pages = all_pages
@@ -606,10 +543,8 @@ impl AppState {
             self.recent_pages = synced;
         }
 
-        let all_models: Vec<PageRowItem> = all_pages
-            .into_iter()
-            .map(PageRowItem::from_page)
-            .collect();
+        let all_models: Vec<PageRowItem> =
+            all_pages.into_iter().map(PageRowItem::from_page).collect();
         self.all_pages_len = replace_model_list(&mut self.all_pages, all_models);
     }
 
@@ -722,13 +657,21 @@ impl AppState {
     }
 
     pub fn remove_recent_page(&mut self, page_name: &str) {
-        self.recent_pages.retain(|entry| entry.page_name != page_name);
+        self.recent_pages
+            .retain(|entry| entry.page_name != page_name);
     }
 
     /// Look up live metadata `(page_id, pinned, aliases, block_count, backlink_count)` for `page_name`.
-    pub fn find_page_meta(&self, page_name: &str) -> Option<(i64, bool, Vec<String>, usize, usize)> {
+    pub fn find_page_meta(
+        &self,
+        page_name: &str,
+    ) -> Option<(i64, bool, Vec<String>, usize, usize)> {
         let trimmed = page_name.trim();
-        if let Some(view) = self.active_page.as_ref().filter(|v| v.page.name == trimmed && v.page.id > 0) {
+        if let Some(view) = self
+            .active_page
+            .as_ref()
+            .filter(|v| v.page.name == trimmed && v.page.id > 0)
+        {
             return Some((
                 view.page.id,
                 view.page.pinned,

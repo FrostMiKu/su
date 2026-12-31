@@ -2,14 +2,11 @@ use std::path::PathBuf;
 
 use crossbeam_channel::Sender;
 use mirui::app::plugins::KeymapTriggered;
-use mirui::ecs::{CommandCommitError, DeferredOperation, DeltaTimeMs, World};
-use mirui::input::event::focus::{FocusState, focus_entity};
-use mirui::input::event::input::TextCommitted;
+use mirui::ecs::DeltaTimeMs;
 use mirui::prelude::*;
 use mirui::render::font::FontManager;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::recipes::ToastTone;
-use mirui::ui::widgets::text_editing::{TextEditing, TextSelection};
 use su_core::model::{CoreCmd, CoreEvent, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
@@ -31,43 +28,6 @@ pub struct WorkspacePaths {
 /// Keep the last applied choices so normal frames do no font loading or style updates.
 #[derive(Default)]
 pub struct AppliedFonts([FontChoice; FontRole::ALL.len()]);
-
-/// Identifies the block represented by each inline `TextInput`.
-#[mirui::component]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InlineBlockEditor(pub i64);
-
-/// NavigationStack retains other views of the same block. Let MirUI check which
-/// editor can accept focus, and keep the request pending while it mounts.
-struct FocusBlockEditor {
-    block_id: i64,
-    editor: ActiveEditorRef,
-}
-
-impl DeferredOperation for FocusBlockEditor {
-    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
-        let candidates: Vec<_> = world
-            .query::<InlineBlockEditor>()
-            .iter()
-            .filter_map(|(node, marker)| (marker.0 == self.block_id).then_some(node))
-            .collect();
-        if let Some(node) = candidates.into_iter().find(|&node| focus_entity(world, node))
-            && let Some(input) = world.get_mut::<TextEditing>(node)
-        {
-            let requested = self.editor.pending_focus_byte();
-            let pos = input.read(|text| text.floor_char_boundary(requested.unwrap_or(text.len())));
-            let caret = TextSelection {
-                anchor: pos,
-                cursor: pos,
-            };
-            if input.set_selection(caret).is_ok() {
-                self.editor.update_cursor(pos);
-                self.editor.clear_pending_focus();
-            }
-        }
-        Ok(())
-    }
-}
 
 /// Registered `#[model]` command bus wrapping `Sender<CoreCmd>` and workspace paths.
 #[model]
@@ -112,7 +72,7 @@ pub fn bridge_tick(
     fonts: res!(FontManager),
     applied_fonts: res!(mut AppliedFonts),
     font_hosts: query!(FontHost, mut Style),
-    focus: res!(FocusState),
+
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
@@ -121,32 +81,29 @@ pub fn bridge_tick(
     nav: model!(NavigationPath<Route>),
     commands: commands!(),
 ) {
-    // 1. Keep active_page aligned with the authoritative nav route, then drain worker events
-    state.sync_active_page_with_route(expected_page_name(&nav).as_deref());
+    // Keep active_page aligned with the authoritative nav route, then drain worker events
+    state.sync_active_page_with_route(expected_page_name(nav).as_deref());
     while let Some(event) = worker.handle.try_recv() {
-        apply_core_event(event, &bus, &state, &editor, &suggest, &nav);
+        apply_core_event(event, bus, state, editor, suggest, nav);
     }
-    state.sync_active_page_with_route(expected_page_name(&nav).as_deref());
+    state.sync_active_page_with_route(expected_page_name(nav).as_deref());
 
-    // 2. Track active focused entity (for caret-anchored Popover) and auto-focus newly mounted block editors
-    if editor.focused_editor_entity() != focus.focused {
-        editor.set_focused_editor_entity(focus.focused);
-    }
-    if let Some(block_id) = editor.pending_focus_block() {
-        commands.enqueue(FocusBlockEditor {
-            block_id,
-            editor: editor.clone(),
-        });
-    }
-
-    // 3. Sync theme and the selected fonts with persisted preferences
+    // Sync theme and the selected fonts with persisted preferences
     let want_id = if prefs.dark_mode() {
         "su-dusk"
     } else {
         "su-paper"
     };
-    if theme.id().as_str() != want_id {
-        commands.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+    // The page has its own caret. Restore keyboard focus outlines on every other control.
+    let editing = editor.focused_editor_entity().is_some();
+    if theme.id().as_str() != want_id
+        || (theme.resolve(ColorToken::Focus) == Color::rgba(0, 0, 0, 0)) != editing
+    {
+        let mut palette = theme_for_dark_mode(prefs.dark_mode());
+        if editing {
+            palette.set(ColorToken::Focus, Color::rgba(0, 0, 0, 0));
+        }
+        commands.set_theme(palette);
     }
     let choices = FontRole::ALL.map(|role| prefs.font_for(role));
     if choices != applied_fonts.0 {
@@ -164,28 +121,30 @@ pub fn bridge_tick(
         applied_fonts.0 = choices;
     }
 
-    // 4. Observe inline edit_draft revision (autocomplete + 400ms autosave debounce)
-    let edit_rev = editor.edit_draft().revision();
-    if edit_rev != editor.last_edit_revision() {
-        editor.set_last_edit_revision(edit_rev);
-        if editor.editing_block_id().is_some() && !editor.is_buffering_pending_edit() {
-            editor.mark_edited();
-            let text = editor.edit_draft_text();
-            update_suggest_for_text(&bus, &editor, &suggest, &text);
+    if let Some(doc) = editor.active() {
+        // Desktop backends can send a text commit alongside a shortcut in this input batch.
+        let pending = {
+            let mut doc = doc.borrow_mut();
+            doc.suppressed = None;
+            std::mem::take(&mut doc.suggestion_pending)
+        };
+        if pending {
+            let doc = doc.borrow();
+            let line = &doc.syntax.lines[doc.line()];
+            if doc.selection.is_empty() && !line.code && doc.preedit.is_none() {
+                doc.buffer
+                    .read_str(|text| update_suggest_for_text(bus, editor, suggest, text));
+            } else {
+                suggest.close();
+            }
         }
     }
-
-    // 5. Tick 400ms auto-save debounce for inline block edits
     let dt_ms = u32::from(delta.0.min(100));
-    editor.tick_debounce(dt_ms);
-    if editor.autosave_due()
-        && !editor.is_buffering_pending_edit()
-        && let Some(block_id) = editor.editing_block_id()
-    {
-        save_block(bus, editor, block_id, editor.edit_draft_text(), false);
+    for cmd in editor.poll_saves(dt_ms) {
+        bus.send(cmd);
     }
 
-    // 6. Observe Search query & Settings font search documents
+    // Observe Search query & Settings font search documents
     let search_rev = state.search_query().revision();
     if search_rev != state.last_search_revision() {
         state.next_search_request(search_rev);
@@ -198,13 +157,12 @@ pub fn bridge_tick(
         });
     }
     let font_search_rev = state.font_search_doc().revision();
-    if font_search_rev != state.last_font_search_revision()
-        && state.font_picker_target().is_some()
+    if font_search_rev != state.last_font_search_revision() && state.font_picker_target().is_some()
     {
         state.sync_font_search_query(font_search_rev);
     }
 
-    // 7. Tick Toast countdown
+    // Tick Toast countdown
     state.tick_toast(dt_ms);
 }
 
@@ -243,9 +201,24 @@ pub(crate) fn apply_core_event(
             has_more_older,
             replace,
         } => {
+            editor.release_closed_pages();
+            for day in &days {
+                editor.refresh(&day.page.name, &day.blocks);
+            }
             state.apply_journal_stream(days, has_more_older, replace);
         }
         CoreEvent::PageLoaded(data) => {
+            editor.release_closed_pages();
+            editor.refresh(&data.page.name, &data.blocks);
+            for b in &data.backlinks {
+                let key = crate::models::DocumentKey {
+                    page: b.page_name.clone(),
+                    excerpt: Some(b.id),
+                };
+                if let Some(doc) = editor.find_session(&key) {
+                    doc.borrow_mut().reconcile(b.content.clone());
+                }
+            }
             let expected = expected_page_name(nav);
             let prev_page_name = state.active_page().map(|v| v.page.name);
             state.apply_page_loaded(data, expected.as_deref());
@@ -263,69 +236,38 @@ pub(crate) fn apply_core_event(
         } => {
             state.apply_unlinked_mentions(page_name, mentions);
         }
-        CoreEvent::BlockSaved {
-            block,
-            is_new,
-            focus_after_create,
-            save_seq,
-        } => {
-            if is_new && focus_after_create {
-                let preserving_failed_draft = editor.editing_block_id().is_some()
-                    && editor.is_dirty()
-                    && editor.in_flight_save_seq().is_none()
-                    && !editor.is_buffering_pending_edit();
-                if preserving_failed_draft {
-                    editor.clear_pending_trailing_create();
-                } else {
-                    editor.begin_edit_block_at_start(block.id, &block.page_name, &block.content);
-                }
-            } else if !is_new {
-                editor.ack_block_saved(block.id, save_seq);
-            }
+        CoreEvent::DocumentSaved { sequence } => {
+            editor.acknowledge(sequence, true);
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
-                // Unlinked mentions only come from other pages; editing own blocks leaves them unchanged.
-                if let Some(active_name) = state.active_page().map(|v| v.page.name)
-                    && block.page_name != active_name
-                {
-                    bus.send(CoreCmd::LoadUnlinkedMentions {
-                        page_name: active_name,
-                    });
+            }
+        }
+        CoreEvent::DocumentSaveFailed { sequence, message } => {
+            editor.acknowledge(sequence, false);
+            state.show_toast(ToastTone::Error, message, None, 4500);
+        }
+        CoreEvent::BlockSaveFailed { message, .. } => {
+            state.show_toast(ToastTone::Error, message, None, 4500)
+        }
+        CoreEvent::BlockSaved { block, .. } => {
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage {
+                    page_name: page_name.clone(),
+                });
+                if block.page_name != page_name {
+                    bus.send(CoreCmd::LoadUnlinkedMentions { page_name });
                 }
             }
         }
-        CoreEvent::BlockSplit {
-            split_id,
-            original_block,
-            new_block,
-            focus_after_create,
-        } => {
-            editor.complete_pending_edit(
-                split_id,
-                original_block.id,
-                new_block,
-                0,
-                focus_after_create,
-            );
+        CoreEvent::BlockSplit { .. } | CoreEvent::BlocksMerged { .. } => {
+            if let Some(page_name) = expected_page_name(nav) {
+                bus.send(CoreCmd::LoadPage { page_name });
+            }
         }
-        CoreEvent::BlocksMerged {
-            edit_id,
-            source_block_id,
-            block,
-            caret,
+        CoreEvent::BlockDeleted {
+            page_name: deleted_from,
+            ..
         } => {
-            editor.complete_pending_edit(edit_id, source_block_id, block, caret, true);
-        }
-        CoreEvent::BlockSaveFailed {
-            block_id,
-            op,
-            message,
-        } => {
-            editor.clear_pending_trailing_create();
-            editor.handle_block_save_failed(block_id, op);
-            state.show_toast(ToastTone::Error, message, None, 4500);
-        }
-        CoreEvent::BlockDeleted { page_name: deleted_from, .. } => {
             if let Some(page_name) = expected_page_name(nav) {
                 bus.send(CoreCmd::LoadPage { page_name });
                 if let Some(active_name) = state.active_page().map(|v| v.page.name)
@@ -387,7 +329,12 @@ pub(crate) fn apply_core_event(
         }
         CoreEvent::RefactorCompleted { result } => {
             state.clear_pending_refactor();
-            state.show_toast(ToastTone::Success, result.summary, Some(result.log_id), 5000);
+            state.show_toast(
+                ToastTone::Success,
+                result.summary,
+                Some(result.log_id),
+                5000,
+            );
             if let Some(page_name) = expected_page_name(nav) {
                 if result.renamed_from.as_deref() == Some(page_name.as_str())
                     && let Some(target_name) = result.renamed_to
@@ -444,6 +391,7 @@ pub(crate) fn apply_core_event(
             deleted_blocks,
             unwrapped_links,
         } => {
+            editor.forget(Some(&page_name));
             state.on_page_deleted(page_id, &page_name);
             let viewing_deleted = expected_page_name(nav).as_deref() == Some(page_name.as_str());
             if viewing_deleted {
@@ -469,9 +417,9 @@ pub(crate) fn apply_core_event(
                 (0, 0) => format!("已删除页面「{page_name}」"),
                 (b, 0) => format!("已删除页面「{page_name}」（共移除 {b} 条正文）"),
                 (0, l) => format!("已删除页面「{page_name}」（已将 {l} 处引用转为普通文字）"),
-                (b, l) => format!(
-                    "已删除页面「{page_name}」（移除 {b} 条正文，{l} 处引用转为普通文字）"
-                ),
+                (b, l) => {
+                    format!("已删除页面「{page_name}」（移除 {b} 条正文，{l} 处引用转为普通文字）")
+                }
             };
             state.show_toast(ToastTone::Success, detail, None, 4000);
         }
@@ -481,6 +429,7 @@ pub(crate) fn apply_core_event(
         } => {
             editor.exit_inline_edit();
             suggest.close();
+            editor.forget(None);
             state.on_all_data_cleared();
             if expected_page_name(nav).is_some() {
                 let _ = nav.clear();
@@ -495,82 +444,17 @@ pub(crate) fn apply_core_event(
             );
         }
         CoreEvent::Error { message } => {
-            editor.clear_pending_trailing_create();
             state.show_toast(ToastTone::Error, message, None, 4500);
         }
     }
 }
 
-pub fn save_block(
-    bus: &CoreBusRef,
-    editor: &ActiveEditorRef,
-    block_id: i64,
-    content: String,
-    exit_after_save: bool,
-) {
-    editor.prepare_save_dispatch(block_id, exit_after_save);
-    if let Some(save_seq) = editor.dispatched_save_seq() {
-        bus.send(CoreCmd::UpdateBlock {
-            block_id,
-            content,
-            save_seq: Some(save_seq),
-        });
-    }
-}
-
-/// Flush the active inline block (deleting it automatically if left completely blank).
-/// Keeps a non-empty dirty draft mounted until `CoreEvent::BlockSaved` confirms persistence
-/// so a failed database write preserves the user's text in the editor.
-pub fn flush_and_exit_editor(
-    bus: &CoreBusRef,
-    editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
-) {
+pub fn flush_and_exit_editor(bus: &CoreBusRef, editor: &ActiveEditorRef, suggest: &LinkSuggestRef) {
     suggest.close();
-    if editor.has_pending_edit() {
-        if let Some((edit_id, text)) = editor.pending_edit_flush() {
-            bus.send(CoreCmd::FlushPendingEdit { edit_id, text });
-        }
-        editor.exit_inline_edit();
-        return;
+    for cmd in editor.poll_saves(u32::MAX) {
+        bus.send(cmd);
     }
-    if let Some(block_id) = editor.editing_block_id() {
-        let content = editor.edit_draft_text();
-        if content.trim().is_empty() {
-            bus.send(CoreCmd::DeleteBlock { block_id });
-            editor.exit_inline_edit();
-        } else if editor.has_unsaved_changes() {
-            save_block(bus, editor, block_id, content.trim_end().to_owned(), true);
-        } else {
-            editor.exit_inline_edit();
-        }
-    }
-}
-
-/// Application-level fallback for `TextCommitted` arriving when no `TextInput` currently holds
-/// focus during a split or merge, or right before the newly mounted block gains focus.
-#[event]
-pub fn on_app_text_committed(
-    ev: event!(TextCommitted),
-    focus: res!(FocusState),
-    editor: model!(ActiveEditor),
-) -> bool {
-    if focus.focused.is_some() {
-        return false;
-    }
-    buffer_editor_text(editor, ev.text())
-}
-
-pub fn buffer_editor_text(editor: &ActiveEditorRef, text: &str) -> bool {
-    if editor.is_buffering_pending_edit() {
-        editor.queue_pending_edit_text(text);
-        return true;
-    }
-    if editor.pending_focus_block().is_some() {
-        editor.insert_text_before_focus(text);
-        return true;
-    }
-    false
+    editor.exit_inline_edit();
 }
 
 /// Application lifecycle Quit handler: flushes any unsaved inline editor draft to the
@@ -582,123 +466,7 @@ pub fn on_app_quit(
     editor: model!(ActiveEditor),
     suggest: model!(LinkSuggest),
 ) {
-    flush_and_exit_editor(&bus, &editor, &suggest);
-}
-
-pub fn begin_block_edit(editor: &ActiveEditorRef, block_id: i64, caret: usize) -> u64 {
-    editor.begin_pending_edit(block_id, caret);
-    editor.pending_edit_id().expect("block edit just started")
-}
-
-/// Activate the virtual `TrailingNode` at the bottom of `page_name`.
-///
-/// Guarantees a single trailing writable block:
-/// - Ignores duplicate clicks while a trailing create or split is already in flight.
-/// - Keeps focus in place when the last block is already an empty active editor.
-/// - Focuses an existing blank last block instead of appending a second empty block.
-/// - Otherwise flushes any active edit and appends a single new empty block below.
-pub fn activate_trailing_node(
-    bus: &CoreBusRef,
-    state: &AppStateRef,
-    editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
-    page_name: String,
-    after_block_id: Option<i64>,
-) {
-    if editor.is_buffering_pending_edit() || editor.is_creating_trailing_for(&page_name) {
-        return;
-    }
-
-    let authoritative_last = state.last_block_on_page(&page_name);
-    let effective_after_id = authoritative_last
-        .as_ref()
-        .map(|b| b.id)
-        .or(after_block_id);
-
-    if let Some(editing_id) = editor.editing_block_id() {
-        if effective_after_id == Some(editing_id) {
-            if editor.edit_draft_text().trim().is_empty() {
-                return;
-            }
-            split_and_focus_block(
-                bus,
-                editor,
-                suggest,
-                page_name,
-                effective_after_id,
-                None,
-                String::new(),
-            );
-            return;
-        }
-        flush_and_exit_editor(bus, editor, suggest);
-    }
-
-    if let Some(last) = authoritative_last
-        && last.content.trim().is_empty()
-    {
-        editor.begin_edit_block_at_start(last.id, &page_name, "");
-        return;
-    }
-
-    editor.begin_pending_trailing_create(&page_name);
-    bus.send(CoreCmd::CreateBlock {
-        page_name,
-        after_block_id: effective_after_id,
-        content: String::new(),
-        focus_after_create: true,
-    });
-}
-
-/// Create a new block on `page_name` (after `after_block_id` if given) and focus it immediately.
-/// When `initial_content` is non-empty (e.g. splitting a block mid-line on Enter), `current_override`
-/// saves the left half into the current block and seeds the new block with the right half.
-pub fn insert_and_focus_block(
-    bus: &CoreBusRef,
-    editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
-    page_name: String,
-    after_block_id: Option<i64>,
-) {
-    split_and_focus_block(bus, editor, suggest, page_name, after_block_id, None, String::new());
-}
-
-pub fn split_and_focus_block(
-    bus: &CoreBusRef,
-    editor: &ActiveEditorRef,
-    suggest: &LinkSuggestRef,
-    page_name: String,
-    after_block_id: Option<i64>,
-    left_override: Option<String>,
-    new_block_content: String,
-) {
-    suggest.close();
-    if let Some(block_id) = editor.editing_block_id() {
-        if after_block_id == Some(block_id) {
-            if editor.is_buffering_pending_edit() {
-                return;
-            }
-            let raw_left = left_override.unwrap_or_else(|| editor.edit_draft_text());
-            let left_content = raw_left.trim_end().to_string();
-            let split_caret = raw_left.len().min(editor.edit_draft_len());
-            let split_id = begin_block_edit(editor, block_id, split_caret);
-            bus.send(CoreCmd::SplitBlock {
-                split_id,
-                block_id,
-                left_content,
-                right_content: new_block_content,
-                focus_after_create: true,
-            });
-            return;
-        }
-        flush_and_exit_editor(bus, editor, suggest);
-    }
-    bus.send(CoreCmd::CreateBlock {
-        page_name,
-        after_block_id,
-        content: new_block_content,
-        focus_after_create: true,
-    });
+    flush_and_exit_editor(bus, editor, suggest);
 }
 
 /// Insert a chosen autocomplete candidate into the active block draft and return
@@ -731,13 +499,13 @@ pub fn on_keymap(
 ) {
     match ev.action {
         "su.search" => {
-            open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
+            open_workspace_route(bus, nav, editor, suggest, Route::Search);
         }
         "su.toggle_sidebar" => {
             prefs.toggle_sidebar();
         }
         "su.settings" => {
-            open_workspace_route(&bus, &nav, &editor, &suggest, Route::Settings);
+            open_workspace_route(bus, nav, editor, suggest, Route::Settings);
         }
         _ => {}
     }

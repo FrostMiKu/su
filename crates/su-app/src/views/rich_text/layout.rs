@@ -4,7 +4,7 @@ use mirui::render::text_style::GlyphStyle;
 use mirui::text::{FlowPoint, PositionedGlyph};
 use su_core::model::{InlineStyle, RichSpan};
 
-use crate::fonts::{FONT_BOLD, FONT_BOLD_CJK, FONT_BODY_CJK, FONT_HEADING_CJK, FONT_ITALIC};
+use crate::fonts::{FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC};
 use crate::theme::tokens;
 
 /// Semantic action triggered when tapping an interactive inline span inside `RichParagraph`.
@@ -68,43 +68,8 @@ pub(crate) struct RichLayout {
     pub hits: Vec<HitRegion>,
     pub caret_slots: Vec<CaretSlot>,
     pub line_start_chars: Vec<usize>,
+    #[cfg(test)]
     pub visible_text: String,
-}
-
-/// Estimate initial paragraph height before the first paint pass measures exact glyph layout.
-pub fn estimate_rich_height(spans: &[RichSpan], font_size: u16, approx_width_px: i32) -> i32 {
-    let f = f32::from(font_size.max(11));
-    let line_h = (f * 1.36).ceil() as i32;
-    let width = approx_width_px.max(120) as f32;
-    let mut lines = 1i32;
-    let mut cursor_x = 0.0f32;
-
-    for span in spans {
-        let (text, extra_pad) = match span {
-            RichSpan::Text { text, style } => {
-                (text.as_str(), if style.code { 12.0 } else { 0.0 })
-            }
-            RichSpan::WikiLink { display, .. } => (display.as_str(), 0.0),
-            RichSpan::Hashtag { tag, .. } => (tag.as_str(), f * 0.6),
-        };
-        cursor_x += extra_pad;
-        for ch in text.chars() {
-            if ch == '\n' {
-                lines += 1;
-                cursor_x = 0.0;
-                continue;
-            }
-            let adv = if ch.is_ascii() { f * 0.56 } else { f * 1.02 };
-            if cursor_x + adv > width && cursor_x > 0.0 {
-                lines += 1;
-                cursor_x = adv;
-            } else {
-                cursor_x += adv;
-            }
-        }
-    }
-
-    (lines * line_h).max(line_h)
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +99,7 @@ enum AtomKind {
 }
 
 struct MeasuredGlyph {
+    #[cfg(test)]
     ch: char,
     font: Font,
     face_id: FontFaceId,
@@ -174,7 +140,12 @@ fn resolve_char_font(
             FontToken::Default,
         ]
     } else if style.italic {
-        &[FONT_ITALIC, FONT_BODY_CJK, FontToken::FALLBACK, FontToken::Default]
+        &[
+            FONT_ITALIC,
+            FONT_BODY_CJK,
+            FontToken::FALLBACK,
+            FontToken::Default,
+        ]
     } else {
         &[FontToken::Default, FONT_BODY_CJK, FontToken::FALLBACK]
     };
@@ -202,7 +173,15 @@ fn measure_text_glyphs(
     let mut prev: Option<(FontFaceId, mirui::render::font::GlyphId)> = None;
 
     for ch in text.chars() {
-        let Some((font, gid)) = resolve_char_font(manager, ch, style, base_bold, font_size) else {
+        let Some((font, gid)) = resolve_char_font(
+            manager,
+            if ch == '\t' { ' ' } else { ch },
+            style,
+            base_bold,
+            font_size,
+        )
+        .or_else(|| resolve_char_font(manager, '□', style, base_bold, font_size))
+        .or_else(|| resolve_char_font(manager, '?', style, base_bold, font_size)) else {
             prev = None;
             continue;
         };
@@ -216,13 +195,12 @@ fn measure_text_glyphs(
         } else {
             Fixed::ZERO
         };
-        let adv = font
-            .glyph_advance(gid, font.size)
-            .unwrap_or(Fixed::ZERO)
-            + kern;
+        let adv = font.glyph_advance(gid, font.size).unwrap_or(Fixed::ZERO) + kern;
+        let adv = if ch == '\t' { adv * 4 } else { adv };
         let ascender = font.metrics(font.size).ascender;
         total_w += adv;
         glyphs.push(MeasuredGlyph {
+            #[cfg(test)]
             ch,
             font,
             face_id,
@@ -313,12 +291,7 @@ fn tokenize_into_atoms(spans: &[RichSpan], muted: bool, force_strike: bool) -> V
     atoms
 }
 
-fn split_prose_atoms(
-    text: &str,
-    style: InlineStyle,
-    color: ThemedColor,
-    out: &mut Vec<AtomKind>,
-) {
+fn split_prose_atoms(text: &str, style: InlineStyle, color: ThemedColor, out: &mut Vec<AtomKind>) {
     let mut ascii_word = String::new();
     let flush_word = |buf: &mut String, out: &mut Vec<AtomKind>| {
         if !buf.is_empty() {
@@ -361,6 +334,44 @@ pub(crate) fn layout_rich_spans(
     force_strike: bool,
     max_width: Fixed,
 ) -> RichLayout {
+    let atoms = tokenize_into_atoms(spans, muted, force_strike);
+    layout_atoms(manager, atoms, font_size, base_bold, max_width)
+}
+
+/// Block code uses the same glyph positions for painting, selection, and hit
+/// testing. Its continuous background belongs to the block, not inline pills.
+pub(crate) fn layout_code_line(
+    manager: &FontManager,
+    text: &str,
+    size: u16,
+    muted: bool,
+    width: Fixed,
+) -> RichLayout {
+    let atom = AtomKind::Text {
+        text: text.into(),
+        style: InlineStyle {
+            code: true,
+            ..Default::default()
+        },
+        color: if muted {
+            ColorToken::OnSurfaceVariant
+        } else {
+            ColorToken::OnSurface
+        }
+        .into(),
+        bg: None,
+        action: None,
+    };
+    layout_atoms(manager, vec![atom], size, false, width)
+}
+
+fn layout_atoms(
+    manager: &FontManager,
+    atoms: Vec<AtomKind>,
+    font_size: u16,
+    base_bold: bool,
+    max_width: Fixed,
+) -> RichLayout {
     let base_font = manager.resolve(if base_bold {
         FontToken::Heading.cache_key()
     } else {
@@ -377,14 +388,13 @@ pub(crate) fn layout_rich_spans(
     let bg_pad_y = Fixed::from_int(2);
     let bg_h = (line_height - bg_pad_y * 2).max(Fixed::from_int(17));
 
-    let atoms = tokenize_into_atoms(spans, muted, force_strike);
-
     let mut pills = Vec::new();
     let mut runs: Vec<StyledGlyphRun> = Vec::new();
     let mut decorations = Vec::new();
     let mut hits = Vec::new();
     let mut caret_slots = Vec::new();
     let mut line_start_chars = vec![0usize];
+    #[cfg(test)]
     let mut visible_text = String::new();
     let mut visible_char_count = 0usize;
 
@@ -394,6 +404,7 @@ pub(crate) fn layout_rich_spans(
     for atom in atoms {
         match atom {
             AtomKind::Newline => {
+                #[cfg(test)]
                 visible_text.push('\n');
                 visible_char_count += 1;
                 line_idx += 1;
@@ -407,11 +418,6 @@ pub(crate) fn layout_rich_spans(
                 bg,
                 action,
             } => {
-                // Skip leading ASCII space at start of a wrapped line
-                if bg.is_none() && action.is_none() && cursor_x == Fixed::ZERO && text == " " {
-                    continue;
-                }
-
                 let (glyphs, text_w) =
                     measure_text_glyphs(manager, &text, style, base_bold, font_size);
                 if glyphs.is_empty() {
@@ -422,7 +428,9 @@ pub(crate) fn layout_rich_spans(
                 let total_atom_w = text_w + extra;
 
                 // Whole-atom wrap when it fits on a fresh line
-                if cursor_x > Fixed::ZERO && cursor_x + total_atom_w > max_w && total_atom_w <= max_w
+                if cursor_x > Fixed::ZERO
+                    && cursor_x + total_atom_w > max_w
+                    && total_atom_w <= max_w
                 {
                     line_idx += 1;
                     line_start_chars.push(visible_char_count);
@@ -521,6 +529,7 @@ pub(crate) fn layout_rich_spans(
                                 x_end: gx + g.advance,
                                 visible_char_idx: visible_char_count,
                             });
+                            #[cfg(test)]
                             visible_text.push(g.ch);
                             visible_char_count += 1;
                             run_local_x += g.advance;
@@ -610,6 +619,7 @@ pub(crate) fn layout_rich_spans(
         hits,
         caret_slots,
         line_start_chars,
+        #[cfg(test)]
         visible_text,
     }
 }

@@ -2,8 +2,9 @@ use crate::model::{InlineSpan, LinkStyle};
 
 /// Check if a string can be safely used as the target of `[[target]]` or `[[target|display]]`.
 pub fn is_valid_wikilink_target(name: &str) -> bool {
-    let trimmed = name.trim();
-    !trimmed.is_empty() && !trimmed.contains(['[', ']', '|', '\n', '\r'])
+    !name.is_empty()
+        && !name.starts_with(char::is_whitespace)
+        && !name.contains(['[', ']', '|', '\n', '\r'])
 }
 
 /// Check if a string can be safely used as the display portion of `[[target|display]]`.
@@ -47,32 +48,22 @@ pub(super) fn parse_wikilink_at(
 
     let inner_len = close_rel?;
     let inner = &rem[..inner_len];
-    if inner.trim().is_empty() {
+    let (target, display) = inner
+        .split_once('|')
+        .map_or((inner, None), |(target, display)| (target, Some(display)));
+    if !is_valid_wikilink_target(target) {
         return None;
     }
 
-    let (raw_target, raw_display) = match inner.split_once('|') {
-        Some((t, d)) => (t.trim(), Some(d.trim())),
-        None => (inner.trim(), None),
-    };
-
-    if raw_target.is_empty() {
-        return None;
-    }
-
-    let display_text = raw_display.and_then(|d| {
-        if d.is_empty() {
-            None
-        } else {
-            Some(d.to_string())
-        }
-    });
-
+    let display_text = display
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let end_in_slice = after_open + inner_len + 2;
     Some((
         InlineSpan {
             style: LinkStyle::WikiLink,
-            target: raw_target.to_string(),
+            target: target.trim_end().to_owned(),
             display_text,
             byte_start: run_offset + start_in_slice,
             byte_end: run_offset + end_in_slice,

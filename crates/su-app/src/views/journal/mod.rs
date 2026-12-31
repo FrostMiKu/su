@@ -5,12 +5,11 @@ use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
 
 use crate::bridge::{CoreBus, open_page};
 use crate::fonts::{FontHost, FontRole};
+use crate::models::DocumentKey;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
-use crate::widgets::block_editor::{
-    block_row, trailing_node, trailing_node_slot,
-};
+use crate::widgets::block_editor::page_editor;
 
 /// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
 /// keyed stably by `page_id` so clicking or editing one block never rebuilds sibling blocks.
@@ -53,7 +52,12 @@ pub fn journal_page(
                     )
                 }
 
-                if ${ state.total_journal_blocks() == 0 } {
+                if ${
+                    let days = state.journal_days();
+                    !days.is_empty()
+                        && state.total_journal_blocks() == 0
+                        && editor.focused_editor_entity().is_none()
+                } {
                     Column (
                         style: PANEL_CARD,
                         padding: (28, 36),
@@ -109,14 +113,13 @@ fn journal_day_section(
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
-    let meta = state.journal_day_meta(page_id);
-    let (page_name, journal_day) = meta
-        .as_ref()
-        .map(|(n, d, _, _)| (n.clone(), *d))
-        .unwrap_or_default();
+    let (page_name, journal_day, source) = state.journal_document(page_id).unwrap_or_default();
     let is_today = journal_day == Some(today);
     let heading = format_page_heading(&page_name, journal_day);
-    let ghost_page_name = page_name.clone();
+    let key = DocumentKey {
+        page: page_name.clone(),
+        excerpt: None,
+    };
 
     ui! {
         Column (width: Dimension::FULL, gap: 10, shrink: 0) {
@@ -156,52 +159,9 @@ fn journal_day_section(
                 Divider (color: tokens::HAIRLINE)
             }
 
-            // Continuous block-editor flow: each block is independently keyed so editing one
-            // block never recreates or jitters any sibling block.
-            Column (width: Dimension::FULL, gap: 6, shrink: 0) {
-                walk ${
-                    state
-                        .journal_days()
-                        .into_iter()
-                        .find(|d| d.page.id == page_id)
-                        .map(|d| d.blocks)
-                        .unwrap_or_default()
-                } with blk by (blk.id, if editor.editing_block_id() == Some(blk.id) { 0 } else { blk.updated_at }) {
-                    block_row(
-                        bus.clone(),
-                        state.clone(),
-                        blk,
-                        editor.clone(),
-                        suggest.clone(),
-                        prefs.clone(),
-                        nav.clone(),
-                        false,
-                    )
-                }
-
-                walk ${
-                    let blocks = state
-                        .journal_days()
-                        .into_iter()
-                        .find(|d| d.page.id == page_id)
-                        .map(|d| d.blocks)
-                        .unwrap_or_default();
-                    trailing_node_slot(&blocks, &editor)
-                        .map(|slot| (ghost_page_name.clone(), slot))
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                } with item by item.clone() {
-                    trailing_node(
-                        bus.clone(),
-                        state.clone(),
-                        editor.clone(),
-                        suggest.clone(),
-                        prefs.clone(),
-                        item.0,
-                        item.1,
-                    )
-                }
-            }
+            page_editor(
+                bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(), key, source,
+            )
         }
     }
 }

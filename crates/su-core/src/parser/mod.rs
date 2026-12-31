@@ -1,4 +1,8 @@
-mod blocks;
+mod document;
+
+pub use document::{
+    BLOCK_BREAK, FencedCode, LineMarker, MarkdownDocument, MarkdownLine, RenderedText, page_source,
+};
 mod mentions;
 mod syntax;
 
@@ -7,21 +11,19 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use crate::model::InlineSpan;
-pub use blocks::{
-    parse_markdown_blocks, split_markdown_into_block_sources, toggle_task_checkbox,
-};
 pub use mentions::{
     find_unlinked_occurrences, find_unlinked_occurrences_multi, is_unlinked_range, make_snippet,
 };
+use syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
 pub use syntax::{
     is_valid_hashtag_name, is_valid_tag_char, is_valid_wikilink_display, is_valid_wikilink_target,
 };
-use syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
 
 /// Single source of truth for Markdown extensions across link scanning, mention discovery,
 /// and rich block AST rendering.
-pub(crate) const MARKDOWN_OPTIONS: Options =
-    Options::ENABLE_STRIKETHROUGH.union(Options::ENABLE_TASKLISTS);
+pub(crate) const MARKDOWN_OPTIONS: Options = Options::ENABLE_STRIKETHROUGH
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_TABLES);
 
 /// Extract all valid WikiLink and Hashtag spans from Markdown content with exact UTF-8 byte offsets.
 pub fn parse_inline_spans(content: &str) -> Vec<InlineSpan> {
@@ -190,4 +192,29 @@ fn is_url_stopper(ch: char) -> bool {
             | '《'
             | '》'
     )
+}
+
+/// Toggle a Markdown task checkbox (`[ ]` <-> `[x]`) at `checkbox_byte` (the `[` byte offset).
+/// Returns the updated Markdown string when `checkbox_byte` points to a valid 3-byte marker.
+pub fn toggle_task_checkbox(content: &str, checkbox_byte: usize) -> Option<String> {
+    let bytes = content.as_bytes();
+    if checkbox_byte + 3 > bytes.len()
+        || !content.is_char_boundary(checkbox_byte)
+        || !content.is_char_boundary(checkbox_byte + 3)
+    {
+        return None;
+    }
+    if bytes[checkbox_byte] != b'[' || bytes[checkbox_byte + 2] != b']' {
+        return None;
+    }
+    let replacement = match bytes[checkbox_byte + 1] {
+        b' ' => "x",
+        b'x' | b'X' => " ",
+        _ => return None,
+    };
+    let mut updated = String::with_capacity(content.len());
+    updated.push_str(&content[..checkbox_byte + 1]);
+    updated.push_str(replacement);
+    updated.push_str(&content[checkbox_byte + 2..]);
+    Some(updated)
 }

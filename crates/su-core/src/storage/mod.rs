@@ -1,3 +1,4 @@
+mod document;
 mod export;
 mod journal_queries;
 mod links;
@@ -12,7 +13,6 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::model::{Block, BlockDirection, DeleteMode, now_millis, parse_journal_day_name};
-use crate::parser::parse_markdown_blocks;
 use crate::refactor::{RefactorError, apply_patches, compute_delete_patches};
 use crate::storage::links::{
     cleanup_implicit_orphans, fetch_linked_page_ids, resolve_or_create_page, sync_block_links,
@@ -31,7 +31,7 @@ impl SuStorage {
             }
         }
         let conn = Connection::open(path)?;
-        let storage = Self { conn };
+        let mut storage = Self { conn };
         storage.init_schema()?;
         Ok(storage)
     }
@@ -39,12 +39,12 @@ impl SuStorage {
     /// Open an in-memory SQLite database (for unit tests).
     pub fn open_in_memory() -> Result<Self, RefactorError> {
         let conn = Connection::open_in_memory()?;
-        let storage = Self { conn };
+        let mut storage = Self { conn };
         storage.init_schema()?;
         Ok(storage)
     }
 
-    fn init_schema(&self) -> Result<(), RefactorError> {
+    fn init_schema(&mut self) -> Result<(), RefactorError> {
         self.conn.execute_batch(
             r#"
             PRAGMA foreign_keys = ON;
@@ -104,9 +104,21 @@ impl SuStorage {
             "#,
         )?;
         // Ensure `sort_order` exists on databases created before block ordering was added
-        let _ = self
+        let _ = self.conn.execute(
+            "ALTER TABLE blocks ADD COLUMN sort_order REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        let version: i64 = self
             .conn
-            .execute("ALTER TABLE blocks ADD COLUMN sort_order REAL NOT NULL DEFAULT 0", []);
+            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version < 1 {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            links::refresh_wikilink_index(&tx)?;
+            tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -183,12 +195,15 @@ impl SuStorage {
             created_at: ts_ms,
             updated_at: ts_ms,
             content: content.to_string(),
-            markdown: parse_markdown_blocks(content),
         })
     }
 
     /// Update an existing block's content, re-indexing links, FTS5, and cleaning implicit orphans.
-    pub fn update_block(&mut self, block_id: i64, new_content: &str) -> Result<Block, RefactorError> {
+    pub fn update_block(
+        &mut self,
+        block_id: i64,
+        new_content: &str,
+    ) -> Result<Block, RefactorError> {
         let now = now_millis();
         let tx = self
             .conn
@@ -237,7 +252,6 @@ impl SuStorage {
             created_at: now,
             updated_at: now,
             content: right_content.to_string(),
-            markdown: parse_markdown_blocks(right_content),
         };
         Ok((original_block, new_block))
     }
@@ -259,8 +273,9 @@ impl SuStorage {
             BlockDirection::Next => (block_id, neighbor_id),
         };
         // Match the page's full display order, including ties after reordering.
-        let pair = tx.query_row(
-            "SELECT l.content, r.content FROM blocks l
+        let pair = tx
+            .query_row(
+                "SELECT l.content, r.content FROM blocks l
              JOIN blocks r ON r.id = (
                  SELECT b.id FROM blocks b
                  WHERE b.page_id = l.page_id AND (b.sort_order, b.created_at, b.id)
@@ -268,12 +283,14 @@ impl SuStorage {
                  ORDER BY b.sort_order, b.created_at, b.id LIMIT 1
              )
              WHERE l.id = ?1 AND r.id = ?2",
-            params![left_id, right_id],
-            |row| match direction {
-                BlockDirection::Previous => Ok((row.get::<_, String>(0)?, draft.to_owned())),
-                BlockDirection::Next => Ok((draft.to_owned(), row.get::<_, String>(1)?)),
-            },
-        ).optional()?.ok_or(RefactorError::BlocksNotAdjacent)?;
+                params![left_id, right_id],
+                |row| match direction {
+                    BlockDirection::Previous => Ok((row.get::<_, String>(0)?, draft.to_owned())),
+                    BlockDirection::Next => Ok((draft.to_owned(), row.get::<_, String>(1)?)),
+                },
+            )
+            .optional()?
+            .ok_or(RefactorError::BlocksNotAdjacent)?;
         let (mut content, right) = pair;
         let caret = content.len();
         content.push_str(&right);
@@ -335,7 +352,9 @@ impl SuStorage {
                  WHERE l.target_page_id = ?1 AND b.page_id != ?1",
             )?;
             let rows = stmt
-                .query_map(params![page_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .query_map(params![page_id], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         };
@@ -362,7 +381,9 @@ impl SuStorage {
         let own_blocks: Vec<(i64, String)> = {
             let mut stmt = tx.prepare("SELECT id, content FROM blocks WHERE page_id = ?1")?;
             let rows = stmt
-                .query_map(params![page_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .query_map(params![page_id], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         };
@@ -403,10 +424,7 @@ impl SuStorage {
         tx.execute("DELETE FROM blocks", [])?;
         tx.execute("DELETE FROM pages", [])?;
         tx.execute("DELETE FROM refactor_log", [])?;
-        tx.execute(
-            "INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')",
-            [],
-        )?;
+        tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
 
         tx.commit()?;
         Ok((deleted_pages, deleted_blocks))
@@ -499,7 +517,15 @@ fn write_block_content(
              INNER JOIN pages p ON p.id = b.page_id
              WHERE b.id = ?1",
             params![block_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?
         .ok_or(RefactorError::BlockNotFound(block_id))?;
@@ -518,7 +544,6 @@ fn write_block_content(
         created_at,
         updated_at: now,
         content: content.to_owned(),
-        markdown: parse_markdown_blocks(content),
     })
 }
 
@@ -550,7 +575,6 @@ fn delete_block_tx(tx: &Transaction<'_>, block_id: i64) -> Result<Option<String>
 
 pub(crate) fn row_to_block(row: &rusqlite::Row<'_>) -> rusqlite::Result<Block> {
     let content: String = row.get(6)?;
-    let markdown = parse_markdown_blocks(&content);
     Ok(Block {
         id: row.get(0)?,
         page_id: row.get(1)?,
@@ -559,11 +583,14 @@ pub(crate) fn row_to_block(row: &rusqlite::Row<'_>) -> rusqlite::Result<Block> {
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
         content,
-        markdown,
     })
 }
 
-pub(crate) fn fts_insert(tx: &Transaction<'_>, block_id: i64, content: &str) -> rusqlite::Result<()> {
+pub(crate) fn fts_insert(
+    tx: &Transaction<'_>,
+    block_id: i64,
+    content: &str,
+) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO blocks_fts(rowid, content) VALUES (?1, ?2)",
         params![block_id, content],
@@ -571,7 +598,11 @@ pub(crate) fn fts_insert(tx: &Transaction<'_>, block_id: i64, content: &str) -> 
     Ok(())
 }
 
-pub(crate) fn fts_delete(tx: &Transaction<'_>, block_id: i64, old_content: &str) -> rusqlite::Result<()> {
+pub(crate) fn fts_delete(
+    tx: &Transaction<'_>,
+    block_id: i64,
+    old_content: &str,
+) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO blocks_fts(blocks_fts, rowid, content) VALUES ('delete', ?1, ?2)",
         params![block_id, old_content],

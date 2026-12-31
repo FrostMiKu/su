@@ -1,5 +1,5 @@
 use su_core::model::SuggestMode;
-use su_core::parser::is_valid_tag_char;
+use su_core::parser::{is_valid_tag_char, is_valid_wikilink_target};
 
 /// Detect whether the cursor sits immediately after a WikiLink (`[[` / `【【`)
 /// or Hashtag (`#` / `＃`) autocomplete trigger.
@@ -18,7 +18,11 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
     let wl_half = line.rfind("[[");
     let wl_full = line.rfind("【【");
     let wl_pos = match (wl_half, wl_full) {
-        (Some(a), Some(b)) => Some(if a >= b { (a, 2usize) } else { (b, "【【".len()) }),
+        (Some(a), Some(b)) => Some(if a >= b {
+            (a, 2usize)
+        } else {
+            (b, "【【".len())
+        }),
         (Some(a), None) => Some((a, 2)),
         (None, Some(b)) => Some((b, "【【".len())),
         (None, None) => None,
@@ -26,7 +30,7 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
 
     if let Some((rel_pos, trig_len)) = wl_pos {
         let after = &line[rel_pos + trig_len..];
-        if !after.contains("]]") && !after.contains("】】") && !after.contains('\n') {
+        if (after.is_empty() || is_valid_wikilink_target(after)) && !after.contains("】】") {
             return Some((
                 SuggestMode::WikiLink,
                 line_start + rel_pos,
@@ -39,7 +43,11 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
     let ht_half = line.rfind('#');
     let ht_full = line.rfind('＃');
     let ht_pos = match (ht_half, ht_full) {
-        (Some(a), Some(b)) => Some(if a >= b { (a, 1usize) } else { (b, '＃'.len_utf8()) }),
+        (Some(a), Some(b)) => Some(if a >= b {
+            (a, 1usize)
+        } else {
+            (b, '＃'.len_utf8())
+        }),
         (Some(a), None) => Some((a, 1)),
         (None, Some(b)) => Some((b, '＃'.len_utf8())),
         (None, None) => None,

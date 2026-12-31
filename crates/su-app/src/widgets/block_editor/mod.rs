@@ -1,14 +1,153 @@
+mod clipboard;
+mod code_block;
+mod drag;
 mod handle;
+mod input;
 mod keyboard;
+mod layout;
 mod markdown_edit;
-mod row;
-mod selection_highlight;
-mod trailing;
+mod paint;
+mod table;
 
-pub use handle::block_action_menu_popover;
-pub use keyboard::on_single_line_key;
-pub use row::block_row;
-pub use selection_highlight::inline_block_selection_render;
-pub use trailing::{
-    single_line_block_height, trailing_node, trailing_node_slot,
+use crate::bridge::{CoreBus, flush_and_exit_editor};
+use crate::fonts::{FontHost, FontRole};
+use crate::models::{
+    ActiveEditor, ActiveEditorRef, CoreBusRef, DocumentKey, LinkSuggest, LinkSuggestRef,
+    NavPathRef, Route, Session, UiPrefs,
 };
+use handle::{BLOCK_DRAG_GROUP, block_grip_handle};
+use mirui::input::event::focus::{Focusable, PointerFocus};
+use mirui::input::event::input::PointerMove;
+use mirui::input::event::scroll::TouchAction;
+use mirui::prelude::*;
+use mirui::ui::widgets::navigation::NavigationPath;
+use mirui::ui::{Parent, text_input::TextInputCaret};
+use std::{cell::RefCell, rc::Rc};
+
+pub use super::single_line::on_single_line_key;
+use code_block::code_copy_button;
+pub use drag::{block_preview, block_preview_render};
+pub use handle::block_action_menu_popover;
+pub use paint::page_editor_render;
+
+#[mirui::component]
+#[derive(Clone)]
+pub struct PageEditor {
+    pub session: Session,
+    pub layout: Rc<RefCell<layout::Layout>>,
+    code_headers: Signal<Vec<(usize, i32, i32)>>,
+    editor: ActiveEditorRef,
+    bus: CoreBusRef,
+    suggest: LinkSuggestRef,
+    nav: NavPathRef,
+}
+
+/// Grips and the gutter both forward their gestures to the owning page.
+fn page_for<'a>(
+    node: Entity,
+    parent: impl Fn(Entity) -> Option<&'a Parent>,
+    editor: impl Fn(Entity) -> Option<&'a PageEditor>,
+) -> Option<(Entity, &'a PageEditor)> {
+    std::iter::successors(Some(node), |&n| parent(n).map(|p| p.0))
+        .find_map(|n| editor(n).map(|page| (n, page)))
+}
+
+#[event]
+fn focus_changed(node: entity!(), ev: event!(FocusChanged), editors: query!(PageEditor)) {
+    let Some(e) = editors.get(node) else {
+        return;
+    };
+    if ev.focused {
+        e.editor.focus(node, e.session.clone());
+    } else if e.editor.focused_editor_entity() == Some(node) {
+        flush_and_exit_editor(&e.bus, &e.editor, &e.suggest);
+    }
+}
+
+#[event]
+fn hover(
+    node: entity!(),
+    ev: event!(PointerMove),
+    editors: query!(PageEditor),
+    drag: res!(DragDropState),
+) -> bool {
+    if drag.is_dragging() {
+        return false;
+    }
+    let Some(e) = editors.get(node) else {
+        return false;
+    };
+    let layout = e.layout.borrow();
+    let i = layout.block_at(ev.y - layout.origin.y);
+    let doc = e.session.borrow();
+    if doc.key.excerpt.is_none() && e.editor.hovered().as_ref() != Some(&(doc.key.clone(), i)) {
+        e.editor.hover(doc.key.clone(), Some(i));
+    }
+    false
+}
+
+#[compose]
+pub fn page_editor(
+    bus: model!(CoreBus),
+    editor: model!(ActiveEditor),
+    suggest: model!(LinkSuggest),
+    prefs: model!(UiPrefs),
+    nav: model!(NavigationPath<Route>),
+    key: DocumentKey,
+    source: String,
+) -> Entity {
+    let session = editor.session(key.clone(), source);
+    let rows = session.borrow().syntax.lines.len().max(1);
+    let code_headers = Signal::new(Vec::new());
+    let component = PageEditor {
+        code_headers: code_headers.clone(),
+        session,
+        layout: Default::default(),
+        editor: editor.clone(),
+        bus: bus.clone(),
+        suggest: suggest.clone(),
+        nav: nav.clone(),
+    };
+    let hover_key = key.clone();
+    let grip_key = key.clone();
+    ui! {
+        View (
+            width: Dimension::FULL,
+            shrink: 0,
+            height: (rows as i32 + 1) * 24,
+            font_size: ${ prefs.body_font_size() },
+            font_stack: prefs.body_font_family().stack(FontRole::Body)
+        ) [
+            component,
+            FontHost(FontRole::Body),
+            HitTarget,
+            Focusable,
+            PointerFocus::Preserve,
+            TextInputCaret::new(),
+            TouchAction::None,
+            DropTarget::new(BLOCK_DRAG_GROUP)
+        ] {
+            walk ${ code_headers.get() } with item by item {
+                code_copy_button(item.0, item.1, item.2)
+            }
+            View (
+                position: Position::Absolute,
+                left: -handle::BLOCK_GUTTER_WIDTH,
+                top: 0,
+                width: handle::BLOCK_GUTTER_WIDTH,
+                height: Dimension::FULL
+            ) [DropTarget::new(BLOCK_DRAG_GROUP), PointerFocus::Preserve] {
+                walk ${ editor.grips().get(&key).into_iter().flatten().copied().enumerate().collect::<Vec<_>>() } with item by item {
+                    block_grip_handle(item.0, item.1, grip_key.clone(), editor.clone())
+                }
+            } on Dropped(drag::dropped::callback())
+        } on FocusChanged(focus_changed::callback())
+        on PointerMove(hover::callback())
+        on Dropped(drag::dropped::callback())
+        on HoverChanged(|ev: event!(HoverChanged)| {
+            if !ev.hovered && editor.hovered().is_some_and(|(k, _)| k == hover_key) {
+                editor.hover(hover_key.clone(), None);
+            }
+        })
+    }
+}

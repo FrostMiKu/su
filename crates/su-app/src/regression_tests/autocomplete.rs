@@ -3,7 +3,7 @@ use std::time::Duration;
 use mirui::input::event::input::{KEY_RETURN, KEY_UNKNOWN, TextCommitted};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
-use mirui::ui::widgets::TextEditing;
+use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::popover::{AnchorTarget, Popover};
 use su_core::model::{SuggestItem, SuggestMode, today_page_name};
 
@@ -11,6 +11,25 @@ use super::HeadlessHarness;
 use crate::bridge::accept_suggest_candidate;
 
 const POPOVER_CARET_OFFSET: i32 = 4;
+
+#[test]
+fn wikilink_suggestions_close_on_leading_whitespace_and_resume_after_backspace() {
+    for (opening, space) in [("[[", " "), ("【【", "　")] {
+        let mut h = HeadlessHarness::editing("正文", "正文".len());
+        h.type_text(opening);
+        assert!(h.suggest.open());
+        h.type_text(space);
+        assert!(!h.suggest.open());
+        h.key(PhysicalKey::Backspace, Default::default());
+        assert!(h.suggest.open());
+        h.type_text(space);
+        h.type_text("wow");
+        assert!(!h.suggest.open());
+        h.type_text(" ]] [[Project Notes");
+        assert!(h.suggest.open());
+        assert_eq!(h.suggest.query(), "Project Notes");
+    }
+}
 
 #[test]
 fn autocomplete_popover_tracks_live_caret_below_line() {
@@ -28,9 +47,7 @@ fn autocomplete_popover_tracks_live_caret_below_line() {
             h.open_detail(&page);
         }
 
-        let block = h.state.journal_days()[0].blocks[0].clone();
-        h.editor
-            .begin_edit_block_at(block.id, &page, &block.content, prefix.len());
+        h.focus_page(&page, prefix.len());
         h.app.try_step().expect("mount editor");
         h.app.try_step().expect("focus editor");
         let input = h.app.focused().expect("editor focused");
@@ -50,8 +67,12 @@ fn autocomplete_popover_tracks_live_caret_below_line() {
                 h.app.try_step().expect("reconcile popover");
                 h.app.render().expect("render popover");
             }
-            let caret =
-                TextEditing::caret_rect(&h.app.world, input).expect("live caret rect available");
+            let caret = h
+                .app
+                .world
+                .get::<TextInputCaret>(input)
+                .and_then(|c| c.rect)
+                .expect("live caret rect available");
             let popovers: Vec<_> = h
                 .app
                 .world
@@ -73,7 +94,10 @@ fn autocomplete_popover_tracks_live_caret_below_line() {
                 "popover sits directly below caret line"
             );
             if let Some(last_x) = prev_x {
-                assert!(rect.x > last_x, "popover tracks caret horizontally as query grows");
+                assert!(
+                    rect.x > last_x,
+                    "popover tracks caret horizontally as query grows"
+                );
             }
             prev_x = Some(rect.x);
         }
@@ -98,15 +122,17 @@ fn accepting_completion_absorbs_auto_paired_closing_brackets() {
             h.state.total_journal_blocks() == 1
         }));
 
-        let block = h.state.journal_days()[0].blocks[0].clone();
-        h.editor
-            .begin_edit_block_at(block.id, &page, &block.content, cursor);
+        h.focus_page(&page, cursor);
         h.app.try_step().expect("mount editor");
         h.app.try_step().expect("focus editor");
 
         let trigger_start = initial.find("[[").or_else(|| initial.find("【【")).unwrap();
-        h.suggest
-            .begin_query(SuggestMode::WikiLink, trigger_start, cursor, "跑".to_string());
+        h.suggest.begin_query(
+            SuggestMode::WikiLink,
+            trigger_start,
+            cursor,
+            "跑".to_string(),
+        );
         let req_id = h.suggest.latest_request_id();
         h.suggest.set_results(
             req_id,
@@ -140,8 +166,7 @@ fn enter_applies_selected_or_new_autocomplete_without_splitting_block() {
     }));
 
     let block = h.state.journal_days()[0].blocks[0].clone();
-    h.editor
-        .begin_edit_block(block.id, &page, &block.content);
+    let focused = h.focus_page(&page, block.content.len());
     h.app.try_step().expect("mount editor");
     h.app.try_step().expect("focus editor");
 
@@ -184,15 +209,15 @@ fn enter_applies_selected_or_new_autocomplete_without_splitting_block() {
         modifiers: None,
         repeat: Some(false),
     });
-    h.app.try_step().expect("accept selected candidate on enter");
+    h.app
+        .try_step()
+        .expect("accept selected candidate on enter");
 
-    assert!(!h.suggest.open(), "suggest should close after Enter acceptance");
-    assert_eq!(
-        h.editor.editing_block_id(),
-        Some(block.id),
-        "Enter during autocomplete must keep editing the same block"
+    assert!(
+        !h.suggest.open(),
+        "suggest should close after Enter acceptance"
     );
-    assert!(!h.editor.has_pending_edit(), "Enter during autocomplete must not split block");
+    assert_eq!(h.app.focused(), Some(focused));
     assert_eq!(h.editor.edit_draft_text(), "今天去 [[跑团]]");
 
     // Subsequent typing continues immediately after the inserted link.
@@ -216,9 +241,11 @@ fn enter_applies_selected_or_new_autocomplete_without_splitting_block() {
     h.app.try_step().expect("accept new query on enter");
 
     assert!(!h.suggest.open());
-    assert_eq!(h.editor.editing_block_id(), Some(block.id));
-    assert!(!h.editor.has_pending_edit());
-    assert_eq!(h.editor.edit_draft_text(), "今天去 [[跑团]] 打卡 [[新目标]]");
+    assert_eq!(h.app.focused(), Some(focused));
+    assert_eq!(
+        h.editor.edit_draft_text(),
+        "今天去 [[跑团]] 打卡 [[新目标]]"
+    );
     assert_eq!(h.state.total_journal_blocks(), 1);
 
     let tmp_dir = h.tmp_dir.clone();

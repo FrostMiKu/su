@@ -87,6 +87,21 @@ pub enum BlockDirection {
 /// Commands sent from UI thread to `su-core` background worker.
 #[derive(Debug, Clone)]
 pub enum CoreCmd {
+    TransferBlock {
+        from: String,
+        source: String,
+        index: usize,
+        to: String,
+        target: String,
+        slot: usize,
+    },
+    SaveDocument {
+        page_name: String,
+        excerpt: Option<i64>,
+        expected: String,
+        source: String,
+        sequence: u64,
+    },
     LoadJournalStream {
         limit_days: usize,
     },
@@ -134,11 +149,6 @@ pub enum CoreCmd {
         neighbor_id: i64,
         direction: BlockDirection,
         content: String,
-    },
-    /// Persist typing at the resulting caret when leaving during a split or merge.
-    FlushPendingEdit {
-        edit_id: u64,
-        text: String,
     },
     DeleteBlock {
         block_id: i64,
@@ -195,6 +205,13 @@ pub enum CoreCmd {
 /// Events sent from `su-core` background worker back to UI thread.
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
+    DocumentSaved {
+        sequence: u64,
+    },
+    DocumentSaveFailed {
+        sequence: u64,
+        message: String,
+    },
     JournalStreamLoaded {
         days: Vec<JournalPageBundle>,
         has_more_older: bool,

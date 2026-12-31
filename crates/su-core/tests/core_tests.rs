@@ -1,124 +1,10 @@
 use su_core::model::{
-    CoreCmd, CoreEvent, DeleteMode, LinkStyle, MarkdownBlock, RefactorAction, RichSpan,
-    SuggestMode, format_journal_day, today_journal_day,
+    CoreCmd, CoreEvent, DeleteMode, RefactorAction, SuggestMode, format_journal_day,
+    today_journal_day,
 };
-use su_core::parser::{
-    find_unlinked_occurrences, parse_inline_spans, parse_markdown_blocks,
-    split_markdown_into_block_sources, toggle_task_checkbox,
-};
+use su_core::parser::find_unlinked_occurrences;
 use su_core::storage::SuStorage;
 use su_core::worker::SuWorkerHandle;
-
-#[test]
-fn parser_handles_wikilinks_hashtags_cjk_and_immunities() {
-    let md = "\
-# 今日复盘
-
-早上和 [[老王|王哥]] 去了 [[公园]]，加班到十点#吐槽，然后写了点 C# 和 v1#2。
-参考链接 [mirui](https://mirui.rs/#demos) 和裸链 https://mirui.rs/#guide 。
-行内代码 `#[model]` 和代码块不应被识别：
-```rust
-#[model]
-struct Foo { /* #inside_code [[nope]] */ }
-```
-最后打个多级标签 #情绪/平静，再来一个带标点截断 #健康/跑步（5km）和转义 \\#假标签。";
-
-    let spans = parse_inline_spans(md);
-    let summary: Vec<(LinkStyle, &str, Option<&str>, &str)> = spans
-        .iter()
-        .map(|s| {
-            (
-                s.style,
-                s.target.as_str(),
-                s.display_text.as_deref(),
-                &md[s.byte_start..s.byte_end],
-            )
-        })
-        .collect();
-
-    assert_eq!(
-        summary,
-        vec![
-            (LinkStyle::WikiLink, "老王", Some("王哥"), "[[老王|王哥]]"),
-            (LinkStyle::WikiLink, "公园", None, "[[公园]]"),
-            (LinkStyle::Hashtag, "吐槽", None, "#吐槽"),
-            (LinkStyle::Hashtag, "情绪/平静", None, "#情绪/平静"),
-            (LinkStyle::Hashtag, "健康/跑步", None, "#健康/跑步"),
-        ]
-    );
-
-    let blocks = parse_markdown_blocks(md);
-    assert!(matches!(
-        blocks.first(),
-        Some(MarkdownBlock::Heading { level: 1, .. })
-    ));
-    assert!(blocks.iter().any(|b| matches!(
-        b,
-        MarkdownBlock::CodeBlock {
-            lang: Some(lang),
-            ..
-        } if lang == "rust"
-    )));
-}
-
-#[test]
-fn markdown_blocks_parse_rich_inline_styles_and_toggle_tasks() {
-    let md = "\
-## 今日计划
-
-- [ ] 和 **[[老王]]** 核对 `API` 与 ~~旧方案~~ #工作/架构
-- [x] 整理 *会议纪要*
-
-> 保持专注，一次只做一件事
-
----";
-
-    let blocks = parse_markdown_blocks(md);
-    assert!(matches!(blocks[0], MarkdownBlock::Heading { level: 2, .. }));
-
-    let (checked_0, byte_0, spans_0) = match &blocks[1] {
-        MarkdownBlock::TaskItem {
-            checked,
-            checkbox_byte,
-            spans,
-            ..
-        } => (*checked, *checkbox_byte, spans),
-        other => panic!("expected first TaskItem, got {other:?}"),
-    };
-    assert!(!checked_0);
-    assert!(spans_0.iter().any(|s| matches!(
-        s,
-        RichSpan::WikiLink { target, style, .. } if target == "老王" && style.bold
-    )));
-    assert!(spans_0.iter().any(|s| matches!(
-        s,
-        RichSpan::Text { text, style } if text == "API" && style.code
-    )));
-    assert!(spans_0.iter().any(|s| matches!(
-        s,
-        RichSpan::Text { text, style } if text == "旧方案" && style.strikethrough
-    )));
-    assert!(spans_0.iter().any(|s| matches!(
-        s,
-        RichSpan::Hashtag { tag, .. } if tag == "工作/架构"
-    )));
-
-    let toggled = toggle_task_checkbox(md, byte_0).expect("checkbox should toggle");
-    assert!(toggled.contains("- [x] 和 **[[老王]]**"));
-    let toggled_back = toggle_task_checkbox(&toggled, byte_0).expect("checkbox should toggle back");
-    assert_eq!(toggled_back, md);
-
-    assert!(blocks.iter().any(|b| matches!(b, MarkdownBlock::BlockQuote { .. })));
-    assert!(blocks.iter().any(|b| matches!(b, MarkdownBlock::Rule)));
-
-    let chunks = split_markdown_into_block_sources(md);
-    assert_eq!(chunks.len(), 5, "heading + 2 tasks + blockquote + rule = 5 independent AST blocks");
-    assert_eq!(chunks[0], "## 今日计划");
-    assert!(chunks[1].starts_with("- [ ] 和 **[[老王]]**"));
-    assert!(chunks[2].starts_with("- [x] 整理"));
-    assert!(chunks[3].starts_with("> 保持专注"));
-    assert_eq!(chunks[4], "---");
-}
 
 #[test]
 fn unified_page_model_cross_date_backlinks_and_standalone_pages() {
@@ -168,9 +54,7 @@ fn unified_page_for_wikilink_and_hashtag_plus_orphan_policy() {
     assert_eq!(run_page.backlink_count, 2);
 
     // Implicit orphan cleanup when link is removed
-    storage
-        .update_block(b2.id, "晚上拉伸一下 #跑步")
-        .unwrap();
+    storage.update_block(b2.id, "晚上拉伸一下 #跑步").unwrap();
     assert!(
         storage
             .list_all_pages()
@@ -181,9 +65,7 @@ fn unified_page_for_wikilink_and_hashtag_plus_orphan_policy() {
     );
 
     // Explicit page (pinned or with own blocks) stays even after all backlinks are removed
-    storage
-        .update_page_meta(run_page.id, true, &[])
-        .unwrap();
+    storage.update_page_meta(run_page.id, true, &[]).unwrap();
     storage.delete_block(b1.id).unwrap();
     storage.delete_block(b2.id).unwrap();
     assert!(
@@ -225,10 +107,16 @@ fn global_rename_cascade_alias_protection_and_undo() {
     let mut storage = SuStorage::open_in_memory().unwrap();
 
     let b1 = storage
-        .create_block("2026-12-28", "今天写 [[老王]] 和 [[老王|王哥]]，还有 #老王/项目")
+        .create_block(
+            "2026-12-28",
+            "今天写 [[老王]] 和 [[老王|王哥]]，还有 #老王/项目",
+        )
         .unwrap();
     let b2 = storage
-        .create_block("2026-12-28", "代码里 `[[老王]]` 不应被修改，但 #老王 要升级")
+        .create_block(
+            "2026-12-28",
+            "代码里 `[[老王]]` 不应被修改，但 #老王 要升级",
+        )
         .unwrap();
 
     let old_page = storage.find_page_by_name("老王").unwrap().unwrap();
@@ -295,14 +183,21 @@ fn global_merge_migrates_own_blocks_and_delete_modes_work() {
         "和 [[老王]] 喝咖啡，顺便提醒老王明天开会"
     );
     // Source page's own block migrated to target page
-    assert_eq!(storage.get_block(src_own.id).unwrap().unwrap().page_name, "老王");
+    assert_eq!(
+        storage.get_block(src_own.id).unwrap().unwrap().page_name,
+        "老王"
+    );
 
     // Undo restores block ownership too
     storage.undo_refactor(Some(merge_res.log_id)).unwrap();
-    assert_eq!(storage.get_block(src_own.id).unwrap().unwrap().page_name, "老汪");
+    assert_eq!(
+        storage.get_block(src_own.id).unwrap().unwrap().page_name,
+        "老汪"
+    );
 
     // Unlinked mention detection & conversion
-    let unlinked = find_unlinked_occurrences(&storage.get_block(b1.id).unwrap().unwrap().content, "老王");
+    let unlinked =
+        find_unlinked_occurrences(&storage.get_block(b1.id).unwrap().unwrap().content, "老王");
     assert_eq!(unlinked.len(), 1);
     storage
         .convert_unlinked_mention(b1.id, unlinked[0].start, unlinked[0].end, "老王", "老王")
@@ -348,7 +243,10 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     let mut got_saved = false;
     let mut got_stream = false;
     for _ in 0..10 {
-        if let Ok(ev) = worker.event_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        if let Ok(ev) = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+        {
             match ev {
                 CoreEvent::BlockSaved { block, is_new, .. } => {
                     assert!(is_new);
@@ -377,7 +275,10 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     });
     let mut got_suggest = false;
     for _ in 0..10 {
-        if let Ok(ev) = worker.event_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        if let Ok(ev) = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+        {
             if let CoreEvent::SuggestResult {
                 request_id, items, ..
             } = ev
@@ -396,7 +297,10 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     });
     let mut exported = false;
     for _ in 0..10 {
-        if let Ok(ev) = worker.event_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        if let Ok(ev) = worker
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+        {
             if let CoreEvent::ExportCompleted {
                 file_count,
                 block_count,
@@ -411,7 +315,12 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
         }
     }
     assert!(exported);
-    assert!(export_dir.join("journals").join(format!("{today_name}.md")).exists());
+    assert!(
+        export_dir
+            .join("journals")
+            .join(format!("{today_name}.md"))
+            .exists()
+    );
 }
 
 #[test]
@@ -578,16 +487,20 @@ fn export_markdown_avoids_filename_collisions_and_preserves_display_order() {
     storage
         .create_block("工作/项目", "斜杠路径页面正文")
         .unwrap();
-    storage
-        .create_block("工作_项目", "下划线页面正文")
-        .unwrap();
+    storage.create_block("工作_项目", "下划线页面正文").unwrap();
     storage
         .create_block("工作%2F项目", "百分号页面正文")
         .unwrap();
 
-    let b1 = storage.create_block_with_ts("排序页", "第一条", 1000).unwrap();
-    let b2 = storage.create_block_with_ts("排序页", "第二条", 2000).unwrap();
-    let b3 = storage.create_block_with_ts("排序页", "第三条", 3000).unwrap();
+    let b1 = storage
+        .create_block_with_ts("排序页", "第一条", 1000)
+        .unwrap();
+    let b2 = storage
+        .create_block_with_ts("排序页", "第二条", 2000)
+        .unwrap();
+    let b3 = storage
+        .create_block_with_ts("排序页", "第三条", 3000)
+        .unwrap();
     // Reorder display order to: b3, b1, b2
     assert!(storage.move_block(b3.id, "排序页", None).unwrap());
     assert!(storage.move_block(b1.id, "排序页", Some(b3.id)).unwrap());
@@ -604,15 +517,30 @@ fn export_markdown_avoids_filename_collisions_and_preserves_display_order() {
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
     assert_eq!(exported_files.len(), 4);
-    assert!(exported_files.iter().any(|c| c.contains("斜杠路径页面正文") && !c.contains("下划线页面正文")));
-    assert!(exported_files.iter().any(|c| c.contains("下划线页面正文") && !c.contains("斜杠路径页面正文")));
-    assert!(exported_files.iter().any(|c| c.contains("百分号页面正文") && !c.contains("斜杠路径页面正文")));
+    assert!(
+        exported_files
+            .iter()
+            .any(|c| c.contains("斜杠路径页面正文") && !c.contains("下划线页面正文"))
+    );
+    assert!(
+        exported_files
+            .iter()
+            .any(|c| c.contains("下划线页面正文") && !c.contains("斜杠路径页面正文"))
+    );
+    assert!(
+        exported_files
+            .iter()
+            .any(|c| c.contains("百分号页面正文") && !c.contains("斜杠路径页面正文"))
+    );
 
     let ordered_md = std::fs::read_to_string(pages_dir.join("排序页.md")).unwrap();
     let p3 = ordered_md.find("第三条").unwrap();
     let p1 = ordered_md.find("第一条").unwrap();
     let p2 = ordered_md.find("第二条").unwrap();
-    assert!(p3 < p1 && p1 < p2, "exported markdown must follow sort_order, got:\n{ordered_md}");
+    assert!(
+        p3 < p1 && p1 < p2,
+        "exported markdown must follow sort_order, got:\n{ordered_md}"
+    );
 }
 
 #[test]
@@ -770,11 +698,16 @@ fn worker_editing_older_journal_day_keeps_28_day_window() {
     }
 
     let days = refreshed_days.expect("expected journal refresh after edit");
-    assert_eq!(days.len(), 28, "editing an older day must preserve the 28-day window");
-    assert!(days.iter().any(|d| d
-        .blocks
-        .iter()
-        .any(|b| b.id == older_block_id && b.content == "第 24 天前日记（已修改）")));
+    assert_eq!(
+        days.len(),
+        28,
+        "editing an older day must preserve the 28-day window"
+    );
+    assert!(days.iter().any(|d| {
+        d.blocks
+            .iter()
+            .any(|b| b.id == older_block_id && b.content == "第 24 天前日记（已修改）")
+    }));
 }
 
 #[test]
@@ -804,7 +737,10 @@ fn split_block_commits_atomically_and_rolls_back_on_failure() {
         .into_iter()
         .map(|b| b.content)
         .collect();
-    assert_eq!(contents, vec!["第一段", "前半段", "后半段 [[关联页]]", "第三段"]);
+    assert_eq!(
+        contents,
+        vec!["第一段", "前半段", "后半段 [[关联页]]", "第三段"]
+    );
     assert_eq!(storage.load_page_view("关联页").unwrap().backlinks.len(), 1);
 
     // Simulate a database write failure during the insert half of split_block
@@ -828,8 +764,14 @@ fn split_block_commits_atomically_and_rolls_back_on_failure() {
         "前半段"
     );
     assert_eq!(storage.load_page_view("拆分页").unwrap().blocks.len(), 4);
-    assert_eq!(b1.id, storage.load_page_view("拆分页").unwrap().blocks[0].id);
-    assert_eq!(b3.id, storage.load_page_view("拆分页").unwrap().blocks[3].id);
+    assert_eq!(
+        b1.id,
+        storage.load_page_view("拆分页").unwrap().blocks[0].id
+    );
+    assert_eq!(
+        b3.id,
+        storage.load_page_view("拆分页").unwrap().blocks[3].id
+    );
 }
 
 #[test]

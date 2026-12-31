@@ -7,6 +7,8 @@ use crate::parser::{is_valid_hashtag_name, parse_inline_spans};
 
 #[derive(Debug, Error)]
 pub enum RefactorError {
+    #[error("页面内容已更新，本次编辑已保留，请先复制草稿。")]
+    DocumentChanged,
     #[error("无效的字节边界区间: {start}..{end} (len={len})")]
     InvalidBoundary {
         start: usize,
@@ -175,10 +177,9 @@ pub fn compute_delete_patches(
                 let bytes = content.as_bytes();
 
                 let prev_end_limit = patches.last().map(|p| p.end).unwrap_or(0);
-                let has_left_space = start > prev_end_limit
-                    && matches!(bytes[start - 1], b' ' | b'\t');
-                let has_right_space = end < bytes.len()
-                    && matches!(bytes[end], b' ' | b'\t');
+                let has_left_space =
+                    start > prev_end_limit && matches!(bytes[start - 1], b' ' | b'\t');
+                let has_right_space = end < bytes.len() && matches!(bytes[end], b' ' | b'\t');
 
                 let at_line_start = start == 0 || bytes[start - 1] == b'\n';
                 let at_line_end = end == bytes.len() || bytes[end] == b'\n' || bytes[end] == b'\r';

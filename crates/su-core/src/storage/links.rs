@@ -2,8 +2,40 @@ use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
+use crate::model::{LinkStyle, now_millis};
 use crate::parser::parse_inline_spans;
 use crate::storage::infer_journal_day;
+
+/// The stricter opening delimiter can only remove WikiLinks. Reindex affected blocks
+/// once so their backlinks match the editor even before the next edit.
+pub(super) fn refresh_wikilink_index(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut changed = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT b.id, b.content, COUNT(*) FROM block_links l
+             JOIN blocks b ON b.id = l.block_id
+             WHERE l.style = 'wikilink' GROUP BY l.block_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let content: String = row.get(1)?;
+            let count = parse_inline_spans(&content)
+                .iter()
+                .filter(|span| span.style == LinkStyle::WikiLink)
+                .count();
+            if count != row.get::<_, usize>(2)? {
+                changed.push((row.get::<_, i64>(0)?, content));
+            }
+        }
+    }
+
+    let now = now_millis();
+    let mut dropped = HashSet::new();
+    for (id, content) in changed {
+        dropped.extend(replace_block_links(tx, id, &content, now)?);
+    }
+    cleanup_implicit_orphans(tx, &dropped.into_iter().collect::<Vec<_>>())
+}
 
 pub(crate) fn fetch_linked_page_ids(
     tx: &Transaction<'_>,
@@ -23,6 +55,17 @@ pub(crate) fn sync_block_links(
     content: &str,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
+    let dropped = replace_block_links(tx, block_id, content, now_ms)?;
+    cleanup_implicit_orphans(tx, &dropped)
+}
+
+/// Batch writers collect candidates until every edited record has its new links.
+pub(super) fn replace_block_links(
+    tx: &Transaction<'_>,
+    block_id: i64,
+    content: &str,
+    now_ms: i64,
+) -> rusqlite::Result<Vec<i64>> {
     let prev_page_ids = fetch_linked_page_ids(tx, block_id)?;
 
     tx.execute(
@@ -55,9 +98,7 @@ pub(crate) fn sync_block_links(
         .into_iter()
         .filter(|id| !new_page_ids.contains(id))
         .collect();
-    cleanup_implicit_orphans(tx, &dropped)?;
-
-    Ok(())
+    Ok(dropped)
 }
 
 /// Resolve an existing page by canonical `name` or alias, or create a new page.

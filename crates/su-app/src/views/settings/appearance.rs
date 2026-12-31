@@ -1,8 +1,7 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::slider::ValueChanged as SliderValueChanged;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, Slider, TextOverflow};
-use su_core::model::MarkdownBlock;
-use su_core::parser::parse_markdown_blocks;
+use su_core::parser::MarkdownDocument;
 
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{AppState, MAX_BODY_FONT_SIZE, MIN_BODY_FONT_SIZE, UiPrefs};
@@ -26,20 +25,16 @@ const TYPOGRAPHY_PREVIEW_SAMPLE: &str =
 /// body font size slider with live rich-text preview, and canvas width selector.
 #[compose]
 pub fn appearance_settings_tab(state: model!(AppState), prefs: model!(UiPrefs)) -> Entity {
-    let preview_heading_spans = parse_markdown_blocks(TYPOGRAPHY_PREVIEW_HEADING)
-        .into_iter()
-        .find_map(|block| match block {
-            MarkdownBlock::Heading { spans, .. } => Some(spans),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let preview_spans = parse_markdown_blocks(TYPOGRAPHY_PREVIEW_SAMPLE)
-        .into_iter()
-        .find_map(|block| match block {
-            MarkdownBlock::Paragraph { spans } => Some(spans),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let preview_heading_spans = MarkdownDocument::parse(TYPOGRAPHY_PREVIEW_HEADING)
+        .lines
+        .remove(0)
+        .text
+        .spans;
+    let preview_spans = MarkdownDocument::parse(TYPOGRAPHY_PREVIEW_SAMPLE)
+        .lines
+        .remove(0)
+        .text
+        .spans;
 
     ui! {
         Column (width: Dimension::FULL, gap: 16, padding: (0, 6), shrink: 0) {
@@ -417,11 +412,7 @@ fn theme_choice_card(
 }
 
 #[compose]
-fn font_role_picker_row(
-    role: FontRole,
-    state: model!(AppState),
-    prefs: model!(UiPrefs),
-) -> Entity {
+fn font_role_picker_row(role: FontRole, state: model!(AppState), prefs: model!(UiPrefs)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,

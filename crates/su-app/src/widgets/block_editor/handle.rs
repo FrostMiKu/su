@@ -1,12 +1,11 @@
-use mirui::prelude::*;
-use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
-use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
-use su_core::model::{BlockDirection, CoreCmd};
-
-use crate::bridge::{CoreBus, flush_and_exit_editor, insert_and_focus_block};
-use crate::models::{ActiveEditor, AppState, LinkSuggest};
+use super::{PageEditor, page_for};
+use crate::models::{ActiveEditor, BlockAction, DocumentKey};
 use crate::theme::tokens;
 use crate::widgets::lucide::{Lucide, LucideIcon};
+use mirui::prelude::*;
+use mirui::ui::Parent;
+use mirui::ui::widgets::popover::{AnchorTarget, DismissPolicy, Placement, Popover};
+use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 
 /// Drag-and-drop group ID shared by all block grip handles and block drop targets.
 pub const BLOCK_DRAG_GROUP: u32 = 0x5355_0001;
@@ -16,15 +15,55 @@ pub const BLOCK_DRAG_GROUP: u32 = 0x5355_0001;
 /// from text into the handle stays inside the block's hover subtree with zero gap.
 pub const BLOCK_GUTTER_WIDTH: i32 = 28;
 
+#[derive(Clone, Copy)]
+pub struct Grab {
+    pub page: Entity,
+    pub offset: Point,
+    pub width: Fixed,
+}
+
+#[mirui::component]
+#[derive(Clone, Copy, Default)]
+pub struct Grip(pub Option<Grab>);
+
+#[event]
+fn on_grip_start(
+    node: entity!(),
+    ev: event!(DragStart),
+    index: usize,
+    grips: query!(mut Grip),
+    parents: query!(Parent),
+    editors: query!(PageEditor),
+) -> bool {
+    if let Some((page, e)) = page_for(node, |n| parents.get(n), |n| editors.get(n))
+        && let Some(mut grip) = grips.get(node)
+        && let Some(block) = e.session.borrow().syntax.blocks.get(index)
+    {
+        let l = e.layout.borrow();
+        let top = l.block_bounds(block).start;
+        grip.0 = Some(Grab {
+            page,
+            offset: Point::new(ev.x - l.origin.x, ev.y - l.origin.y - top),
+            width: l.preview_width(block),
+        });
+        e.editor.hover(e.session.borrow().key.clone(), None);
+        e.suggest.close();
+    }
+    true
+}
+
 #[event]
 fn on_grip_tap(
     node: entity!(),
-    block_id: i64,
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
+    index: usize,
+    parents: query!(Parent),
+    editors: query!(PageEditor),
+    commands: commands!(),
 ) {
-    if let Some(page_name) = state.page_name_for_block(block_id) {
-        editor.open_block_menu(block_id, page_name, node);
+    if let Some((page, e)) = page_for(node, |n| parents.get(n), |n| editors.get(n)) {
+        commands.focus(page);
+        e.editor
+            .open_block_menu(index, e.session.borrow().key.clone(), node);
     }
 }
 
@@ -33,15 +72,17 @@ fn on_grip_tap(
 /// - Tap to open the anchored block action menu (`Popover`).
 #[compose]
 pub fn block_grip_handle(
-    block_id: i64,
-    state: model!(AppState),
+    index: usize,
+    top: i32,
+    key: DocumentKey,
     editor: model!(ActiveEditor),
 ) -> Entity {
+    let hovered_key = key.clone();
     ui! {
         View (
             position: Position::Absolute,
-            left: -BLOCK_GUTTER_WIDTH,
-            top: 2,
+            left: 0,
+            top: top,
             width: BLOCK_GUTTER_WIDTH,
             height: 22,
             padding: Padding {
@@ -63,32 +104,29 @@ pub fn block_grip_handle(
                 pressed_color: tokens::NAV_ACTIVE
             ) [
                 PointerFocus::Preserve,
-                Draggable::new(BLOCK_DRAG_GROUP).with_payload(block_id as u64),
+                Grip::default(), Draggable::new(BLOCK_DRAG_GROUP).with_payload(index as u64),
             ] {
                 if ${
-                    editor.hovered_block_id() == Some(block_id)
-                        || editor
-                            .block_menu_target()
-                            .as_ref()
-                            .is_some_and(|(id, _)| *id == block_id)
+                    editor.hovered()==Some((hovered_key.clone(),index)) || editor.block_menu_target()==Some((index,hovered_key.clone()))
                 } {
                     View (frame: 14, shrink: 0) [
                         LucideIcon::new(Lucide::GripVertical, tokens::TEXT_FAINT).with_stroke(1.9)
                     ]
                 }
-            } on Tap(on_grip_tap::callback(block_id, state.clone(), editor.clone()))
+            } on Tap(on_grip_tap::callback(index))
+            on DragStart(on_grip_start::callback(index))
+            on HoverChanged(|ev: event!(HoverChanged), drag: res!(DragDropState)| {
+                if ev.hovered && !drag.is_dragging() {
+                    editor.hover(key.clone(), Some(index));
+                }
+            })
         }
     }
 }
 
 /// Anchored block action menu opened when clicking a block's grip handle.
 #[compose]
-pub fn block_action_menu_popover(
-    bus: model!(CoreBus),
-    state: model!(AppState),
-    editor: model!(ActiveEditor),
-    suggest: model!(LinkSuggest),
-) -> Entity {
+pub fn block_action_menu_popover(editor: model!(ActiveEditor)) -> Entity {
     let anchor = match editor.block_menu_anchor() {
         Some(entity) => AnchorTarget::Entity(entity),
         None => AnchorTarget::Point(Point::new(260, 180)),
@@ -120,10 +158,7 @@ pub fn block_action_menu_popover(
                     normal_color: tokens::CANVAS,
                     pressed_color: tokens::CARD_BG
                 ) [PointerFocus::Preserve] on Tap {
-                    if let Some((block_id, page_name)) = editor.block_menu_target() {
-                        editor.close_block_menu();
-                        insert_and_focus_block(&bus, &editor, &suggest, page_name, Some(block_id));
-                    }
+                    editor.menu_action(BlockAction::Insert);
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
                         View (frame: 13, shrink: 0) [
@@ -149,17 +184,7 @@ pub fn block_action_menu_popover(
                     normal_color: tokens::CANVAS,
                     pressed_color: tokens::CARD_BG
                 ) [PointerFocus::Preserve] on Tap {
-                    if let Some((block_id, page_name)) = editor.block_menu_target() {
-                        editor.close_block_menu();
-                        if let Some(prev) = state.neighbor_block(&page_name, block_id, BlockDirection::Previous) {
-                            let before_prev = state.neighbor_block(&page_name, prev.id, BlockDirection::Previous);
-                            bus.send(CoreCmd::MoveBlock {
-                                block_id,
-                                target_page_name: page_name,
-                                after_block_id: before_prev.map(|b| b.id),
-                            });
-                        }
-                    }
+                    editor.menu_action(BlockAction::Up);
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
                         View (frame: 13, shrink: 0) [
@@ -185,16 +210,7 @@ pub fn block_action_menu_popover(
                     normal_color: tokens::CANVAS,
                     pressed_color: tokens::CARD_BG
                 ) [PointerFocus::Preserve] on Tap {
-                    if let Some((block_id, page_name)) = editor.block_menu_target() {
-                        editor.close_block_menu();
-                        if let Some(next) = state.neighbor_block(&page_name, block_id, BlockDirection::Next) {
-                            bus.send(CoreCmd::MoveBlock {
-                                block_id,
-                                target_page_name: page_name,
-                                after_block_id: Some(next.id),
-                            });
-                        }
-                    }
+                    editor.menu_action(BlockAction::Down);
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
                         View (frame: 13, shrink: 0) [
@@ -222,15 +238,7 @@ pub fn block_action_menu_popover(
                     normal_color: tokens::CANVAS,
                     pressed_color: tokens::CARD_BG
                 ) [PointerFocus::Preserve] on Tap {
-                    if let Some((block_id, _)) = editor.block_menu_target() {
-                        editor.close_block_menu();
-                        if editor.editing_block_id() == Some(block_id) {
-                            editor.exit_inline_edit();
-                        } else {
-                            flush_and_exit_editor(&bus, &editor, &suggest);
-                        }
-                        bus.send(CoreCmd::DeleteBlock { block_id });
-                    }
+                    editor.menu_action(BlockAction::Delete);
                 } {
                     Row (gap: 8, align: AlignItems::Center) {
                         View (frame: 13, shrink: 0) [

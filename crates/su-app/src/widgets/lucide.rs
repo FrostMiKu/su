@@ -21,6 +21,7 @@ pub enum Lucide {
     Trash2,
     X,
     Check,
+    Clipboard,
     Star,
     GripVertical,
     Home,
@@ -158,7 +159,10 @@ impl Lucide {
                     let mut p = Path::new();
                     line(&mut p, 3.0, 6.0, 21.0, 6.0);
                     polyline(&mut p, &[(8.0, 6.0), (8.0, 3.5), (16.0, 3.5), (16.0, 6.0)]);
-                    polyline(&mut p, &[(19.0, 6.0), (18.0, 20.0), (6.0, 20.0), (5.0, 6.0)]);
+                    polyline(
+                        &mut p,
+                        &[(19.0, 6.0), (18.0, 20.0), (6.0, 20.0), (5.0, 6.0)],
+                    );
                     line(&mut p, 10.0, 11.0, 10.0, 16.0);
                     line(&mut p, 14.0, 11.0, 14.0, 16.0);
                     p
@@ -170,6 +174,24 @@ impl Lucide {
                     let mut p = Path::new();
                     line(&mut p, 18.0, 6.0, 6.0, 18.0);
                     line(&mut p, 6.0, 6.0, 18.0, 18.0);
+                    p
+                })
+            }
+            Self::Clipboard => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    add_rounded_rect(&mut p, 8.0, 2.0, 8.0, 4.0, 1.0);
+                    p.move_to(pt(8.0, 4.0))
+                        .line_to(pt(6.0, 4.0))
+                        .cubic_to(pt(4.9, 4.0), pt(4.0, 4.9), pt(4.0, 6.0))
+                        .line_to(pt(4.0, 20.0))
+                        .cubic_to(pt(4.0, 21.1), pt(4.9, 22.0), pt(6.0, 22.0))
+                        .line_to(pt(18.0, 22.0))
+                        .cubic_to(pt(19.1, 22.0), pt(20.0, 21.1), pt(20.0, 20.0))
+                        .line_to(pt(20.0, 6.0))
+                        .cubic_to(pt(20.0, 4.9), pt(19.1, 4.0), pt(18.0, 4.0))
+                        .line_to(pt(16.0, 4.0));
                     p
                 })
             }
@@ -231,7 +253,10 @@ impl Lucide {
                             (3.0, 10.0),
                         ],
                     );
-                    polyline(&mut p, &[(9.0, 20.0), (9.0, 13.0), (15.0, 13.0), (15.0, 20.0)]);
+                    polyline(
+                        &mut p,
+                        &[(9.0, 20.0), (9.0, 13.0), (15.0, 13.0), (15.0, 20.0)],
+                    );
                     p
                 })
             }
@@ -239,7 +264,10 @@ impl Lucide {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
                     let mut p = Path::new();
-                    polyline(&mut p, &[(21.0, 15.0), (21.0, 20.0), (3.0, 20.0), (3.0, 15.0)]);
+                    polyline(
+                        &mut p,
+                        &[(21.0, 15.0), (21.0, 20.0), (3.0, 20.0), (3.0, 15.0)],
+                    );
                     polyline(&mut p, &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]);
                     line(&mut p, 12.0, 15.0, 12.0, 3.0);
                     p
@@ -400,11 +428,7 @@ impl LucideIcon {
     priority = 70,
     invalidation = Visual
 )]
-pub fn lucide_icon_render(
-    comp: component!(),
-    theme: res!(Theme),
-    paint: paint!(),
-) {
+pub fn lucide_icon_render(comp: component!(), theme: res!(Theme), paint: paint!()) {
     let rect = paint.padding_rect();
     if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
         return;

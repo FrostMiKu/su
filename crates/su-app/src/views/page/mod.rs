@@ -7,6 +7,7 @@ use su_core::model::{CoreCmd, PageViewData};
 
 use crate::bridge::{CoreBus, navigate_back, open_page};
 use crate::fonts::{FontHost, FontRole};
+use crate::models::DocumentKey;
 use crate::models::{
     ActiveEditor, AppState, AppStateRef, LinkSuggest, Route, UiPrefs, page_leaf_heading,
     page_parent_breadcrumbs, relative_subpage_label,
@@ -19,10 +20,9 @@ use crate::views::page::panels::{
 use crate::views::styles::{
     BODY_PARAGRAPH, GHOST_BTN, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SECTION_LABEL, SUBTLE_BTN,
 };
-use crate::widgets::block_editor::{
-    block_row, trailing_node, trailing_node_slot,
-};
+use crate::widgets::block_editor::page_editor;
 use crate::widgets::lucide::{Lucide, LucideIcon};
+use su_core::parser::page_source;
 
 fn active_page_for(state: &AppStateRef, requested_name: &str) -> Option<PageViewData> {
     state
@@ -57,7 +57,7 @@ pub fn page_detail_view(
     let manage_btn_req = requested_name.clone();
     let settings_req = requested_name.clone();
     let blocks_req = requested_name.clone();
-    let ghost_req = requested_name.clone();
+
     let children_vis_req = requested_name.clone();
     let children_count_req = requested_name.clone();
     let children_req = requested_name.clone();
@@ -290,44 +290,12 @@ pub fn page_detail_view(
                         }
                     }
 
-                    // Continuous Notion-style own blocks + ghost writer line
-                    Column (width: Dimension::FULL, gap: 6, shrink: 0) {
-                        walk ${
-                            active_page_for(&state, &blocks_req)
-                                .map(|d| d.blocks)
-                                .unwrap_or_default()
-                        } with blk by (blk.id, if editor.editing_block_id() == Some(blk.id) { 0 } else { blk.updated_at }) {
-                            block_row(
-                                bus.clone(),
-                                state.clone(),
-                                blk,
-                                editor.clone(),
-                                suggest.clone(),
-                                prefs.clone(),
-                                nav.clone(),
-                                false,
-                            )
-                        }
-
-                        walk ${
-                            active_page_for(&state, &ghost_req)
-                                .and_then(|d| {
-                                    trailing_node_slot(&d.blocks, &editor)
-                                        .map(|slot| (d.page.name, slot))
-                                })
-                                .into_iter()
-                                .collect::<Vec<_>>()
-                        } with item by item.clone() {
-                            trailing_node(
-                                bus.clone(),
-                                state.clone(),
-                                editor.clone(),
-                                suggest.clone(),
-                                prefs.clone(),
-                                item.0,
-                                item.1,
-                            )
-                        }
+                    walk ${ active_page_for(&state, &blocks_req).into_iter().collect::<Vec<_>>() } with data by data.page.name.clone() {
+                        page_editor(
+                            bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(),
+                            DocumentKey { page: data.page.name, excerpt: None },
+                            page_source(&data.blocks),
+                        )
                     }
 
                     // Sub-path pages (e.g. 项目/产品发布 under 项目)
@@ -461,13 +429,7 @@ pub fn page_detail_view(
                                         group
                                             .1
                                             .iter()
-                                            .map(|b| {
-                                                if editor.editing_block_id() == Some(b.id) {
-                                                    (b.id, 0, String::new())
-                                                } else {
-                                                    (b.id, b.updated_at, b.content.clone())
-                                                }
-                                            })
+                                            .map(|b| b.id)
                                             .collect::<Vec<_>>()
                                     ) {
                                         backlink_page_group(
@@ -576,15 +538,10 @@ fn backlink_page_group(
                 )
                 Column (width: Dimension::FULL, gap: 8, shrink: 0) {
                     walk blocks with bl {
-                        block_row(
-                            bus.clone(),
-                            state.clone(),
-                            bl,
-                            editor.clone(),
-                            suggest.clone(),
-                            prefs.clone(),
-                            nav.clone(),
-                            true,
+                        page_editor(
+                            bus.clone(), editor.clone(), suggest.clone(), prefs.clone(), nav.clone(),
+                            DocumentKey { page: bl.page_name, excerpt: Some(bl.id) },
+                            bl.content,
                         )
                     }
                 }

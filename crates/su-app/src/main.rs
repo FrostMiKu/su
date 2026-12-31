@@ -12,31 +12,26 @@ use std::path::PathBuf;
 
 use directories::ProjectDirs;
 use mirui::app::plugins::{
-    ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
-    KeymapTriggered,
+    ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin, KeymapTriggered,
 };
-use mirui::input::event::contract::Event;
-use mirui::input::event::input::TextCommitted;
-use mirui::input::event::lifecycle::Quit;
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::FileStorage;
+use mirui::input::event::contract::Event;
+use mirui::input::event::lifecycle::Quit;
 use mirui::prelude::*;
 use mirui::surface::softbuffer::{SoftbufferError, SoftbufferHost};
 use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{CoreCmd, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
-use crate::bridge::{
-    CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_app_text_committed,
-    on_keymap,
-};
+use crate::bridge::{CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_keymap};
 use crate::fonts::build_font_manager;
 use crate::models::{ActiveEditor, AppState, LinkSuggest, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
 use crate::theme::theme_for_dark_mode;
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
-use crate::widgets::block_editor::inline_block_selection_render;
+use crate::widgets::block_editor::{block_preview_render, page_editor_render};
 use crate::widgets::lucide::lucide_icon_render;
 
 fn resolve_data_dir() -> PathBuf {
@@ -95,10 +90,12 @@ fn main() -> Result<(), SoftbufferError> {
         export_dir: data_dir.join("exports"),
     };
 
-    let keep_awake = std::rc::Rc::new(std::cell::RefCell::new(None::<(
-        crate::models::ActiveEditorHandle,
-        crate::models::AppStateHandle,
-    )>));
+    let keep_awake = std::rc::Rc::new(std::cell::RefCell::new(
+        None::<(
+            crate::models::ActiveEditorHandle,
+            crate::models::AppStateHandle,
+        )>,
+    ));
     let keep_awake_build = keep_awake.clone();
 
     SoftbufferHost::new("溯 · Su", 1160, 760).run_with_hooks(
@@ -117,7 +114,8 @@ fn main() -> Result<(), SoftbufferError> {
                 .build();
             app.with_widget(rich_paragraph_render::view());
             app.with_widget(lucide_icon_render::view());
-            app.with_widget(inline_block_selection_render::view());
+            app.with_widget(page_editor_render::view());
+            app.with_widget(block_preview_render::view());
             app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
             app.add_plugin(build_keymap_plugin());
 
@@ -130,7 +128,9 @@ fn main() -> Result<(), SoftbufferError> {
             app.add_resource(WorkerResource { handle: worker });
             app.add_resource(ScrollSnapState::default());
 
-            let bus = app.add_model(CoreBus::new(initial_tx.clone(), paths)).finish();
+            let bus = app
+                .add_model(CoreBus::new(initial_tx.clone(), paths))
+                .finish();
             let prefs = app.add_model(UiPrefs::default()).finish();
             let _ = app.set_theme(theme_for_dark_mode(prefs.dark_mode()));
             app.add_resource(crate::bridge::AppliedFonts::default());
@@ -174,10 +174,6 @@ fn main() -> Result<(), SoftbufferError> {
                 Quit::EVENT,
                 on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
             );
-            app.on_event(
-                TextCommitted::EVENT,
-                on_app_text_committed::callback(editor.clone()),
-            );
 
             *keep_awake_build.borrow_mut() = Some((editor.clone(), state.clone()));
 
@@ -187,11 +183,10 @@ fn main() -> Result<(), SoftbufferError> {
             app
         },
         move |_, _| {
-            keep_awake.borrow().as_ref().is_some_and(|(ed, st)| {
-                ed.pending_focus_block().is_some()
-                    || ed.needs_debounce_tick()
-                    || st.toast_visible()
-            })
+            keep_awake
+                .borrow()
+                .as_ref()
+                .is_some_and(|(ed, st)| ed.needs_debounce_tick() || st.toast_visible())
         },
     )
 }
@@ -272,10 +267,8 @@ mod tests {
 
     #[test]
     fn headless_app_renders_unified_pages_journal_backlinks_and_routes() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "su_headless_test_{}",
-            su_core::model::now_millis()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("su_headless_test_{}", su_core::model::now_millis()));
         let _ = std::fs::create_dir_all(&tmp_dir);
         let db_path = tmp_dir.join("su_test.db");
         let paths = WorkspacePaths {
@@ -320,7 +313,8 @@ mod tests {
             .build();
         app.with_widget(rich_paragraph_render::view());
         app.with_widget(lucide_icon_render::view());
-        app.with_widget(inline_block_selection_render::view());
+        app.with_widget(page_editor_render::view());
+        app.with_widget(block_preview_render::view());
 
         app.add_resource(WorkerResource { handle: worker });
         app.add_resource(crate::bridge::AppliedFonts::default());
@@ -348,10 +342,6 @@ mod tests {
             Quit::EVENT,
             on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
         );
-        app.on_event(
-            TextCommitted::EVENT,
-            on_app_text_committed::callback(editor.clone()),
-        );
 
         let root = app.spawn_root().id();
         app.compose(
@@ -375,7 +365,10 @@ mod tests {
             app.try_step().expect("app step renders cleanly");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(state.journal_days().len() >= 3, "journal stream should load multiple days");
+        assert!(
+            state.journal_days().len() >= 3,
+            "journal stream should load multiple days"
+        );
         assert!(
             !state.journal_days()[0].backlinks.is_empty(),
             "today's journal page should show incoming schedule reminder backlink from yesterday"
@@ -386,9 +379,7 @@ mod tests {
             "tutorial workspace should pin 快速上手 and TODO"
         );
 
-        // Regression test: real pointer click in the middle of a RichParagraph must place
-        // the caret near the clicked character (neither 0 nor end of string).
-        // Capture pristine Journal screenshots before interactive click/edit assertions mutate block 0.
+        // Capture the rendered page before placing the caret inside the first heading.
         app.try_step().expect("layout before pointer click");
         if std::env::var_os("SU_SNAPSHOT_JOURNAL").is_some()
             || std::env::var_os("SU_SNAPSHOT_JOURNAL_DARK").is_some()
@@ -401,207 +392,43 @@ mod tests {
             }
             if let Ok(path) = std::env::var("SU_SNAPSHOT_JOURNAL_DARK") {
                 prefs.toggle_theme();
-                app.try_step().expect("apply dark theme for journal snapshot");
+                app.try_step()
+                    .expect("apply dark theme for journal snapshot");
                 app.render().expect("render dark journal");
                 let _ = std::fs::write(path, &*fb.borrow());
                 prefs.toggle_theme();
-                app.try_step().expect("restore light theme after journal snapshot");
+                app.try_step()
+                    .expect("restore light theme after journal snapshot");
             }
         }
-        app.render().expect("paint RichParagraph so last_screen_origin is recorded");
-        let first_blk_raw = state.journal_days()[0].blocks[0].clone();
-        // Locate the first rendered RichParagraph's exact logical screen origin
-        let first_origin = app
+        for _ in 0..3 {
+            app.try_step().unwrap();
+        }
+        app.render().unwrap();
+        let first = state.journal_days()[0].blocks[0].clone();
+        let rect = app
             .world
-            .query::<crate::views::rich_text::RichParagraph>()
+            .query::<crate::widgets::block_editor::PageEditor>()
             .iter()
-            .map(|(_, r)| r.screen_origin())
-            .filter(|p| p.y > Fixed::ZERO)
-            .min_by_key(|p| (p.y.to_bits(), p.x.to_bits()))
-            .expect("at least one visible RichParagraph rendered");
-        let click_x = first_origin.x + Fixed::from_int(60);
-        let click_y = first_origin.y + Fixed::from_int(10);
-        mouse_click(&mut app, click_x, click_y);
-        app.try_step().expect("mount & focus inline editor at clicked caret");
-        assert_eq!(
-            editor.editing_block_id(),
-            Some(first_blk_raw.id),
-            "clicking on first block must enter inline edit mode"
+            .find_map(|(node, e)| {
+                (e.session.borrow().key.page == first.page_name)
+                    .then(|| app.rect_of(node))
+                    .flatten()
+            })
+            .unwrap();
+        mouse_click(
+            &mut app,
+            rect.x + Fixed::from_int(60),
+            rect.y + Fixed::from_int(10),
         );
-        assert!(
-            editor.cursor_byte() > 0 && editor.cursor_byte() < first_blk_raw.content.len(),
-            "clicking in the middle of block must place caret inside text, got {} of {}",
-            editor.cursor_byte(),
-            first_blk_raw.content.len()
-        );
-        editor.exit_inline_edit();
-        app.try_step().expect("exit pointer click edit");
-
-        // Regression test: clicking the trailing empty block line below today's blocks
-        // must actually create and focus a new empty block.
-        let before_count = state.journal_days()[0].blocks.len();
-        let today_trailing_rect = app
-            .world
-            .query::<mirui::ui::widgets::Text>()
-            .iter()
-            .filter(|(_, t)| t.resolve(None).as_ref() == "继续写作…")
-            .filter_map(|(ent, _)| app.rect_of(ent))
-            .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
-            .min_by_key(|r| r.y.to_bits())
-            .expect("today's trailing continuation line rendered");
-        let ghost_x = today_trailing_rect.x + Fixed::from_int(40);
-        let ghost_y = today_trailing_rect.y + today_trailing_rect.h / 2;
-        mouse_click(&mut app, ghost_x, ghost_y);
-        let ghost_deadline = Instant::now() + Duration::from_secs(3);
-        while (state.journal_days()[0].blocks.len() <= before_count
-            || editor.editing_block_id().is_none()
-            || editor.pending_focus_block().is_some())
-            && Instant::now() < ghost_deadline
-        {
-            app.try_step().expect("step ghost line create & focus");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            state.journal_days()[0].blocks.len(),
-            before_count + 1,
-            "clicking trailing blank line must append a new block"
-        );
-        assert!(
-            app.focused().is_some(),
-            "newly appended block from trailing blank line must be focused for immediate typing"
-        );
-        // Clean up the empty block via flush_and_exit_editor (deletes blank block automatically)
-        crate::bridge::flush_and_exit_editor(&bus, &editor, &suggest);
-        let cleanup_deadline = Instant::now() + Duration::from_secs(3);
-        while state.journal_days()[0].blocks.len() != before_count
-            && Instant::now() < cleanup_deadline
-        {
-            app.try_step().expect("step blank block cleanup");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-
-        // Regression test: clicking the grip handle must open the anchored block menu nearby
-        if let Ok(path) = std::env::var("SU_SNAPSHOT_POPOVER") {
-            let grip_x = Fixed::from_int(268);
-            let grip_y = Fixed::from_int(130);
-            mouse_click(&mut app, grip_x, grip_y);
-            app.try_step().expect("layout block grip popover");
-            state.dismiss_toast();
-            app.render().expect("render block grip popover");
-            let _ = std::fs::write(path, &*fb.borrow());
-            editor.close_block_menu();
-            app.try_step().expect("close block grip popover");
-        }
-
-        // Regression test: verify TextInput handles Backspace deletion (not swallowed by on Key)
-        let first_blk = state.journal_days()[0].blocks[0].clone();
-        editor.begin_edit_block(first_blk.id, &first_blk.page_name, &first_blk.content);
-        app.try_step().expect("mount inline editor");
-        app.try_step().expect("auto-focus inline editor");
-        assert!(app.focused().is_some(), "inline editor must be focused");
+        assert!(editor.cursor_byte() > 0 && editor.cursor_byte() < first.content.len());
         if let Ok(path) = std::env::var("SU_SNAPSHOT_EDITING") {
             state.dismiss_toast();
-            app.try_step().expect("editing snapshot step");
-            app.render().expect("editing snapshot render");
-            let _ = std::fs::write(path, &*fb.borrow());
+            app.try_step().unwrap();
+            app.render().unwrap();
+            std::fs::write(path, &*fb.borrow()).unwrap();
         }
-        editor.begin_edit_block(first_blk.id, &first_blk.page_name, "abc");
-        app.try_step().expect("mount abc inline editor");
-        app.try_step().expect("auto-focus abc inline editor");
-        assert!(app.focused().is_some(), "inline editor must be focused");
-        app.send_input(mirui::surface::InputEvent::Key {
-            code: mirui::input::event::input::KEY_BACKSPACE,
-            physical: Some(PhysicalKey::Backspace),
-            pressed: true,
-            modifiers: None,
-            repeat: Some(false),
-        });
-        app.try_step().expect("process backspace");
-        assert_eq!(
-            editor.edit_draft_text(),
-            "ab",
-            "Backspace must delete a character inside TextInput"
-        );
-
-        // Regression test: Cmd+Z followed by macOS winit's trailing TextCommitted("z")
-        // must undo cleanly to "abc" without inserting a ghost "z"
-        app.send_input(mirui::surface::InputEvent::Key {
-            code: 0,
-            physical: Some(PhysicalKey::KeyZ),
-            pressed: true,
-            modifiers: Some(mirui::input::event::input::KeyModifiers {
-                meta: true,
-                ..Default::default()
-            }),
-            repeat: Some(false),
-        });
-        app.send_input(mirui::input::event::input::TextCommitted::new("z").into());
-        app.try_step().expect("process Cmd+Z undo + ghost text");
-        assert_eq!(
-            editor.edit_draft_text(),
-            "abc",
-            "Cmd+Z must undo deletion without inserting a ghost 'z'"
-        );
-        assert_eq!(
-            editor.cursor_byte(),
-            3,
-            "Cmd+Z must restore caret position right after the restored character"
-        );
-
-        // Regression test: Cmd+Shift+Z must redo and return to "ab" with caret at 2
-        app.send_input(mirui::surface::InputEvent::Key {
-            code: 0,
-            physical: Some(PhysicalKey::KeyZ),
-            pressed: true,
-            modifiers: Some(mirui::input::event::input::KeyModifiers {
-                meta: true,
-                shift: true,
-                ..Default::default()
-            }),
-            repeat: Some(false),
-        });
-        app.try_step().expect("process Cmd+Shift+Z redo");
-        assert_eq!(
-            editor.edit_draft_text(),
-            "ab",
-            "Cmd+Shift+Z must redo inside TextInput"
-        );
-        assert_eq!(
-            editor.cursor_byte(),
-            2,
-            "Cmd+Shift+Z must move caret to 2"
-        );
-
-        // Regression test: pressing Enter at end of a block creates & auto-focuses the next block
-        let prev_block_id = first_blk.id;
-        app.send_input(mirui::surface::InputEvent::Key {
-            code: mirui::input::event::input::KEY_RETURN,
-            physical: Some(PhysicalKey::Enter),
-            pressed: true,
-            modifiers: None,
-            repeat: Some(false),
-        });
-        let enter_deadline = Instant::now() + Duration::from_secs(3);
-        while (editor.editing_block_id().is_none()
-            || editor.editing_block_id() == Some(prev_block_id)
-            || editor.pending_focus_block().is_some())
-            && Instant::now() < enter_deadline
-        {
-            app.try_step().expect("step enter next block");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            editor.editing_block_id().is_some_and(|id| id != prev_block_id),
-            "Enter must create and switch editing focus to a new block below"
-        );
-        assert!(
-            app.focused().is_some(),
-            "newly created block after Enter must automatically receive keyboard focus"
-        );
-
-        editor.exit_inline_edit();
-        app.try_step().expect("exit inline editor");
-
+        mirui::input::event::focus::blur_focus(&mut app.world);
         state.dismiss_toast();
         app.try_step().expect("dismiss toast step renders cleanly");
         app.render().expect("initial Journal render succeeds");
@@ -618,8 +445,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let todo_page = state.active_page().expect("page loaded");
-        assert!(!todo_page.blocks.is_empty(), "standalone page should have own blocks");
-        assert!(!todo_page.backlinks.is_empty(), "standalone page should have backlinks");
+        assert!(
+            !todo_page.blocks.is_empty(),
+            "standalone page should have own blocks"
+        );
+        assert!(
+            !todo_page.backlinks.is_empty(),
+            "standalone page should have backlinks"
+        );
         app.render().expect("standalone page render succeeds");
         if let Ok(path) = std::env::var("SU_SNAPSHOT_PAGE") {
             let _ = std::fs::write(path, &*fb.borrow());

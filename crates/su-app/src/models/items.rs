@@ -1,5 +1,6 @@
 use mirui::prelude::*;
-use su_core::model::{Page, format_journal_day, format_page_heading, format_time_hm};
+use su_core::model::{LinkStyle, Page, format_journal_day, format_page_heading, format_time_hm};
+use su_core::parser::parse_inline_spans;
 
 /// Breadcrumb ancestor entries `(segment_label, full_ancestor_page_name)` for a hierarchical page.
 ///
@@ -184,24 +185,15 @@ fn clean_search_snippet(raw: &str) -> String {
         });
 
     let mut out = String::with_capacity(stripped.len());
-    let mut rest = stripped;
-    while let Some(open) = rest.find("[[") {
-        out.push_str(&rest[..open]);
-        let after_open = &rest[open + 2..];
-        if let Some(close) = after_open.find("]]") {
-            let inner = &after_open[..close];
-            let display = inner
-                .split_once('|')
-                .map(|(_, d)| d.trim())
-                .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| inner.trim());
-            out.push_str(display);
-            rest = &after_open[close + 2..];
-        } else {
-            rest = after_open;
+    let mut start = 0;
+    for link in parse_inline_spans(stripped) {
+        if link.style == LinkStyle::WikiLink {
+            out.push_str(&stripped[start..link.byte_start]);
+            out.push_str(link.display_text.as_deref().unwrap_or(&link.target));
+            start = link.byte_end;
         }
     }
-    out.push_str(rest);
+    out.push_str(&stripped[start..]);
     out.replace("**", "").replace("~~", "")
 }
 
@@ -296,3 +288,16 @@ pub struct FontOptionItem {
 
 #[model]
 impl FontOptionItem {}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_search_snippet;
+
+    #[test]
+    fn search_snippet_preserves_literal_brackets_alongside_wikilinks() {
+        assert_eq!(
+            clean_search_snippet("[[ wow ]] [[Project Notes|项目]] #工作 [[未写完"),
+            "[[ wow ]] 项目 #工作 [[未写完"
+        );
+    }
+}

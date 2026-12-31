@@ -14,12 +14,11 @@ pub enum EnterAction {
         insert: String,
         new_cursor: usize,
     },
-    /// Exit the current block into a new block below.
-    /// `left` stays in the current block; `right` seeds the new focused block.
-    SplitBlock { left: String, right: String },
+    /// Replace this range with a paragraph break.
+    ParagraphBreak(Range<usize>),
 }
 
-/// Result of pressing `Tab` or `Shift+Tab` inside a Markdown list or fenced code block.
+/// Result of pressing `Tab` or `Shift+Tab` inside a Markdown list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabEdit {
     pub replace_range: Range<usize>,
@@ -27,54 +26,25 @@ pub struct TabEdit {
     pub new_cursor: usize,
 }
 
-const INDENT_SPACES: &str = "  ";
-
 /// Decide whether plain `Enter` continues the current Markdown container in place
-/// (fenced code block, list/task item, blockquote) or splits into the next block.
+/// (list/task item, blockquote) or splits into the next block.
 pub fn resolve_enter(text: &str, sel_start: usize, sel_end: usize) -> EnterAction {
     let (start, end) = normalized_selection(text, sel_start, sel_end);
     let line_start = text[..start].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let line_end = text[start..].find('\n').map(|p| start + p).unwrap_or(text.len());
+    let line_end = text[start..]
+        .find('\n')
+        .map(|p| start + p)
+        .unwrap_or(text.len());
     let line = &text[line_start..line_end];
     let col = start - line_start;
 
-    // 1. Fenced code block (` ``` ` / `~~~`)
-    let fence_before = open_fence_before_line(text, line_start);
-    if let Some(fence) = fence_before {
-        if let Some(close_end) = closing_fence_end(line, fence) {
-            if col >= close_end && end >= line_end {
-                let right = if end < text.len() && text.as_bytes()[end] == b'\n' {
-                    text[end + 1..].to_string()
-                } else {
-                    text[end..].to_string()
-                };
-                return EnterAction::SplitBlock {
-                    left: text[..start].to_string(),
-                    right,
-                };
-            }
-            return insert_newline_in_place(start, end, "");
-        }
-        let indent = leading_indent(&line[..col]);
-        return insert_newline_in_place(start, end, indent);
-    }
-
-    if let Some((_, open_end)) = parse_opening_fence(line)
-        && col >= open_end
-    {
-        return insert_newline_in_place(start, end, "");
-    }
-
-    // 2. Blockquote (`> `) and/or list item (`- `, `* `, `+ `, `1. `, `1) `, `- [ ] `)
+    // Blockquote (`> `) and/or list item (`- `, `* `, `+ `, `1. `, `1) `, `- [ ] `)
     if let Some(container) = parse_line_container(line) {
         if col < container.prefix_len {
             if line_start > 0 {
                 return insert_newline_in_place(start, end, "");
             }
-            return EnterAction::SplitBlock {
-                left: text[..start].to_string(),
-                right: text[end..].to_string(),
-            };
+            return EnterAction::ParagraphBreak(start..end);
         }
 
         let body = &line[container.prefix_len..];
@@ -120,46 +90,24 @@ pub fn resolve_enter(text: &str, sel_start: usize, sel_end: usize) -> EnterActio
             };
         }
 
-        let left = text[..line_start - 1].to_string();
-        let right = if line_end < text.len() {
-            text[line_end + 1..].to_string()
-        } else {
-            String::new()
-        };
-        return EnterAction::SplitBlock { left, right };
+        return EnterAction::ParagraphBreak(line_start - 1..(line_end + 1).min(text.len()));
     }
 
-    // 3. Plain paragraph / heading / horizontal rule -> split into the next block
-    EnterAction::SplitBlock {
-        left: text[..start].to_string(),
-        right: text[end..].to_string(),
-    }
+    EnterAction::ParagraphBreak(start..end)
 }
 
-/// Handle `Tab` / `Shift+Tab` indentation inside list items and fenced code blocks.
+/// Handle `Tab` / `Shift+Tab` indentation inside list items.
 /// Returns `None` outside those containers so default focus traversal remains intact.
 pub fn resolve_tab(text: &str, sel_start: usize, sel_end: usize, shift: bool) -> Option<TabEdit> {
     let (start, end) = normalized_selection(text, sel_start, sel_end);
     let line_start = text[..start].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let line_end = text[start..].find('\n').map(|p| start + p).unwrap_or(text.len());
+    let line_end = text[start..]
+        .find('\n')
+        .map(|p| start + p)
+        .unwrap_or(text.len());
     let line = &text[line_start..line_end];
 
-    // 1. Inside an open fenced code block (body lines only)
-    if let Some(fence) = open_fence_before_line(text, line_start) {
-        if closing_fence_end(line, fence).is_some() {
-            return None;
-        }
-        if !shift {
-            return Some(TabEdit {
-                replace_range: start..end,
-                insert: INDENT_SPACES.to_string(),
-                new_cursor: start + INDENT_SPACES.len(),
-            });
-        }
-        return outdent_at(text, line_start, start);
-    }
-
-    // 2. List item (top-level or inside blockquote)
+    // List item (top-level or inside blockquote)
     let container = parse_line_container(line)?;
     container.list.as_ref()?;
     if !shift {
@@ -167,38 +115,6 @@ pub fn resolve_tab(text: &str, sel_start: usize, sel_end: usize, shift: bool) ->
     } else {
         outdent_list_in_text(text, line_start, end)
     }
-}
-
-fn outdent_at(text: &str, indent_pos: usize, cursor: usize) -> Option<TabEdit> {
-    let rest = &text[indent_pos..];
-    let remove = if rest.starts_with('\t') {
-        1
-    } else if rest.starts_with("  ") {
-        2
-    } else if rest.starts_with(' ') {
-        1
-    } else {
-        0
-    };
-    if remove == 0 {
-        return Some(TabEdit {
-            replace_range: indent_pos..indent_pos,
-            insert: String::new(),
-            new_cursor: cursor,
-        });
-    }
-    let new_cursor = if cursor >= indent_pos + remove {
-        cursor - remove
-    } else if cursor > indent_pos {
-        indent_pos
-    } else {
-        cursor
-    };
-    Some(TabEdit {
-        replace_range: indent_pos..indent_pos + remove,
-        insert: String::new(),
-        new_cursor,
-    })
 }
 
 pub(super) fn insert_newline_in_place(start: usize, end: usize, prefix: &str) -> EnterAction {
@@ -220,73 +136,8 @@ fn normalized_selection(text: &str, sel_start: usize, sel_end: usize) -> (usize,
 }
 
 fn leading_indent(s: &str) -> &str {
-    let len = s
-        .bytes()
-        .take_while(|&b| b == b' ' || b == b'\t')
-        .count();
+    let len = s.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
     &s[..len]
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FenceSpec {
-    byte: u8,
-    len: usize,
-}
-
-fn open_fence_before_line(text: &str, line_start: usize) -> Option<FenceSpec> {
-    let mut open: Option<FenceSpec> = None;
-    for prev_line in text[..line_start].split('\n') {
-        if let Some(fence) = open {
-            if closing_fence_end(prev_line, fence).is_some() {
-                open = None;
-            }
-        } else if let Some((fence, _)) = parse_opening_fence(prev_line) {
-            open = Some(fence);
-        }
-    }
-    open
-}
-
-fn parse_opening_fence(line: &str) -> Option<(FenceSpec, usize)> {
-    let bytes = line.as_bytes();
-    let spaces = bytes.iter().take(4).take_while(|&&b| b == b' ').count();
-    if spaces > 3 || spaces >= bytes.len() {
-        return None;
-    }
-    let ch = bytes[spaces];
-    if ch != b'`' && ch != b'~' {
-        return None;
-    }
-    let count = bytes[spaces..].iter().take_while(|&&b| b == ch).count();
-    if count < 3 {
-        return None;
-    }
-    let marker_end = spaces + count;
-    if ch == b'`' && bytes[marker_end..].contains(&b'`') {
-        return None;
-    }
-    Some((FenceSpec { byte: ch, len: count }, marker_end))
-}
-
-fn closing_fence_end(line: &str, fence: FenceSpec) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let spaces = bytes.iter().take(4).take_while(|&&b| b == b' ').count();
-    if spaces > 3 || spaces >= bytes.len() {
-        return None;
-    }
-    let count = bytes[spaces..]
-        .iter()
-        .take_while(|&&b| b == fence.byte)
-        .count();
-    if count < fence.len {
-        return None;
-    }
-    let marker_end = spaces + count;
-    if bytes[marker_end..].iter().all(|&b| b == b' ' || b == b'\t') {
-        Some(marker_end)
-    } else {
-        None
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -489,8 +340,19 @@ fn parse_list_marker(s: &str) -> Option<(ListMarker<'_>, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use su_core::model::MarkdownBlock;
-    use su_core::parser::parse_markdown_blocks;
+    use su_core::parser::{LineMarker, MarkdownDocument};
+    fn ordered_items(source: &str) -> Vec<(usize, u64)> {
+        MarkdownDocument::parse(source)
+            .lines
+            .iter()
+            .map(|line| {
+                let Some(LineMarker::Ordered(number)) = line.marker else {
+                    panic!("expected ordered item")
+                };
+                (line.indent - 1, number)
+            })
+            .collect()
+    }
 
     use super::*;
 
@@ -505,7 +367,9 @@ mod tests {
                 out.replace_range(replace_range, &insert);
                 Ok((out, new_cursor))
             }
-            EnterAction::SplitBlock { left, right } => Err((left, right)),
+            EnterAction::ParagraphBreak(range) => {
+                Err((text[..range.start].to_owned(), text[range.end..].to_owned()))
+            }
         }
     }
 
@@ -550,7 +414,10 @@ mod tests {
             Ok(("- 父项\n- ".to_string(), "- 父项\n- ".len()))
         );
         assert_eq!(
-            apply_enter("1. 父项\n   1. 子项\n   2. ", "1. 父项\n   1. 子项\n   2. ".len()),
+            apply_enter(
+                "1. 父项\n   1. 子项\n   2. ",
+                "1. 父项\n   1. 子项\n   2. ".len()
+            ),
             Ok((
                 "1. 父项\n   1. 子项\n2. ".to_string(),
                 "1. 父项\n   1. 子项\n2. ".len()
@@ -569,16 +436,7 @@ mod tests {
         assert_eq!(indented, "1. 第一项\n   1. 第二项\n2. 第三项");
         assert_eq!(cursor, "1. 第一项\n   1. 第二项".len());
 
-        // Leaving edit mode parses the indented item as a true level-2 nested ordered list
-        let parsed = parse_markdown_blocks(&indented);
-        let depths_and_nums: Vec<(u8, u64)> = parsed
-            .iter()
-            .map(|b| match b {
-                MarkdownBlock::OrderedItem { depth, number, .. } => (*depth, *number),
-                other => panic!("expected OrderedItem, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(depths_and_nums, vec![(0, 1), (1, 1), (0, 2)]);
+        assert_eq!(ordered_items(&indented), vec![(0, 1), (1, 1), (0, 2)]);
 
         // Tab on `2. 第三项` -> becomes `   2. 第三项`; Tab again -> 3rd level `      1. 第三项`
         let (level2, c2) = apply_tab(&indented, indented.len(), false);
@@ -588,28 +446,14 @@ mod tests {
         let (level3, c3) = apply_tab(&level2, c2, false);
         assert_eq!(level3, "1. 第一项\n   1. 第二项\n      1. 第三项");
         assert_eq!(c3, level3.len());
-        let parsed3: Vec<(u8, u64)> = parse_markdown_blocks(&level3)
-            .iter()
-            .map(|b| match b {
-                MarkdownBlock::OrderedItem { depth, number, .. } => (*depth, *number),
-                other => panic!("expected OrderedItem, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(parsed3, vec![(0, 1), (1, 1), (2, 1)]);
+        assert_eq!(ordered_items(&level3), vec![(0, 1), (1, 1), (2, 1)]);
 
         // Shift+Tab on `   1. 第二项` shifts its child `      1. 第三项` cleanly with it
         let mid_end = "1. 第一项\n   1. 第二项".len();
         let (outdented, c_out) = apply_tab(&level3, mid_end, true);
         assert_eq!(outdented, "1. 第一项\n2. 第二项\n   1. 第三项");
         assert_eq!(c_out, "1. 第一项\n2. 第二项".len());
-        let parsed_out: Vec<(u8, u64)> = parse_markdown_blocks(&outdented)
-            .iter()
-            .map(|b| match b {
-                MarkdownBlock::OrderedItem { depth, number, .. } => (*depth, *number),
-                other => panic!("expected OrderedItem, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(parsed_out, vec![(0, 1), (0, 2), (1, 1)]);
+        assert_eq!(ordered_items(&outdented), vec![(0, 1), (0, 2), (1, 1)]);
     }
 
     #[test]
@@ -623,23 +467,17 @@ mod tests {
         let two_digit = "10. 十\n11. 子项";
         let (nested, _) = apply_tab(two_digit, two_digit.len(), false);
         assert_eq!(nested, "10. 十\n    1. 子项");
-        let parsed: Vec<(u8, u64)> = parse_markdown_blocks(&nested)
-            .iter()
-            .map(|b| match b {
-                MarkdownBlock::OrderedItem { depth, number, .. } => (*depth, *number),
-                other => panic!("expected OrderedItem, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(parsed, vec![(0, 10), (1, 1)]);
+        assert_eq!(ordered_items(&nested), vec![(0, 10), (1, 1)]);
 
         // Task list preserves `[x]` state and nests at 2 spaces under `- [ ] `
         let tasks = "- [ ] 父任务\n- [x] 子任务";
         let (nested_tasks, _) = apply_tab(tasks, tasks.len(), false);
         assert_eq!(nested_tasks, "- [ ] 父任务\n  - [x] 子任务");
-        let task_depths: Vec<(u8, bool)> = parse_markdown_blocks(&nested_tasks)
+        let task_depths: Vec<(usize, bool)> = MarkdownDocument::parse(&nested_tasks)
+            .lines
             .iter()
-            .map(|b| match b {
-                MarkdownBlock::TaskItem { depth, checked, .. } => (*depth, *checked),
+            .map(|line| match line.marker {
+                Some(LineMarker::Task { checked, .. }) => (line.indent - 1, checked),
                 other => panic!("expected TaskItem, got {other:?}"),
             })
             .collect();
@@ -663,30 +501,6 @@ mod tests {
         assert_eq!(
             apply_enter("> - 引用列表\n> - ", "> - 引用列表\n> - ".len()),
             Ok(("> - 引用列表\n> ".to_string(), "> - 引用列表\n> ".len()))
-        );
-    }
-
-    #[test]
-    fn code_fence_enter_stays_in_block_until_closed() {
-        assert_eq!(
-            apply_enter("```rust", "```rust".len()),
-            Ok(("```rust\n".to_string(), "```rust\n".len()))
-        );
-        assert_eq!(
-            apply_enter("```rust\n    let x = 1;", "```rust\n    let x = 1;".len()),
-            Ok((
-                "```rust\n    let x = 1;\n    ".to_string(),
-                "```rust\n    let x = 1;\n    ".len()
-            ))
-        );
-        assert_eq!(
-            apply_enter("```rust\nlet x = 1;\n```", "```rust\nlet x = 1;\n```".len()),
-            Err(("```rust\nlet x = 1;\n```".to_string(), String::new()))
-        );
-        // Inline triple backticks on one line do not open a fenced code block.
-        assert_eq!(
-            apply_enter("```inline```", "```inline```".len()),
-            Err(("```inline```".to_string(), String::new()))
         );
     }
 

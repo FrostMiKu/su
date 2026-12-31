@@ -1,5 +1,4 @@
 pub mod journal;
-pub mod markdown;
 pub mod overlays;
 pub mod page;
 pub mod rich_text;
@@ -13,23 +12,21 @@ use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, PageTransition}
 use mirui::ui::widgets::split_pane::resolve_split;
 use mirui::ui::widgets::{ButtonSize, ParagraphStyle, SplitDirection, SplitRatioChanged};
 
-use crate::bridge::{
-    CoreBus, navigate_back, navigate_home, open_workspace_route,
-};
+use crate::bridge::{CoreBus, navigate_back, navigate_home, open_workspace_route};
 use crate::fonts::{FontHost, FontRole};
 use crate::models::{ActiveEditor, AppState, LinkSuggest, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::journal::journal_page;
 use crate::views::overlays::{
-    danger_confirm_modal, page_context_menu_popover, refactor_modal_card,
-    suggest_popover_card, toast_banner,
+    danger_confirm_modal, page_context_menu_popover, refactor_modal_card, suggest_popover_card,
+    toast_banner,
 };
 use crate::views::page::page_detail_view;
 use crate::views::search::{all_pages_page, search_page};
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
 use crate::views::styles::{CANVAS_HEADER, GHOST_BTN, KBD_BADGE, search_shortcut_label};
-use crate::widgets::block_editor::block_action_menu_popover;
+use crate::widgets::block_editor::{block_action_menu_popover, block_preview};
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 const SIDEBAR_DEFAULT_RATIO: f32 = 0.21;
@@ -162,12 +159,7 @@ pub fn app_shell(
                 suggest_popover_card(target, editor.clone(), suggest.clone())
             }
             walk ${ editor.block_menu_target().into_iter().collect::<Vec<_>>() } with target by target.0 {
-                block_action_menu_popover(
-                    bus.clone(),
-                    state.clone(),
-                    editor.clone(),
-                    suggest.clone(),
-                )
+                block_action_menu_popover(editor.clone())
             }
             walk ${ state.page_context_menu().into_iter().collect::<Vec<_>>() } with menu by menu.menu_seq {
                 page_context_menu_popover(
@@ -196,6 +188,7 @@ pub fn app_shell(
             if ${ state.toast_visible() } {
                 toast_banner(bus.clone(), state.clone())
             }
+            block_preview()
         }
     };
 }

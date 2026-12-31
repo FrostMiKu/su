@@ -3,8 +3,8 @@ use mirui::ui::widgets::ParagraphStyle;
 
 use crate::theme::tokens;
 use crate::views::styles::{
-    KBD_BADGE, SETTINGS_CARD, search_shortcut_label, settings_shortcut_label,
-    sidebar_shortcut_label,
+    KBD_BADGE, SETTINGS_CARD, exit_code_shortcut_label, search_shortcut_label,
+    settings_shortcut_label, sidebar_shortcut_label,
 };
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
@@ -63,11 +63,13 @@ pub fn shortcuts_settings_tab() -> Entity {
                 Divider (color: tokens::HAIRLINE)
                 shortcut_row("插入页面双链", "[[ 或 【【")
                 shortcut_row("插入多级标签", "# 或 ＃")
-                shortcut_row("创建下一个笔记块", "Enter")
-                shortcut_row("在当前笔记块内换行", "Shift+Enter")
-                shortcut_row("跨笔记块移动光标", "↑ / ↓")
-                shortcut_row("列表缩进与取消缩进", "Tab / Shift+Tab")
-                shortcut_row("撤销与重做当前编辑", if cfg!(target_os = "macos") { "Cmd+Z / Cmd+Shift+Z" } else { "Ctrl+Z / Ctrl+Shift+Z" })
+                shortcut_row("分段或续写列表、引用与代码", "Enter")
+                shortcut_row("退出代码块", exit_code_shortcut_label())
+                shortcut_row("段内换行", "Shift+Enter")
+                shortcut_row("上下移动光标", "↑ / ↓")
+                shortcut_row("扩展选区", "Shift+方向键")
+                shortcut_row("列表与代码缩进，或切换表格单元格", "Tab / Shift+Tab")
+                shortcut_row("撤销与重做页面编辑", if cfg!(target_os = "macos") { "Cmd+Z / Cmd+Shift+Z" } else { "Ctrl+Z / Ctrl+Shift+Z" })
             }
 
             View (width: Dimension::FULL, height: 24, shrink: 0)
