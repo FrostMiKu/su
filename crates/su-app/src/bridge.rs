@@ -282,7 +282,13 @@ pub(crate) fn apply_core_event(
             for day in &days {
                 editor.refresh(&day.page.name, &day.blocks);
             }
-            state.apply_journal_stream(days, has_more_older, replace);
+            // A new day's query can omit yesterday while its first edit is still local.
+            let draft = editor.active().and_then(|session| {
+                let doc = session.borrow();
+                (doc.key.excerpt.is_none() && (doc.dirty() || doc.preedit.is_some()))
+                    .then(|| doc.key.page.clone())
+            });
+            state.apply_journal_stream(days, has_more_older, replace, draft.as_deref());
         }
         CoreEvent::PageLoaded(data) => {
             editor.release_closed_pages();
@@ -579,6 +585,20 @@ pub fn append_backlink_to_page(
             block_id,
             target_page,
         });
+    }
+}
+
+#[event]
+pub fn on_host_focus_changed(
+    ev: event!(HostFocusChanged),
+    bus: model!(CoreBus),
+    state: model!(AppState),
+) {
+    if ev.focused
+        && let Some(day) = state.journal_today()
+        && day != today_journal_day()
+    {
+        bus.send(CoreCmd::RefreshJournalDate);
     }
 }
 

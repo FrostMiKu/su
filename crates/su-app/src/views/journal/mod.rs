@@ -1,7 +1,7 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::widgets::{ParagraphStyle, Scrollbar};
-use su_core::model::{CoreCmd, format_page_heading, today_journal_day};
+use su_core::model::{CoreCmd, format_page_heading};
 
 use crate::bridge::{CoreBus, open_page};
 use crate::fonts::{FontHost, FontRole};
@@ -22,8 +22,6 @@ pub fn journal_page(
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
-    let today = today_journal_day();
-
     ui! {
         Scroll (
             grow: 1,
@@ -42,7 +40,6 @@ pub fn journal_page(
                 walk ${ state.journal_days().into_iter().map(|d| d.page.id).collect::<Vec<_>>() } with page_id by page_id {
                     journal_day_section(
                         page_id,
-                        today,
                         bus.clone(),
                         state.clone(),
                         editor.clone(),
@@ -102,10 +99,8 @@ pub fn journal_page(
 }
 
 #[compose]
-#[allow(clippy::too_many_arguments)]
 fn journal_day_section(
     page_id: i64,
-    today: i32,
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
@@ -114,7 +109,6 @@ fn journal_day_section(
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
     let (page_name, journal_day, source) = state.journal_document(page_id).unwrap_or_default();
-    let is_today = journal_day == Some(today);
     let heading = format_page_heading(&page_name, journal_day);
     let key = DocumentKey {
         page: page_name.clone(),
@@ -136,12 +130,12 @@ fn journal_day_section(
                         Text (
                             heading,
                             font_stack: prefs.heading_font_family().stack(FontRole::Heading),
-                            font_size: if is_today { 24 } else { 20 },
+                            font_size: ${ if state.journal_today() == journal_day { 24 } else { 20 } },
                             text_color: ColorToken::OnSurface,
                             paragraph: HEADING_LABEL
                         ) [FontHost(FontRole::Heading)]
                     }
-                    if is_today {
+                    if ${ state.journal_today() == journal_day } {
                         View (
                             padding: (9, 3),
                             bg_color: tokens::LINK_BG,

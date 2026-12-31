@@ -107,6 +107,8 @@ pub enum CoreCmd {
     LoadJournalStream {
         limit_days: usize,
     },
+    /// Refresh the journal and sidebar in place, keeping the current page visit.
+    RefreshJournalDate,
     LoadMoreOlderDays {
         before_day: i32,
         limit_days: usize,

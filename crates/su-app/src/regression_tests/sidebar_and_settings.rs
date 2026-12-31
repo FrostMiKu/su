@@ -861,7 +861,7 @@ fn sidebar_and_journal_distinguish_blank_pages_from_backlinks_and_saved_content(
     let today = today_page_name();
     db.save_document(&today, None, "", " \n\t").unwrap();
     let (days, more) = db.load_journal_stream(14).unwrap();
-    h.state.apply_journal_stream(days, more, true);
+    h.state.apply_journal_stream(days, more, true, None);
     assert!(!h.state.has_journal_content());
 
     db.save_document("计划", None, "", &format!("[[{today}]] [[提醒]]"))
@@ -869,7 +869,7 @@ fn sidebar_and_journal_distinguish_blank_pages_from_backlinks_and_saved_content(
     db.ensure_page("待写", true).unwrap();
     db.save_document("空白", None, "", " \n").unwrap();
     let (days, more) = db.load_journal_stream(14).unwrap();
-    h.state.apply_journal_stream(days, more, true);
+    h.state.apply_journal_stream(days, more, true, None);
     assert!(h.state.has_journal_content());
 
     let refresh = |db: &SuStorage| {

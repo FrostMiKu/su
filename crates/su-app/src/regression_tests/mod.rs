@@ -7,6 +7,7 @@ mod date_commands;
 mod graph;
 mod headings;
 mod highlighting;
+mod journal;
 mod markdown_blocks;
 mod rework;
 mod selection;
@@ -23,9 +24,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mirui::app::plugins::KeyboardFocusPlugin;
-use mirui::input::event::contract::Event;
 use mirui::input::event::input::{PointerButton, PointerKind, TextCommitted};
-use mirui::input::event::lifecycle::Quit;
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
@@ -37,7 +36,7 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{
     CoreBus, CoreBusHandle, WorkerResource, WorkspacePaths, accept_suggest_candidate, bridge_tick,
-    navigate_back, navigate_home, on_app_quit, open_page,
+    navigate_back, navigate_home, open_page,
 };
 use crate::fonts::build_font_manager;
 use crate::models::{
@@ -209,10 +208,7 @@ impl HeadlessHarness {
         ));
         app.add_system(sync_rich_paragraph_heights::system());
         app.add_system(snap_scroll_offsets_to_physical_grid::system());
-        app.on_event(
-            Quit::EVENT,
-            on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
-        );
+        crate::register_lifecycle(&mut app, &bus, &state, &editor, &suggest);
 
         let root = app.spawn_root().id();
         app.compose(

@@ -19,7 +19,7 @@ use mirui::app::plugins::{
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::FileStorage;
 use mirui::input::event::contract::Event;
-use mirui::input::event::lifecycle::Quit;
+use mirui::input::event::lifecycle::{HostFocusChanged, Quit};
 use mirui::prelude::*;
 use mirui::surface::builder::WindowSurfaceBuilder;
 use mirui::surface::softbuffer::{SoftbufferError, SoftbufferHost};
@@ -27,7 +27,7 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use su_core::model::{CoreCmd, today_journal_day};
 use su_core::worker::SuWorkerHandle;
 
-use crate::bridge::{CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_app_quit, on_keymap};
+use crate::bridge::{CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_keymap};
 use crate::fonts::build_font_manager;
 use crate::models::{ActiveEditor, AppState, EditorSuggestion, NAV_PATH_CAPACITY, Route, UiPrefs};
 use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
@@ -46,6 +46,23 @@ fn register_widgets<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     app.add_system(views::page::outline::sync_heading_rail::system());
     app.with_widget(block_preview_render::view());
     app.with_widget(views::graph::graph_render::view());
+}
+
+fn register_lifecycle<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    bus: &models::CoreBusRef,
+    state: &models::AppStateRef,
+    editor: &models::ActiveEditorRef,
+    suggest: &models::EditorSuggestionRef,
+) {
+    app.on_event(
+        HostFocusChanged::EVENT,
+        bridge::on_host_focus_changed::callback(bus.clone(), state.clone()),
+    );
+    app.on_event(
+        Quit::EVENT,
+        bridge::on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
+    );
 }
 
 fn resolve_data_dir() -> PathBuf {
@@ -186,10 +203,7 @@ fn main() -> Result<(), SoftbufferError> {
                     nav.clone(),
                 ),
             );
-            app.on_event(
-                Quit::EVENT,
-                on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
-            );
+            register_lifecycle(&mut app, &bus, &state, &editor, &suggest);
 
             *keep_awake_build.borrow_mut() = Some((editor.clone(), state.clone()));
 
@@ -351,10 +365,7 @@ mod tests {
             nav.clone(),
         ));
         app.add_system(sync_rich_paragraph_heights::system());
-        app.on_event(
-            Quit::EVENT,
-            on_app_quit::callback(bus.clone(), editor.clone(), suggest.clone()),
-        );
+        register_lifecycle(&mut app, &bus, &state, &editor, &suggest);
 
         let root = app.spawn_root().id();
         app.compose(

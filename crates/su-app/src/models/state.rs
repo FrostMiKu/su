@@ -307,9 +307,20 @@ impl AppState {
         days: Vec<JournalPageBundle>,
         has_more_older: bool,
         replace: bool,
+        draft: Option<&str>,
     ) {
         self.has_more_older = has_more_older;
         if replace {
+            let mut days = days;
+            // Keep a draft in date order, with the new local day at the top.
+            if let Some(name) = draft
+                && let Some(entry) = self.journal_days.iter().find(|d| d.page.name == name)
+                && let Err(index) =
+                    days.binary_search_by(|d| entry.page.journal_day.cmp(&d.page.journal_day))
+                && index > 0
+            {
+                days.insert(index, entry.clone());
+            }
             self.journal_days = days;
         } else {
             for bundle in days {
@@ -326,6 +337,14 @@ impl AppState {
             self.journal_days
                 .sort_by(|a, b| b.page.journal_day.cmp(&a.page.journal_day));
         }
+    }
+
+    /// The journal stream always starts with today's page, including an empty one.
+    #[observe]
+    pub fn journal_today(&self) -> Option<i32> {
+        self.journal_days
+            .first()
+            .and_then(|day| day.page.journal_day)
     }
 
     pub fn oldest_journal_day(&self) -> Option<i32> {

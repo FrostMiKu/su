@@ -200,17 +200,11 @@ fn handle_cmd(
     match cmd {
         CoreCmd::LoadJournalStream { limit_days } => {
             state.clear_visit();
-            match storage.load_journal_stream(limit_days) {
-                Ok((days, has_more_older)) => {
-                    state.record_stream_replace(limit_days, &days);
-                    let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
-                        days,
-                        has_more_older,
-                        replace: true,
-                    });
-                }
-                Err(e) => send_err(event_tx, e),
-            }
+            emit_journal_window(storage, state, event_tx, limit_days);
+        }
+        CoreCmd::RefreshJournalDate => {
+            emit_journal_refresh(storage, state, event_tx);
+            emit_sidebar(storage, today_journal_day(), event_tx);
         }
         CoreCmd::LoadMoreOlderDays {
             before_day,
@@ -592,14 +586,33 @@ fn emit_journal_refresh(
     state: &mut WorkerState,
     event_tx: &Sender<CoreEvent>,
 ) {
-    let limit = state.loaded_journal_limit;
-    if let Ok((days, has_more_older)) = storage.load_journal_stream(limit) {
-        state.loaded_journal_days = days.iter().filter_map(|d| d.page.journal_day).collect();
-        let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
-            days,
-            has_more_older,
-            replace: true,
-        });
+    // A new day can arrive on focus or on save. Make room for it without
+    // dropping the oldest loaded entry in a full journal window.
+    let mut limit = state.loaded_journal_limit;
+    if let Some(&last) = state.loaded_journal_days.last()
+        && last < today_journal_day()
+    {
+        limit = limit.max(state.loaded_journal_days.len() + 1);
+    }
+    emit_journal_window(storage, state, event_tx, limit);
+}
+
+fn emit_journal_window(
+    storage: &mut SuStorage,
+    state: &mut WorkerState,
+    event_tx: &Sender<CoreEvent>,
+    limit_days: usize,
+) {
+    match storage.load_journal_stream(limit_days) {
+        Ok((days, has_more_older)) => {
+            state.record_stream_replace(limit_days, &days);
+            let _ = event_tx.send(CoreEvent::JournalStreamLoaded {
+                days,
+                has_more_older,
+                replace: true,
+            });
+        }
+        Err(e) => send_err(event_tx, e),
     }
 }
 
@@ -635,4 +648,49 @@ fn send_err(event_tx: &Sender<CoreEvent>, err: impl std::fmt::Display) {
     let _ = event_tx.send(CoreEvent::Error {
         message: err.to_string(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{format_journal_day, shift_journal_day};
+
+    #[test]
+    fn refreshing_the_date_keeps_the_oldest_loaded_journal_and_the_page_visit() {
+        let today = today_journal_day();
+        let yesterday = shift_journal_day(today, -1);
+        let oldest = shift_journal_day(today, -2);
+        let mut storage = SuStorage::open_in_memory().unwrap();
+        for day in [yesterday, oldest] {
+            storage
+                .create_block(&format_journal_day(day), "日记")
+                .unwrap();
+        }
+        let mut state = WorkerState::new();
+        let (previous, _) = storage.load_more_older_days(today, 2).unwrap();
+        state.record_stream_replace(2, &previous);
+        state.retain_blocks("读书".into(), [12]);
+        let (send, events) = unbounded();
+        handle_cmd(&mut storage, &mut state, CoreCmd::RefreshJournalDate, &send);
+
+        let CoreEvent::JournalStreamLoaded {
+            days,
+            has_more_older,
+            ..
+        } = events.try_recv().unwrap()
+        else {
+            panic!("expected a journal refresh");
+        };
+        let dates: Vec<_> = days.iter().filter_map(|day| day.page.journal_day).collect();
+        assert_eq!(dates, [today, yesterday, oldest]);
+        assert!(!has_more_older);
+        assert!(
+            matches!(events.try_recv(), Ok(CoreEvent::SidebarDataLoaded { focus_day, .. }) if focus_day == today)
+        );
+        assert!(
+            state
+                .retained_for("读书")
+                .is_some_and(|ids| ids.contains(&12))
+        );
+    }
 }
