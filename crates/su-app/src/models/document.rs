@@ -26,6 +26,9 @@ pub struct Document {
     pub key: DocumentKey,
     pub buffer: TextDocument,
     pub selection: EditorCursor,
+    /// Explicit selection opens the toolbar. Undo may also restore a range
+    /// while the user is typing, without starting a new selection gesture.
+    pub show_selection_bar: bool,
     pub syntax: MarkdownDocument,
     pub generation: u64,
     /// The continuation row becomes part of the document with the first committed text.
@@ -48,6 +51,7 @@ impl Document {
             key,
             buffer,
             selection: EditorCursor::default(),
+            show_selection_bar: false,
             syntax: MarkdownDocument::parse(&source),
             generation: 1,
             appending: false,
@@ -124,10 +128,12 @@ impl Document {
         self.buffer.seal_history();
         self.appending = false;
         self.selection = selection;
+        self.show_selection_bar = !selection.is_empty();
         self.touch();
     }
 
     pub fn touch(&mut self) {
+        self.show_selection_bar &= !self.selection.is_empty();
         self.generation = self.generation.wrapping_add(1);
         self.reveal = true;
     }

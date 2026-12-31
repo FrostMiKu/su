@@ -1,8 +1,10 @@
 mod document;
+mod markup;
 
 pub use document::{
     BLOCK_BREAK, FencedCode, LineMarker, MarkdownDocument, MarkdownLine, RenderedText, page_source,
 };
+pub use markup::{InlineKind, InlineMarkup};
 mod mentions;
 mod syntax;
 
@@ -14,10 +16,10 @@ use crate::model::InlineSpan;
 pub use mentions::{
     find_unlinked_occurrences, find_unlinked_occurrences_multi, is_unlinked_range, make_snippet,
 };
-use syntax::{is_valid_hashtag_left_boundary, parse_hashtag_at, parse_wikilink_at};
+use syntax::{parse_hashtag_at, parse_wikilink_at};
 pub use syntax::{
-    format_hashtag_or_wikilink, is_valid_hashtag_name, is_valid_tag_char,
-    is_valid_wikilink_display, is_valid_wikilink_target,
+    format_hashtag_or_wikilink, is_valid_hashtag_left_boundary, is_valid_hashtag_name,
+    is_valid_tag_char, is_valid_wikilink_display, is_valid_wikilink_target,
 };
 
 /// Single source of truth for Markdown extensions across link scanning, mention discovery,

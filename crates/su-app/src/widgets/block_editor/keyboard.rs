@@ -1,5 +1,5 @@
 use super::{
-    PageEditor, code_block,
+    PageEditor, code_block, format,
     layout::Layout,
     markdown_edit::{EnterAction, resolve_enter, resolve_tab},
 };
@@ -282,6 +282,16 @@ pub fn key(
         return false;
     }
     if primary {
+        if let Some(tool) = format::TOOLS.iter().find(|tool| {
+            tool.shortcut
+                .is_some_and(|(key, shift, _)| k == key && mods.shift == shift)
+        }) {
+            let applied = format::apply(&mut e.session.borrow_mut(), tool.kind);
+            if applied {
+                e.suggest.close();
+            }
+            return applied;
+        }
         match k {
             Enter if !mods.shift => {
                 let exited = code_block::exit(&mut e.session.borrow_mut());
@@ -349,6 +359,12 @@ pub fn key(
             }
             _ => {}
         }
+    }
+    if k == Escape
+        && let Some(bar) = e.editor.selection_bar()
+    {
+        e.editor.dismiss_selection_bar(bar);
+        return true;
     }
     let mut doc = e.session.borrow_mut();
     doc.suppressed = None;

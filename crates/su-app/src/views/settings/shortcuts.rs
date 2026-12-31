@@ -6,12 +6,17 @@ use crate::views::styles::{
     KBD_BADGE, SETTINGS_CARD, exit_code_shortcut_label, search_shortcut_label,
     settings_shortcut_label, sidebar_shortcut_label,
 };
+use crate::widgets::block_editor::format::TOOLS;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 /// Keyboard Shortcuts reference tab:
 /// Clean grouped reference of active global navigation and block-editing shortcuts.
 #[compose]
 pub fn shortcuts_settings_tab() -> Entity {
+    let formats: Vec<_> = TOOLS
+        .iter()
+        .filter_map(|t| Some((t.label, t.shortcut?.2)))
+        .collect();
     ui! {
         Column (width: Dimension::FULL, gap: 16, padding: (0, 6), shrink: 0) {
             Column (style: SETTINGS_CARD, gap: 10) {
@@ -76,6 +81,10 @@ pub fn shortcuts_settings_tab() -> Entity {
                 shortcut_row("段内换行", "Shift+Enter")
                 shortcut_row("上下移动光标", "↑ / ↓")
                 shortcut_row("扩展选区", "Shift+方向键")
+                walk formats with item {
+                    shortcut_row(item.0, item.1)
+                }
+                shortcut_row("收起浮动工具条并保留选区", "Esc")
                 shortcut_row("列表与代码缩进，或切换表格单元格", "Tab / Shift+Tab")
                 shortcut_row("撤销与重做页面编辑", if cfg!(target_os = "macos") { "Cmd+Z / Cmd+Shift+Z" } else { "Ctrl+Z / Ctrl+Shift+Z" })
             }

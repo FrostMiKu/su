@@ -22,7 +22,7 @@ use crate::window::{TOOLBAR_HEIGHT, ToolbarControl};
 #[derive(Clone, Copy)]
 pub struct DocumentScroll(pub usize);
 
-const ICON_BTN: StylePreset<Button> = style!(
+pub(super) const ICON_BTN: StylePreset<Button> = style!(
     frame: 30,
     shrink: 0,
     padding: 0,

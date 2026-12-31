@@ -2,6 +2,7 @@ mod clipboard;
 mod code_block;
 pub(crate) mod commands;
 mod drag;
+pub(crate) mod format;
 mod handle;
 mod highlight;
 mod input;

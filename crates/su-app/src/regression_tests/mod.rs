@@ -8,6 +8,7 @@ mod graph;
 mod highlighting;
 mod markdown_blocks;
 mod rework;
+mod selection;
 mod sidebar_and_settings;
 mod slash_commands;
 mod split_and_save;

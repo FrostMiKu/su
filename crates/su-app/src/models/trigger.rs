@@ -1,5 +1,7 @@
 use su_core::model::SuggestMode;
-use su_core::parser::{is_valid_tag_char, is_valid_wikilink_target};
+use su_core::parser::{
+    is_valid_hashtag_left_boundary, is_valid_tag_char, is_valid_wikilink_target,
+};
 
 /// Canonical marker inserted by completions and the command menu.
 pub fn completion_marker(mode: SuggestMode) -> &'static str {
@@ -46,14 +48,7 @@ pub fn detect_trigger(text: &str, cursor_byte: usize) -> Option<(SuggestMode, us
 
     if let Some((rel_pos, trig_len)) = last_marker(line, SuggestMode::Hashtag) {
         let abs_pos = line_start + rel_pos;
-        let left_ok = if abs_pos == 0 {
-            true
-        } else {
-            text[..abs_pos]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '#' && c != '\\')
-        };
+        let left_ok = is_valid_hashtag_left_boundary(text, abs_pos);
         let after = &line[rel_pos + trig_len..];
         let body_ok = after.chars().all(is_valid_tag_char);
         if left_ok && body_ok {

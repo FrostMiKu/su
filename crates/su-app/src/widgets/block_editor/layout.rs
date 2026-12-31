@@ -46,6 +46,7 @@ pub struct Layout {
     pub height: Fixed,
     pub origin: Point,
     pub caret: Option<Rect>,
+    pub selection_bounds: Option<Rect>,
     pub generation: u64,
     pub focused: bool,
     pub blink: bool,
@@ -64,6 +65,7 @@ impl Default for Layout {
             height: Fixed::ZERO,
             origin: Point::ZERO,
             caret: None,
+            selection_bounds: None,
             generation: 0,
             focused: false,
             blink: true,
@@ -77,6 +79,40 @@ impl Default for Layout {
 }
 
 impl Cell {
+    /// One rectangle per visual line, relative to the editor's text origin.
+    /// Both the painted highlight and the floating toolbar use these glyphs.
+    pub fn selection_rects(&self, range: &Range<usize>, top: Fixed, mut emit: impl FnMut(Rect)) {
+        let mut active: Option<Rect> = None;
+        let h = self.layout.line_height;
+        for slot in &self.layout.caret_slots {
+            let Some(pos) = self.positions.get(slot.visible_char_idx) else {
+                continue;
+            };
+            if pos.start >= range.end || pos.end <= range.start {
+                continue;
+            }
+            let y = top + h * slot.line_idx;
+            if let Some(prev) = active.as_mut()
+                && prev.y == y
+            {
+                prev.w = self.x + slot.x_end - prev.x;
+            } else {
+                if let Some(prev) = active {
+                    emit(prev);
+                }
+                active = Some(Rect::new(
+                    self.x + slot.x_start,
+                    y,
+                    slot.x_end - slot.x_start,
+                    h,
+                ));
+            }
+        }
+        if let Some(area) = active {
+            emit(area);
+        }
+    }
+
     fn hit(&self, x: Fixed, y: Fixed, interactive: bool) -> Hit {
         let x = x - self.x;
         let l = &self.layout;
@@ -433,6 +469,25 @@ impl Layout {
         }
         self.height = y;
         self.caret = focused.then(|| self.position(current, cursor));
+        self.selection_bounds = None;
+        if focused && !doc.selection.is_empty() && doc.drag_line.is_none() && doc.preedit.is_none()
+        {
+            let range = doc.selection.range();
+            let first = self
+                .rows
+                .partition_point(|r| r.spec.source.end <= range.start);
+            for row in self.rows[first..]
+                .iter()
+                .take_while(|r| r.spec.source.start < range.end)
+            {
+                for cell in &row.cells {
+                    cell.selection_rects(&range, row.y + Fixed::from_int(2), |area| {
+                        self.selection_bounds =
+                            Some(self.selection_bounds.map_or(area, |b| b.union(&area)));
+                    });
+                }
+            }
+        }
         true
     }
 

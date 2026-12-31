@@ -83,17 +83,14 @@ pub(super) fn parse_wikilink_at(
 }
 
 /// Validate the character immediately preceding `#` in the full document.
-pub(super) fn is_valid_hashtag_left_boundary(full_content: &str, abs_hash_pos: usize) -> bool {
+pub fn is_valid_hashtag_left_boundary(full_content: &str, abs_hash_pos: usize) -> bool {
     if abs_hash_pos == 0 {
         return true;
     }
     let Some(prev_char) = full_content[..abs_hash_pos].chars().next_back() else {
         return true;
     };
-    if prev_char.is_ascii_alphanumeric() || prev_char == '#' || prev_char == '\\' {
-        return false;
-    }
-    true
+    !(prev_char.is_ascii_alphanumeric() || matches!(prev_char, '#' | '\\'))
 }
 
 /// Parse `#tag` or `#parent/child` starting at `start_in_slice` (where byte is `#`).

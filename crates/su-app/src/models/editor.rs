@@ -5,6 +5,14 @@ use su_core::model::{Block, CoreCmd};
 
 pub const AUTOSAVE_DEBOUNCE_MS: u32 = 400;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SelectionBar {
+    pub node: Entity,
+    pub generation: u64,
+    pub bounds: Rect,
+    pub viewport: Rect,
+}
+
 #[model]
 #[derive(Default)]
 pub struct ActiveEditor {
@@ -14,6 +22,8 @@ pub struct ActiveEditor {
     sequence: std::cell::Cell<u64>,
     #[observe]
     pub focused_editor_entity: Option<Entity>,
+    #[observe]
+    pub selection_bar: Option<SelectionBar>,
     #[observe]
     pub block_menu_target: Option<(usize, DocumentKey)>,
     pub block_menu_anchor: Option<Entity>,
@@ -76,6 +86,7 @@ impl ActiveEditor {
     }
 
     pub fn focus(&mut self, node: Entity, doc: Session, target_page: Option<String>) {
+        self.selection_bar = None;
         self.excerpt_target = target_page.filter(|_| doc.borrow().key.excerpt.is_some());
         self.focused_editor_entity = Some(node);
         self.active = Some(doc);
@@ -93,12 +104,14 @@ impl ActiveEditor {
     }
 
     pub fn exit_inline_edit(&mut self) {
+        self.selection_bar = None;
         self.excerpt_target = None;
         if let Some(doc) = self.active.take() {
             let mut doc = doc.borrow_mut();
             doc.appending = false;
             doc.preedit = None;
             doc.drag_line = None;
+            doc.show_selection_bar = false;
             doc.buffer.seal_history();
         }
         self.focused_editor_entity = None;
@@ -132,6 +145,23 @@ impl ActiveEditor {
             .map(|d| d.borrow().text())
             .unwrap_or_default()
     }
+
+    pub fn set_selection_bar(&mut self, bar: Option<SelectionBar>) {
+        self.selection_bar = bar;
+    }
+
+    pub fn dismiss_selection_bar(&mut self, bar: SelectionBar) {
+        if self.selection_bar == Some(bar) {
+            if let Some(session) = &self.active {
+                let mut doc = session.borrow_mut();
+                if doc.generation == bar.generation {
+                    doc.show_selection_bar = false;
+                }
+            }
+            self.selection_bar = None;
+        }
+    }
+
     pub fn cursor_byte(&self) -> usize {
         self.active
             .as_ref()

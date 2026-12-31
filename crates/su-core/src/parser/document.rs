@@ -1,4 +1,4 @@
-use super::{MARKDOWN_OPTIONS, parse_inline_spans};
+use super::{InlineKind, InlineMarkup, MARKDOWN_OPTIONS, parse_inline_spans};
 use crate::model::{Block, InlineSpan, InlineStyle, LinkStyle, RichSpan};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -20,7 +20,8 @@ pub struct MarkdownDocument {
     pub blocks: Vec<Range<usize>>,
     pub lines: Vec<MarkdownLine>,
     fences: Vec<FencedCode>,
-    inline_code: Vec<Range<usize>>,
+    /// Inline constructs in source order, outermost first at equal offsets.
+    pub markup: Vec<InlineMarkup>,
 }
 
 #[derive(Debug)]
@@ -115,8 +116,7 @@ impl RenderedText {
         match link.style {
             LinkStyle::WikiLink => {
                 let display = link.display_text.as_ref().unwrap_or(&link.target);
-                let at = raw[range.clone()].rfind(display).unwrap_or(2) + range.start;
-                self.locate(display, at..at + display.len());
+                self.locate(display, link.display_range(raw));
                 self.spans.push(RichSpan::WikiLink {
                     target: link.target.clone(),
                     display: display.clone(),
@@ -176,7 +176,7 @@ impl MarkdownDocument {
         let links = parse_inline_spans(source);
         let mut blocks: Vec<Range<usize>> = Vec::new();
         let mut fences = Vec::new();
-        let mut inline_code = Vec::new();
+        let mut markup = Vec::new();
         let mut depth = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
         let mut style = InlineStyle::default();
@@ -196,8 +196,8 @@ impl MarkdownDocument {
                 }
             }
             let code = matches!(event, Event::Code(_));
-            if code {
-                inline_code.push(range.clone());
+            if let Some(mark) = InlineMarkup::markdown(&event, source, &range) {
+                markup.push(mark);
             }
             match event {
                 Event::Start(tag) => {
@@ -377,19 +377,30 @@ impl MarkdownDocument {
             }
             gap_start = block.end;
         }
+        if !links.is_empty() {
+            markup.extend(
+                links
+                    .iter()
+                    .map(|link| InlineMarkup::reference(link, source)),
+            );
+            markup.sort_by_key(|mark| mark.source.start);
+        }
         Self {
             blocks,
             lines,
             fences,
-            inline_code,
+            markup,
         }
     }
 
     pub fn is_inline_code(&self, byte: usize) -> bool {
-        let index = self.inline_code.partition_point(|span| span.end <= byte);
-        self.inline_code
-            .get(index)
-            .is_some_and(|span| span.contains(&byte))
+        // Inline code is opaque, so no other mark can start inside it.
+        let end = self
+            .markup
+            .partition_point(|mark| mark.source.start <= byte);
+        self.markup[..end]
+            .last()
+            .is_some_and(|mark| mark.kind == InlineKind::Code && mark.source.contains(&byte))
     }
 
     pub fn code_body(&self, fence: &FencedCode) -> &[MarkdownLine] {

@@ -4,6 +4,7 @@ pub mod overlays;
 pub mod page;
 pub mod rich_text;
 pub mod search;
+mod selection;
 pub mod settings;
 pub mod sidebar;
 pub mod styles;
@@ -26,6 +27,7 @@ use crate::views::overlays::{
 };
 use crate::views::page::{page_detail_view, page_management_modal, subpage_creator_modal};
 use crate::views::search::{all_pages_page, search_page};
+use selection::selection_toolbar;
 use crate::views::settings::{font_picker_popover, settings_page};
 use crate::views::sidebar::sidebar_panel;
 use crate::widgets::block_editor::{block_action_menu_popover, block_preview};
@@ -152,6 +154,9 @@ pub fn app_shell(
 
             walk ${ state.toolbar_menu().into_iter().collect::<Vec<_>>() } with popup by (popup.0, popup.1.id, popup.1.generation) {
                 toolbar_panel(popup.0, popup.1, state.clone())
+            }
+            walk ${ editor.selection_bar().into_iter().collect::<Vec<_>>() } with bar by bar {
+                selection_toolbar(bar, editor.clone())
             }
             walk ${
                 let menu = suggest.menu();

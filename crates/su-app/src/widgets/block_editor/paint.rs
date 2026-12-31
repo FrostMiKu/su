@@ -1,5 +1,5 @@
 use super::{PageEditor, clipboard, drag::BlockPreview, input, keyboard, layout::Row};
-use crate::models::Document;
+use crate::models::{Document, SelectionBar};
 use crate::theme::tokens;
 use crate::views::rich_text::draw_layout;
 use mirui::ecs::MonoClock;
@@ -86,11 +86,13 @@ pub fn sync_editors(
         if !focused {
             continue;
         }
-        let Some(mut pos) = layout.caret else {
+        let Some(local_caret) = layout.caret else {
             continue;
         };
+        let mut pos = local_caret;
         pos.x += rect.x;
         pos.y += rect.y;
+        let mut viewport = rect;
         let mut parent = node;
         while let Some(p) = parents.get(parent) {
             parent = p.0;
@@ -110,9 +112,33 @@ pub fn sync_editors(
                     }
                     doc.reveal = false;
                 }
+                if let Some(bounds) = rects.get(parent) {
+                    viewport = bounds.0;
+                }
                 pos.x -= scroll.x;
                 pos.y -= scroll.y;
             }
+        }
+        let bar = layout
+            .selection_bounds
+            .filter(|_| {
+                doc.show_selection_bar
+                    && editor.editor.focused_editor_entity() == Some(node)
+                    && editor.editor.block_menu_target().is_none()
+                    && !editor.suggest.open()
+            })
+            .and_then(|mut bounds| {
+                bounds.x += pos.x - local_caret.x;
+                bounds.y += pos.y - local_caret.y;
+                Some(SelectionBar {
+                    node,
+                    generation: doc.generation,
+                    bounds: bounds.intersect(&viewport)?,
+                    viewport,
+                })
+            });
+        if editor.editor.selection_bar() != bar {
+            editor.editor.set_selection_bar(bar);
         }
         if caret.rect != Some(pos) {
             caret.rect = Some(pos);
@@ -421,7 +447,6 @@ pub(super) fn paint_row(
             continue;
         }
         let h = text.line_height;
-        let mut active: Option<Rect> = None;
         let mut draw = |area| {
             fill(
                 paint,
@@ -432,39 +457,14 @@ pub(super) fn paint_row(
                 0,
             )
         };
-        for slot in &text.caret_slots {
-            let Some(pos) = cell.positions.get(slot.visible_char_idx) else {
-                continue;
-            };
-            if pos.start >= range.end || pos.end <= range.start {
-                continue;
+        cell.selection_rects(&range, top, |mut area| {
+            area.x += rect.x;
+            if composing {
+                area.y += area.h - Fixed::ONE;
+                area.h = Fixed::ONE;
             }
-            let sy = top
-                + h * slot.line_idx
-                + if composing {
-                    h - Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
-            if let Some(prev) = active.as_mut()
-                && prev.y == sy
-            {
-                prev.w = x + slot.x_end - prev.x;
-            } else {
-                if let Some(prev) = active {
-                    draw(prev);
-                }
-                active = Some(Rect::new(
-                    x + slot.x_start,
-                    sy,
-                    slot.x_end - slot.x_start,
-                    if composing { Fixed::ONE } else { h },
-                ));
-            }
-        }
-        if let Some(area) = active {
             draw(area);
-        }
+        });
         if range.end > spec.source.end && !composing && spec.cells.is_empty() {
             let end = cell.caret(spec.source.end);
             draw(Rect::new(

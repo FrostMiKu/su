@@ -149,6 +149,10 @@ fn icon_positions(h: &HeadlessHarness, icon: Lucide) -> Vec<Point> {
 fn copy_button_sends_only_the_chosen_code_to_mirui_and_preserves_the_selection() {
     let source = "~~~js\nfirst\n~~~\n\n```rust\n  let a = 1;\n\n\t// 中文 [[字面量]]\n```\n\n正文";
     let mut h = HeadlessHarness::editing(source, source.len());
+    h.app.render().unwrap();
+    let icons = icon_positions(&h, Lucide::Copy);
+    assert_eq!(icons.len(), 2);
+    let second = icons[1];
     h.key(
         ArrowLeft,
         KeyModifiers {
@@ -159,9 +163,6 @@ fn copy_button_sends_only_the_chosen_code_to_mirui_and_preserves_the_selection()
     let node = h.app.focused();
     let doc = h.editor.active().unwrap();
     h.app.render().unwrap();
-    let icons = icon_positions(&h, Lucide::Copy);
-    assert_eq!(icons.len(), 2);
-    let second = icons[1];
     snapshot(&mut h, "languages");
     mouse_click(&mut h.app, second.x, second.y);
     h.app.try_step().unwrap();

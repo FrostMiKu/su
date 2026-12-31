@@ -8,6 +8,9 @@ use mirui::types::Transform;
 /// Authentic Lucide (24x24 viewBox, round cap/join) stroke icon set for Su.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lucide {
+    Bold,
+    Italic,
+    Strikethrough,
     SquareCheck,
     Heading1,
     Heading2,
@@ -61,6 +64,44 @@ impl Lucide {
     /// Return a lazily-built, zero-allocation static `Path` in Lucide's 24x24 coordinate space.
     pub fn path(self) -> &'static Path {
         match self {
+            Self::Bold => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    p.move_to(pt(6., 4.))
+                        .line_to(pt(13., 4.))
+                        .cubic_to(pt(18.5, 4.), pt(18.5, 12.), pt(13., 12.))
+                        .line_to(pt(6., 12.))
+                        .line_to(pt(14., 12.))
+                        .cubic_to(pt(20., 12.), pt(20., 20.), pt(14., 20.))
+                        .line_to(pt(6., 20.))
+                        .line_to(pt(6., 4.));
+                    p
+                })
+            }
+            Self::Italic => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    line(&mut p, 19., 4., 10., 4.);
+                    line(&mut p, 14., 20., 5., 20.);
+                    line(&mut p, 15., 4., 9., 20.);
+                    p
+                })
+            }
+            Self::Strikethrough => {
+                static P: OnceLock<Path> = OnceLock::new();
+                P.get_or_init(|| {
+                    let mut p = Path::new();
+                    p.move_to(pt(17., 5.))
+                        .cubic_to(pt(14., 2.), pt(6., 2.), pt(6., 7.))
+                        .cubic_to(pt(6., 9.), pt(8., 10.5), pt(12., 12.))
+                        .cubic_to(pt(16., 13.5), pt(18., 15.), pt(18., 17.))
+                        .cubic_to(pt(18., 22.), pt(9., 22.), pt(6., 19.));
+                    line(&mut p, 3., 12., 21., 12.);
+                    p
+                })
+            }
             Self::SquareCheck => {
                 static P: OnceLock<Path> = OnceLock::new();
                 P.get_or_init(|| {
