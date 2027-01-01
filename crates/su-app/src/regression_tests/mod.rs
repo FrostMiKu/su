@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use mirui::app::plugins::{KeyboardFocusPlugin, KeymapTriggered};
 use mirui::input::event::contract::Event;
-use mirui::input::event::input::{PointerButton, PointerKind, TextCommitted};
+use mirui::input::event::input::{KeyModifiers, PointerButton, PointerKind, TextCommitted};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
@@ -173,6 +173,7 @@ impl HeadlessHarness {
 
         let surface = surface::TestSurface {
             pixels: surface,
+            text_input: None,
             clipboard: None,
             clipboard_available: true,
             chrome_insets: WindowChromeInsets::ZERO,
@@ -278,7 +279,7 @@ impl HeadlessHarness {
         h
     }
 
-    fn key(&mut self, key: PhysicalKey, mods: mirui::input::event::input::KeyModifiers) {
+    fn queue_key(&mut self, key: PhysicalKey, mods: KeyModifiers) {
         self.app.send_input(InputEvent::Key {
             code: match key {
                 PhysicalKey::Enter | PhysicalKey::NumpadEnter => mirui::input::event::input::KEY_RETURN,
@@ -291,6 +292,18 @@ impl HeadlessHarness {
             modifiers: Some(mods),
             repeat: Some(false),
         });
+    }
+
+    fn key(&mut self, key: PhysicalKey, mods: KeyModifiers) {
+        self.queue_key(key, mods);
+        self.app.try_step().unwrap();
+    }
+
+    // A desktop key press can deliver both events in a single batch.
+    fn key_with_text(&mut self, key: PhysicalKey, mods: KeyModifiers, text: &'static str) {
+        let session = self.app.backend.text_input.expect("focused text input");
+        self.queue_key(key, mods);
+        self.app.send_input(session.commit(text));
         self.app.try_step().unwrap();
     }
 

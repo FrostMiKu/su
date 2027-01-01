@@ -15,11 +15,6 @@ pub fn committed(node: entity!(), ev: event!(TextCommitted), editors: query!(Pag
     };
     let mut doc = editor.session.borrow_mut();
     let text = ev.text();
-    if let Some(ch) = doc.suppressed.take()
-        && text.eq_ignore_ascii_case(&ch.to_string())
-    {
-        return true;
-    }
     if !text.is_empty() && text != "\r" && !code_block::complete_marker(&mut doc, text) {
         let typed = SlashInput::from_commit(&doc, text);
         doc.insert(text, TextEditKind::Insert);

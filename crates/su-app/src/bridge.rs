@@ -176,9 +176,7 @@ pub fn bridge_tick(
     }
 
     if let Some(doc) = editor.active() {
-        // Desktop backends can send a text commit alongside a shortcut in this input batch.
         let mut doc = doc.borrow_mut();
-        doc.suppressed = None;
         if doc.suggestion_pending {
             update_suggestions(bus, suggest, &mut doc, None);
         }

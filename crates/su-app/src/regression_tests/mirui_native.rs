@@ -435,14 +435,15 @@ fn single_line_text_input_uses_native_editing_and_clipboard_shortcuts() {
     assert_eq!(query(&h), "笔记");
 
     // Native Undo / Redo via TextEditing.
-    h.key(PhysicalKey::KeyZ, KeyModifiers::PRIMARY);
+    h.key_with_text(PhysicalKey::KeyZ, KeyModifiers::PRIMARY, "z");
     assert_eq!(query(&h), "");
-    h.key(
+    h.key_with_text(
         PhysicalKey::KeyZ,
         KeyModifiers {
             shift: true,
             ..KeyModifiers::PRIMARY
         },
+        "Z",
     );
     assert_eq!(query(&h), "笔记");
 

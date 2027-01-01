@@ -6,6 +6,7 @@ use super::{
 use crate::bridge::{accept_suggest_candidate, update_suggestions};
 use crate::dates;
 use crate::models::Document;
+use crate::widgets::shortcut_input::is_shortcut;
 use mirui::input::event::input::{
     KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
     KEY_TAB, KeyModifiers,
@@ -262,7 +263,6 @@ pub fn key(
         return false;
     }
     let mods = ev.modifiers.unwrap_or_default();
-    let primary = (mods.meta || mods.control) && !mods.alt;
     let physical = match ev.code {
         KEY_RETURN => Some(Enter),
         KEY_TAB => Some(Tab),
@@ -281,7 +281,7 @@ pub fn key(
     if e.session.borrow().preedit.is_some() {
         return false;
     }
-    if primary {
+    if is_shortcut(mods) {
         if let Some(tool) = format::TOOLS.iter().find(|tool| {
             tool.shortcut
                 .is_some_and(|(key, shift, _)| k == key && mods.shift == shift)
@@ -305,9 +305,7 @@ pub fn key(
             KeyX => commands.clipboard().cut(node),
             KeyV => commands.clipboard().paste(node),
             KeyZ | KeyY => {
-                let mut doc = e.session.borrow_mut();
-                doc.history(mods.shift || k == KeyY);
-                doc.suppressed = Some(if k == KeyY { 'y' } else { 'z' });
+                e.session.borrow_mut().history(mods.shift || k == KeyY);
                 e.suggest.close();
             }
             _ => {
@@ -367,7 +365,6 @@ pub fn key(
         return true;
     }
     let mut doc = e.session.borrow_mut();
-    doc.suppressed = None;
     match k {
         Enter => newline(&mut doc, mods.shift),
         Tab if doc.appending => return false,

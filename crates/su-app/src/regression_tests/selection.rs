@@ -1,4 +1,5 @@
 mod hyperlinks;
+mod shortcuts;
 
 use super::{HeadlessHarness, PageEditor, click_tool, mouse_click, snapshot};
 use PhysicalKey::*;
@@ -205,7 +206,7 @@ fn selection_inside_code_copies_only_the_selected_text() {
     let mut h = HeadlessHarness::editing(source, 0);
     let start = source.find("value").unwrap();
     select(&mut h, start, start + 5);
-    h.key(KeyB, primary());
+    h.key_with_text(KeyB, primary(), "b");
     assert_eq!(h.editor.edit_draft_text(), source);
     click_tool(&mut h, "复制");
     render(&mut h);

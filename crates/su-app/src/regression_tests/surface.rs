@@ -10,10 +10,12 @@ use mirui::surface::{
 use mirui::ui::clipboard::{
     ClipboardData, ClipboardDispatch, ClipboardError, ClipboardRead, ClipboardWrite,
 };
+use mirui::ui::text_input::{TextInputSession, TextInputState};
 
 /// Accept real MIRUI clipboard requests in memory, leaving the desktop clipboard alone.
 pub struct TestSurface {
     pub pixels: FramebufSurface<TestFlushFn>,
+    pub text_input: Option<TextInputSession>,
     pub clipboard: Option<ClipboardData>,
     pub clipboard_available: bool,
     pub chrome_insets: WindowChromeInsets,
@@ -55,6 +57,10 @@ impl Surface for TestSurface {
 
     fn set_window_theme(&mut self, scheme: Option<ColorScheme>) {
         self.window_theme = Some(scheme);
+    }
+
+    fn set_text_input(&mut self, state: Option<TextInputState>) {
+        self.text_input = state.map(|state| state.session);
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), mirui::render::RenderError> {

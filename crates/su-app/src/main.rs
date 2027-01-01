@@ -36,6 +36,7 @@ use crate::widgets::block_editor::{block_preview_render, page_editor_render};
 use crate::widgets::lucide::lucide_icon_render;
 
 fn register_widgets<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    widgets::shortcut_input::register(app);
     app.with_widget(rich_paragraph_render::view());
     app.with_widget(lucide_icon_render::view());
     app.with_widget(page_editor_render::view());
