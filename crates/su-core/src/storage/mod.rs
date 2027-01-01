@@ -28,10 +28,10 @@ pub struct SuStorage {
 impl SuStorage {
     /// Open (or create) the SQLite database at `path` and initialize the unified Page/Block schema.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RefactorError> {
-        if let Some(parent) = path.as_ref().parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if let Some(parent) = path.as_ref().parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = fs::create_dir_all(parent);
         }
         Self::from_connection(Connection::open(path)?)
     }
@@ -380,21 +380,19 @@ impl SuStorage {
             }
         }
 
-        // 1. Unwrap incoming links in blocks belonging to other pages.
-        let incoming_blocks: Vec<(i64, String)> = {
-            let mut stmt = tx.prepare(
-                "SELECT DISTINCT b.id, b.content
-                 FROM blocks b
-                 INNER JOIN block_links l ON l.block_id = b.id
-                 WHERE l.target_page_id = ?1 AND b.page_id != ?1",
-            )?;
-            let rows = stmt
-                .query_map(params![page_id], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows
+        let load_blocks = |sql: &str| -> rusqlite::Result<Vec<(i64, String)>> {
+            tx.prepare(sql)?
+                .query_map([page_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
         };
+
+        // 1. Unwrap incoming links in blocks belonging to other pages.
+        let incoming_blocks = load_blocks(
+            "SELECT DISTINCT b.id, b.content
+             FROM blocks b
+             INNER JOIN block_links l ON l.block_id = b.id
+             WHERE l.target_page_id = ?1 AND b.page_id != ?1",
+        )?;
 
         let mut unwrapped_links = 0usize;
         for (block_id, old_content) in incoming_blocks {
@@ -415,15 +413,7 @@ impl SuStorage {
         }
 
         // 2. Delete all own blocks from FTS and collect linked targets for orphan cleanup.
-        let own_blocks: Vec<(i64, String)> = {
-            let mut stmt = tx.prepare("SELECT id, content FROM blocks WHERE page_id = ?1")?;
-            let rows = stmt
-                .query_map(params![page_id], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows
-        };
+        let own_blocks = load_blocks("SELECT id, content FROM blocks WHERE page_id = ?1")?;
         let mut linked_targets = Vec::new();
         for (block_id, content) in own_blocks {
             linked_targets.extend(fetch_linked_page_ids(&tx, block_id)?);

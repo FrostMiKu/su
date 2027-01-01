@@ -55,7 +55,7 @@ pub fn apply_patches(content: &str, mut patches: Vec<BytePatch>) -> Result<Strin
         return Ok(content.to_string());
     }
 
-    patches.sort_by(|a, b| b.start.cmp(&a.start));
+    patches.sort_by_key(|patch| std::cmp::Reverse(patch.start));
 
     let len = content.len();
     let mut prev_start = usize::MAX;

@@ -274,19 +274,16 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     });
     let mut got_suggest = false;
     for _ in 0..10 {
-        if let Ok(ev) = worker
+        if let Ok(CoreEvent::SuggestResult {
+            request_id, items, ..
+        }) = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
         {
-            if let CoreEvent::SuggestResult {
-                request_id, items, ..
-            } = ev
-            {
-                assert_eq!(request_id, 42);
-                assert!(!items.is_empty());
-                got_suggest = true;
-                break;
-            }
+            assert_eq!(request_id, 42);
+            assert!(!items.is_empty());
+            got_suggest = true;
+            break;
         }
     }
     assert!(got_suggest);
@@ -296,15 +293,13 @@ fn worker_async_channel_journal_stream_and_markdown_export() {
     });
     let mut exported = false;
     for _ in 0..10 {
-        if let Ok(ev) = worker
+        if let Ok(CoreEvent::ExportCompleted { file_count, .. }) = worker
             .event_rx
             .recv_timeout(std::time::Duration::from_secs(2))
         {
-            if let CoreEvent::ExportCompleted { file_count, .. } = ev {
-                assert_eq!(file_count, 1);
-                exported = true;
-                break;
-            }
+            assert_eq!(file_count, 1);
+            exported = true;
+            break;
         }
     }
     assert!(exported);

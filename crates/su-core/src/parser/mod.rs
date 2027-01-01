@@ -84,11 +84,11 @@ pub(crate) fn collect_scannable_text_runs(content: &str) -> Vec<Range<usize>> {
                 if &content[range.clone()] != text.as_ref() {
                     continue;
                 }
-                if let Some(last) = runs.last_mut() {
-                    if last.end == range.start {
-                        last.end = range.end;
-                        continue;
-                    }
+                if let Some(last) = runs.last_mut()
+                    && last.end == range.start
+                {
+                    last.end = range.end;
+                    continue;
                 }
                 runs.push(range);
             }
