@@ -890,7 +890,7 @@ fn sidebar_and_journal_distinguish_blank_pages_from_backlinks_and_saved_content(
         .map(|p| p.page_name)
         .collect();
     assert_eq!(recent, ["提醒", "计划"]);
-    assert_eq!(h.state.active_journal_page_count(), 1);
+    assert_eq!(h.state.journal_page_count(), 1);
 
     let start = chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
     for offset in 0..61 {
@@ -899,5 +899,5 @@ fn sidebar_and_journal_distinguish_blank_pages_from_backlinks_and_saved_content(
     }
     db.ensure_page("2021-01-01", true).unwrap();
     refresh(&db);
-    assert_eq!(h.state.active_journal_page_count(), 62);
+    assert_eq!(h.state.journal_page_count(), 63);
 }

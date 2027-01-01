@@ -1,3 +1,5 @@
+mod journal;
+
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -34,6 +36,7 @@ pub enum GraphStatus {
 pub struct AppState {
     #[observe]
     pub journal_days: Vec<JournalPageBundle>,
+    journal_reset: Option<(i32, u64)>,
     #[observe]
     pub has_more_older: bool,
 
@@ -106,7 +109,7 @@ pub struct AppState {
     #[observe]
     pub on_this_day_len: usize,
     #[observe]
-    pub active_journal_page_count: usize,
+    pub journal_page_count: usize,
     #[observe]
     pub pinned_pages: Vec<SidebarPageEntry>,
     #[observe]
@@ -177,6 +180,7 @@ impl Default for AppState {
 
         Self {
             journal_days: Vec::new(),
+            journal_reset: None,
             has_more_older: false,
             active_page: None,
             missing_page_name: None,
@@ -216,7 +220,7 @@ impl Default for AppState {
             focus_day: today_journal_day(),
             on_this_day: ModelList::new().into(),
             on_this_day_len: 0,
-            active_journal_page_count: 0,
+            journal_page_count: 0,
             pinned_pages: Vec::new(),
             recent_pages: Vec::new(),
             recent_refactors: Vec::new(),
@@ -311,31 +315,9 @@ impl AppState {
     ) {
         self.has_more_older = has_more_older;
         if replace {
-            let mut days = days;
-            // Keep a draft in date order, with the new local day at the top.
-            if let Some(name) = draft
-                && let Some(entry) = self.journal_days.iter().find(|d| d.page.name == name)
-                && let Err(index) =
-                    days.binary_search_by(|d| entry.page.journal_day.cmp(&d.page.journal_day))
-                && index > 0
-            {
-                days.insert(index, entry.clone());
-            }
-            self.journal_days = days;
+            self.replace_journal(days, draft);
         } else {
-            for bundle in days {
-                if let Some(existing) = self
-                    .journal_days
-                    .iter_mut()
-                    .find(|d| d.page.name == bundle.page.name)
-                {
-                    *existing = bundle;
-                } else {
-                    self.journal_days.push(bundle);
-                }
-            }
-            self.journal_days
-                .sort_by_key(|a| std::cmp::Reverse(a.page.journal_day));
+            self.append_journal(days);
         }
     }
 
@@ -345,6 +327,16 @@ impl AppState {
         self.journal_days
             .first()
             .and_then(|day| day.page.journal_day)
+    }
+
+    /// Deleting today replaces its editor even when the same date immediately reappears.
+    #[observe]
+    pub fn journal_keys(&self) -> Vec<(i32, u64)> {
+        self.journal_days
+            .iter()
+            .filter_map(|entry| entry.page.journal_day)
+            .map(|day| (day, self.journal_revision(day)))
+            .collect()
     }
 
     pub fn oldest_journal_day(&self) -> Option<i32> {
@@ -357,14 +349,13 @@ impl AppState {
             .any(|day| day.page.has_content || !day.backlinks.is_empty())
     }
 
-    pub fn journal_document(&self, page_id: i64) -> Option<(String, Option<i32>, String)> {
+    pub fn journal_document(&self, date: i32) -> Option<(String, String)> {
         let day = self
             .journal_days
             .iter()
-            .find(|day| day.page.id == page_id)?;
+            .find(|day| day.page.journal_day == Some(date))?;
         Some((
             day.page.name.clone(),
-            day.page.journal_day,
             su_core::parser::page_source(&day.blocks),
         ))
     }
@@ -372,7 +363,11 @@ impl AppState {
     /// Returns true when a canonical page with exact `name` exists in the loaded workspace index.
     pub fn has_canonical_page(&self, name: &str) -> bool {
         let target = name.trim();
-        if self.journal_days.iter().any(|d| d.page.name == target) {
+        if self
+            .journal_days
+            .iter()
+            .any(|d| d.page.id > 0 && d.page.name == target)
+        {
             return true;
         }
         self.page_index.iter().any(|page| page.name == target)
@@ -404,8 +399,7 @@ impl AppState {
 
     /// Apply an incoming `PageLoaded` payload strictly when it matches the authoritative
     /// `expected_page_name` derived from the active route; stale responses are ignored.
-    /// If the page has no stored record (e.g. an old name after rename without alias), clears
-    /// `active_page` and records `missing_page_name` instead of displaying a synthetic ID 0 page.
+    /// Today is editable from the journal heading even before its first save.
     pub fn apply_page_loaded(&mut self, view: PageViewData, expected_page_name: Option<&str>) {
         let Some(expected) = expected_page_name else {
             return;
@@ -413,7 +407,8 @@ impl AppState {
         if !self.view_matches_expected_page(&view, expected) {
             return;
         }
-        if !view.has_page_record() {
+        let has_record = view.has_page_record();
+        if !has_record && view.page.journal_day != Some(today_journal_day()) {
             self.active_page = None;
             self.page_settings_open = false;
             self.page_settings_tab = 0;
@@ -460,10 +455,12 @@ impl AppState {
             let _ = self.rename_input_doc.set_text(&view.page.name);
         }
         self.missing_page_name = None;
-        self.record_recent_entry(SidebarPageEntry {
-            page_name: view.page.name.clone(),
-            is_journal_day: view.page.journal_day.is_some(),
-        });
+        if has_record {
+            self.record_recent_entry(SidebarPageEntry {
+                page_name: view.page.name.clone(),
+                is_journal_day: view.page.journal_day.is_some(),
+            });
+        }
         self.active_page = Some(view);
     }
 
@@ -528,8 +525,17 @@ impl AppState {
         self.unlinked_mentions.clear();
     }
 
+    #[observe]
+    pub fn can_manage_active_page(&self) -> bool {
+        self.active_page
+            .as_ref()
+            .is_some_and(|view| view.page.id > 0 || view.page.journal_day.is_some())
+    }
+
     pub fn open_page_settings(&mut self) {
-        if let Some(view) = self.active_page.as_ref().filter(|v| v.page.id > 0) {
+        if self.can_manage_active_page()
+            && let Some(view) = &self.active_page
+        {
             let _ = self.rename_input_doc.set_text(&view.page.name);
             let _ = self.page_aliases_doc.set_text("");
             self.subpage_creator_open = false;
@@ -645,9 +651,9 @@ impl AppState {
             .collect();
         self.on_this_day_len = replace_model_list(&mut self.on_this_day, otd_models);
 
-        self.active_journal_page_count = all_pages
+        self.journal_page_count = all_pages
             .iter()
-            .filter(|page| page.journal_day.is_some() && page.has_content_or_backlinks())
+            .filter(|page| page.journal_day.is_some())
             .count();
 
         let day_models: Vec<PageRowItem> =
@@ -802,16 +808,13 @@ impl AppState {
 
     pub fn open_page_settings_for(&mut self, page_name: &str) {
         let trimmed = page_name.trim().to_string();
-        if let Some(view) = self
-            .active_page
-            .as_ref()
-            .filter(|v| v.page.name == trimmed && v.page.id > 0)
+        if self.can_manage_active_page()
+            && self
+                .active_page
+                .as_ref()
+                .is_some_and(|v| v.page.name == trimmed)
         {
-            let _ = self.rename_input_doc.set_text(&view.page.name);
-            let _ = self.page_aliases_doc.set_text("");
-            self.subpage_creator_open = false;
-            self.page_settings_tab = 0;
-            self.page_settings_open = true;
+            self.open_page_settings();
             self.pending_open_page_settings_for = None;
         } else {
             self.pending_open_page_settings_for = Some(trimmed);
@@ -871,6 +874,13 @@ impl AppState {
     pub fn on_page_deleted(&mut self, page_id: i64, page_name: &str) {
         self.page_context_menu = None;
         self.pending_danger = None;
+        if self
+            .journal_days
+            .first()
+            .is_some_and(|d| d.page.id == page_id)
+        {
+            self.reset_today();
+        }
         self.recent_pages.retain(|e| e.page_name != page_name);
         self.pinned_pages.retain(|e| e.page_name != page_name);
         if self
@@ -892,6 +902,7 @@ impl AppState {
     pub fn on_all_data_cleared(&mut self) {
         self.page_context_menu = None;
         self.pending_danger = None;
+        self.reset_today();
         self.pending_refactor = None;
         self.active_page = None;
         self.missing_page_name = None;

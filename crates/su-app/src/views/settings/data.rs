@@ -160,7 +160,7 @@ fn metric_tile(label: &'static str, state: model!(AppState), kind: MetricKind) -
                     match kind {
                         MetricKind::Pages => format!("{}", state.all_pages_len()),
                         MetricKind::Pinned => format!("{}", state.pinned_pages().len()),
-                        MetricKind::Days => format!("{}", state.active_journal_page_count()),
+                        MetricKind::Days => format!("{}", state.journal_page_count()),
                     }
                 },
                 font: FontToken::Mono,

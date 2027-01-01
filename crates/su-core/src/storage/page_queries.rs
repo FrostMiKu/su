@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use crate::model::{
-    Block, HeatmapDay, Page, PageViewData, SuggestItem, SuggestMode, UnlinkedMention,
+    Block, HeatmapDay, Page, PageTarget, PageViewData, SuggestItem, SuggestMode, UnlinkedMention,
     format_journal_day,
 };
 use crate::parser::{
@@ -578,7 +578,7 @@ impl SuStorage {
     /// Update a page's explicit metadata (pinned, aliases).
     pub fn update_page_meta(
         &mut self,
-        page_id: i64,
+        target: impl Into<PageTarget>,
         pinned: bool,
         aliases: &[String],
     ) -> Result<Page, RefactorError> {
@@ -586,6 +586,12 @@ impl SuStorage {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        let page_id = match target.into() {
+            PageTarget::Stored(id) => id,
+            PageTarget::Virtual(name) => {
+                super::resolve_or_create_page(&tx, &name, crate::model::now_millis(), true)?
+            }
+        };
         let page_name: String = tx
             .query_row(
                 "SELECT name FROM pages WHERE id = ?1",

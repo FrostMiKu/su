@@ -183,7 +183,29 @@ pub struct Page {
     pub backlink_count: usize,
 }
 
+/// Keep stored edits tied to the original record across renames. A virtual
+/// page acquires its ID in the transaction that saves the first edit.
+#[derive(Debug, Clone)]
+pub enum PageTarget {
+    Stored(i64),
+    Virtual(String),
+}
+
+impl From<i64> for PageTarget {
+    fn from(id: i64) -> Self {
+        Self::Stored(id)
+    }
+}
+
 impl Page {
+    pub fn target(&self) -> PageTarget {
+        if self.id > 0 {
+            PageTarget::Stored(self.id)
+        } else {
+            PageTarget::Virtual(self.name.clone())
+        }
+    }
+
     /// A virtual parent or an unopened date can have incoming links before its first edit.
     pub(crate) fn virtual_page(name: &str, backlink_count: usize) -> Self {
         Self {

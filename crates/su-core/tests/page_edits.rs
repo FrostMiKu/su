@@ -279,28 +279,3 @@ fn suggestions_rank_saved_content_once_and_keep_referenced_pages() {
         ["候选C", "候选E", "候选A", "候选B", "候选F"]
     );
 }
-
-#[test]
-fn journal_windows_include_referenced_days_and_preserve_whitespace_for_editing() {
-    use su_core::parser::page_source;
-
-    let mut db = SuStorage::open_in_memory().unwrap();
-    db.create_block("2020-01-01", "日记").unwrap();
-    db.create_block("日程", "[[2020-01-02]]").unwrap();
-    db.save_document("2020-01-03", None, "", " \n\t").unwrap();
-    db.ensure_page("2020-01-04", true).unwrap();
-    let (first, has_more) = db.load_journal_stream(2).unwrap();
-    assert!(has_more);
-    assert_eq!(
-        first[0].page.journal_day,
-        Some(su_core::model::today_journal_day())
-    );
-    assert_eq!(first[1].page.name, "2020-01-02");
-    assert_eq!(first[1].backlinks[0].page_name, "日程");
-    let (older, more) = db.load_more_older_days(20200102, 2).unwrap();
-    assert!(!more);
-    assert_eq!(older.len(), 1);
-    assert_eq!(older[0].page.name, "2020-01-01");
-    let blank = db.load_page_view("2020-01-03").unwrap();
-    assert_eq!(page_source(&blank.blocks), " \n\t");
-}

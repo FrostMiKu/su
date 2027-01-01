@@ -75,6 +75,7 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
 
     worker.send(CoreCmd::ClearAllData);
     let mut cleared = None;
+    let mut journal = None;
     let mut sidebar_pages = None;
     for _ in 0..10 {
         match worker
@@ -83,6 +84,7 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
             .unwrap()
         {
             CoreEvent::AllDataCleared { deleted_pages } => cleared = Some(deleted_pages),
+            CoreEvent::JournalStreamLoaded { days, .. } if cleared.is_some() => journal = Some(days),
             CoreEvent::SidebarDataLoaded { all_pages, .. } if cleared.is_some() => {
                 sidebar_pages = Some(all_pages);
                 break;
@@ -93,9 +95,11 @@ fn clear_all_data_wipes_demo_workspace_and_allows_clean_reuse() {
 
     assert!(cleared.expect("expected AllDataCleared event") > 0);
     let remaining = sidebar_pages.expect("expected sidebar refresh after clear");
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].journal_day, Some(today_journal_day()));
-    assert!(!remaining[0].has_content_or_backlinks());
+    assert!(remaining.is_empty());
+    let days = journal.expect("expected journal refresh after clear");
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].page.journal_day, Some(today_journal_day()));
+    assert_eq!(days[0].page.id, 0);
 
     // Fresh user note can be written cleanly after reset
     worker.send(CoreCmd::CreateBlock {

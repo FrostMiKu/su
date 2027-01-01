@@ -533,13 +533,15 @@ pub(super) fn toolbar_panel(
                     } {
                         menu_label(Lucide::Plus, "新建子页面", ColorToken::OnSurface)
                     }
-                    if ${ state.active_page().is_some_and(|d| d.page.id > 0) } {
+                    if ${ state.can_manage_active_page() } {
                         Button (style: MENU_ITEM, size: ButtonSize::Custom) on Tap {
                             state.set_toolbar_menu(None);
                             state.open_page_settings();
                         } {
                             menu_label(Lucide::Settings, "页面管理", ColorToken::OnSurface)
                         }
+                    }
+                    if ${ state.active_page().is_some_and(|d| d.page.id > 0) } {
                         Divider (color: tokens::HAIRLINE)
                         Button (style: MENU_ITEM, size: ButtonSize::Custom) on Tap {
                             state.set_toolbar_menu(None);

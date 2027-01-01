@@ -11,8 +11,8 @@ use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, HEADING_LABEL, PANEL_CARD, PRIMARY_BTN, SUBTLE_BTN};
 use crate::widgets::block_editor::page_editor;
 
-/// Main infinite-scrolling Journal stream: every day is a continuous block-editor Page
-/// keyed stably by `page_id` so clicking or editing one block never rebuilds sibling blocks.
+/// The date stays stable across the first save and distinguishes today's
+/// virtual page from a draft kept open across midnight.
 #[compose]
 pub fn journal_page(
     bus: model!(CoreBus),
@@ -37,9 +37,9 @@ pub fn journal_page(
                 padding: (0, 8),
                 shrink: 0
             ) {
-                walk ${ state.journal_days().into_iter().map(|d| d.page.id).collect::<Vec<_>>() } with page_id by page_id {
+                walk ${ state.journal_keys() } with key by key {
                     journal_day_section(
-                        page_id,
+                        key.0,
                         bus.clone(),
                         state.clone(),
                         editor.clone(),
@@ -51,8 +51,7 @@ pub fn journal_page(
 
                 if ${
                     let days = state.journal_days();
-                    !days.is_empty()
-                        && !state.has_journal_content()
+                    matches!(days.as_slice(), [today] if today.page.id == 0)
                         && editor.focused_editor_entity().is_none()
                 } {
                     Column (
@@ -100,7 +99,7 @@ pub fn journal_page(
 
 #[compose]
 fn journal_day_section(
-    page_id: i64,
+    day: i32,
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
@@ -108,7 +107,8 @@ fn journal_day_section(
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
 ) -> Entity {
-    let (page_name, journal_day, source) = state.journal_document(page_id).unwrap_or_default();
+    let (page_name, source) = state.journal_document(day).unwrap_or_default();
+    let journal_day = Some(day);
     let heading = format_page_heading(&page_name, journal_day);
     let key = DocumentKey {
         page: page_name.clone(),

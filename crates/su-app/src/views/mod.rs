@@ -190,7 +190,7 @@ pub fn app_shell(
             walk ${ state.font_picker_target().into_iter().collect::<Vec<_>>() } with target by (target.0, target.1.id, target.1.generation) {
                 font_picker_popover(target.0, target.1, state.clone(), prefs.clone())
             }
-            if ${ state.page_settings_open() && state.active_page().is_some_and(|d| d.page.id > 0) } {
+            if ${ state.page_settings_open() && state.can_manage_active_page() } {
                 page_management_modal(
                     bus.clone(),
                     state.clone(),

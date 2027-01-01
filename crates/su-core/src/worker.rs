@@ -1,10 +1,15 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use chrono::{DateTime, Local, NaiveTime, TimeZone};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
-use crate::model::{BlockWriteOp, CoreCmd, CoreEvent, JournalPageBundle, today_journal_day};
+use crate::model::{
+    BlockWriteOp, CoreCmd, CoreEvent, JournalPageBundle, journal_day, parse_journal_day_name,
+    today_journal_day,
+};
 use crate::storage::SuStorage;
 
 const DEFAULT_JOURNAL_WINDOW_DAYS: usize = 14;
@@ -136,6 +141,20 @@ impl WorkerState {
     }
 }
 
+/// Wake an idle journal at local midnight, including days with a UTC offset change.
+fn until_next_day(now: DateTime<impl TimeZone>) -> Duration {
+    now.date_naive()
+        .succ_opt()
+        .and_then(|day| {
+            day.and_time(NaiveTime::MIN)
+                .and_local_timezone(now.timezone())
+                .earliest()
+        })
+        .and_then(|midnight| (midnight - now).to_std().ok())
+        // Some time zones move the clock forward at midnight.
+        .unwrap_or(Duration::from_secs(60))
+}
+
 fn run_worker_loop(
     db_path: PathBuf,
     cmd_rx: Receiver<CoreCmd>,
@@ -155,13 +174,32 @@ fn run_worker_loop(
 
     let mut state = WorkerState::new();
     let mut pending: VecDeque<CoreCmd> = VecDeque::new();
+    let mut date = Local::now().date_naive();
 
     loop {
+        let now = Local::now();
+        if now.date_naive() != date {
+            date = now.date_naive();
+            if state
+                .loaded_journal_days
+                .last()
+                .is_some_and(|&day| day != journal_day(date))
+            {
+                handle_cmd(
+                    &mut storage,
+                    &mut state,
+                    CoreCmd::RefreshJournalDate,
+                    &event_tx,
+                );
+                on_event();
+            }
+        }
         let cmd = match pending.pop_front() {
             Some(cmd) => cmd,
-            None => match cmd_rx.recv() {
+            None => match cmd_rx.recv_timeout(until_next_day(now)) {
                 Ok(cmd) => cmd,
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             },
         };
         if matches!(cmd, CoreCmd::Shutdown) {
@@ -256,7 +294,7 @@ fn handle_cmd(
                 return;
             }
             match storage.ensure_page(trimmed, true) {
-                Ok(_) => emit_page_and_sidebar(storage, state, event_tx, trimmed),
+                Ok(_) => emit_page_meta_refresh(storage, state, event_tx, trimmed),
                 Err(e) => send_err(event_tx, e),
             }
         }
@@ -276,9 +314,7 @@ fn handle_cmd(
             Ok(deleted_pages) => {
                 state.loaded_journal_days.clear();
                 state.clear_visit();
-                let _ = event_tx.send(CoreEvent::AllDataCleared {
-                    deleted_pages,
-                });
+                let _ = event_tx.send(CoreEvent::AllDataCleared { deleted_pages });
                 emit_journal_refresh(storage, state, event_tx);
                 emit_sidebar(storage, today_journal_day(), event_tx);
             }
@@ -431,18 +467,18 @@ fn handle_cmd(
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::TogglePagePin { page_name } => match storage.toggle_page_pin(&page_name) {
-            Ok(()) => emit_page_and_sidebar(storage, state, event_tx, &page_name),
+            Ok(()) => emit_page_meta_refresh(storage, state, event_tx, &page_name),
             Err(e) => send_err(event_tx, e),
         },
         CoreCmd::UpdatePageMeta {
-            page_id,
+            target,
             pinned,
             aliases,
-        } => match storage.update_page_meta(page_id, pinned, &aliases) {
+        } => match storage.update_page_meta(target, pinned, &aliases) {
             Ok(page) => {
                 let name = page.name.clone();
                 let _ = event_tx.send(CoreEvent::PageMetaUpdated { page });
-                emit_page_and_sidebar(storage, state, event_tx, &name);
+                emit_page_meta_refresh(storage, state, event_tx, &name);
             }
             Err(e) => send_err(event_tx, e),
         },
@@ -540,8 +576,20 @@ fn handle_cmd(
     }
 }
 
+fn emit_page_meta_refresh(
+    storage: &SuStorage,
+    state: &mut WorkerState,
+    event_tx: &Sender<CoreEvent>,
+    page_name: &str,
+) {
+    if parse_journal_day_name(page_name).is_some() {
+        emit_journal_refresh(storage, state, event_tx);
+    }
+    emit_page_and_sidebar(storage, state, event_tx, page_name);
+}
+
 fn emit_page_refresh(
-    storage: &mut SuStorage,
+    storage: &SuStorage,
     state: &mut WorkerState,
     event_tx: &Sender<CoreEvent>,
     page_name: &str,
@@ -582,12 +630,11 @@ fn emit_page_and_sidebar(
 }
 
 fn emit_journal_refresh(
-    storage: &mut SuStorage,
+    storage: &SuStorage,
     state: &mut WorkerState,
     event_tx: &Sender<CoreEvent>,
 ) {
-    // A new day can arrive on focus or on save. Make room for it without
-    // dropping the oldest loaded entry in a full journal window.
+    // Make room for the new day and keep the oldest loaded entry in view.
     let mut limit = state.loaded_journal_limit;
     if let Some(&last) = state.loaded_journal_days.last()
         && last < today_journal_day()
@@ -598,7 +645,7 @@ fn emit_journal_refresh(
 }
 
 fn emit_journal_window(
-    storage: &mut SuStorage,
+    storage: &SuStorage,
     state: &mut WorkerState,
     event_tx: &Sender<CoreEvent>,
     limit_days: usize,
@@ -654,6 +701,14 @@ fn send_err(event_tx: &Sender<CoreEvent>, err: impl std::fmt::Display) {
 mod tests {
     use super::*;
     use crate::model::{format_journal_day, shift_journal_day};
+
+    #[test]
+    fn idle_journal_wakes_at_local_midnight() {
+        let now = DateTime::parse_from_rfc3339("2026-12-31T23:59:59.750+09:00").unwrap();
+        assert_eq!(until_next_day(now), Duration::from_millis(250));
+        let midnight = now + Duration::from_millis(250);
+        assert_eq!(until_next_day(midnight), Duration::from_secs(86_400));
+    }
 
     #[test]
     fn refreshing_the_date_keeps_the_oldest_loaded_journal_and_the_page_visit() {

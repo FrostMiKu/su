@@ -5,63 +5,39 @@ use crate::refactor::RefactorError;
 use crate::storage::{SuStorage, row_to_block};
 
 impl SuStorage {
-    /// Load the infinite-scroll Journal stream:
-    /// Always guarantees today's date page at the top (even if empty), followed by active past
-    /// journal pages (`journal_day <= today`) that have content or incoming backlinks.
+    /// Today's slot is editable even while its page is virtual.
     pub fn load_journal_stream(
-        &mut self,
+        &self,
         limit_days: usize,
     ) -> Result<(Vec<JournalPageBundle>, bool), RefactorError> {
+        let Some(older_limit) = limit_days.checked_sub(1) else {
+            return Ok((Vec::new(), true));
+        };
         let today = today_journal_day();
-        let today_name = format_journal_day(today);
-        let _ = self.ensure_page(&today_name, true)?;
-
-        self.journal_window(today, true, limit_days)
+        let (mut days, has_more) = self.load_more_older_days(today, older_limit)?;
+        days.insert(0, self.load_journal_day_bundle(today)?);
+        Ok((days, has_more))
     }
 
-    /// Load older journal pages strictly before `before_day`.
+    /// Every stored date before the pagination boundary belongs in the journal.
     pub fn load_more_older_days(
         &self,
         before_day: i32,
         limit_days: usize,
     ) -> Result<(Vec<JournalPageBundle>, bool), RefactorError> {
-        self.journal_window(before_day, false, limit_days)
-    }
-
-    fn journal_window(
-        &self,
-        boundary: i32,
-        include_boundary: bool,
-        limit_days: usize,
-    ) -> Result<(Vec<JournalPageBundle>, bool), RefactorError> {
-        // Only the initial window includes its boundary (today), even when empty.
-        let fetch_limit = (limit_days + 1) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT p.journal_day
-             FROM page_documents p
-             WHERE p.journal_day <= ?1
-               AND (?2 OR p.journal_day < ?1)
-               AND (p.journal_day = ?1 OR p.has_content
-                    OR EXISTS (SELECT 1 FROM block_links l WHERE l.target_page_id = p.id))
-             ORDER BY p.journal_day DESC
-             LIMIT ?3",
+            "SELECT journal_day FROM pages
+             WHERE journal_day < ?1
+             ORDER BY journal_day DESC",
         )?;
-        let mut days: Vec<i32> = stmt
-            .query_map(params![boundary, include_boundary, fetch_limit], |r| {
-                r.get::<_, i32>(0)
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let has_more = days.len() > limit_days;
-        if has_more {
-            days.truncate(limit_days);
-        }
-
-        let mut bundles = Vec::with_capacity(days.len());
-        for day in days {
-            bundles.push(self.load_journal_day_bundle(day)?);
-        }
-        Ok((bundles, has_more))
+        let mut dates = stmt.query_map([before_day], |r| r.get::<_, i32>(0))?;
+        let days = dates
+            .by_ref()
+            .take(limit_days)
+            .map(|day| self.load_journal_day_bundle(day?))
+            .collect::<Result<_, RefactorError>>()?;
+        let has_more = dates.next().transpose()?.is_some();
+        Ok((days, has_more))
     }
 
     /// Build a single `JournalPageBundle` (page metadata + own blocks + incoming backlinks).

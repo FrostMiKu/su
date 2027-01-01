@@ -66,7 +66,7 @@ fn submit_page_rename(
 }
 
 fn submit_add_aliases(bus: &CoreBusRef, state: &AppStateRef) {
-    let Some(view) = state.active_page().filter(|v| v.page.id > 0) else {
+    let Some(view) = state.active_page() else {
         return;
     };
     let raw = state.page_aliases_doc().read(|s| s.to_string());
@@ -85,7 +85,7 @@ fn submit_add_aliases(bus: &CoreBusRef, state: &AppStateRef) {
     let _ = state.page_aliases_doc().set_text("");
     if added {
         bus.send(CoreCmd::UpdatePageMeta {
-            page_id: view.page.id,
+            target: view.page.target(),
             pinned: view.page.pinned,
             aliases,
         });
@@ -101,7 +101,7 @@ fn remove_page_alias(bus: &CoreBusRef, view: &PageViewData, target: &str) {
         .cloned()
         .collect();
     bus.send(CoreCmd::UpdatePageMeta {
-        page_id: view.page.id,
+        target: view.page.target(),
         pinned: view.page.pinned,
         aliases,
     });
@@ -406,7 +406,7 @@ pub fn page_management_modal(
 }
 
 #[compose]
-fn page_basics_tab(
+fn page_name_section(
     bus: model!(CoreBus),
     state: model!(AppState),
     editor: model!(ActiveEditor),
@@ -414,8 +414,6 @@ fn page_basics_tab(
 ) -> Entity {
     let rename_focused = Signal::new(false);
     let rename_border = rename_focused.clone();
-    let alias_focused = Signal::new(false);
-    let alias_border = alias_focused.clone();
 
     ui! {
         Column (width: Dimension::FULL, gap: 14) {
@@ -609,6 +607,25 @@ fn page_basics_tab(
             }
 
             Divider (color: tokens::HAIRLINE)
+        }
+    }
+}
+
+#[compose]
+fn page_basics_tab(
+    bus: model!(CoreBus),
+    state: model!(AppState),
+    editor: model!(ActiveEditor),
+    suggest: model!(EditorSuggestion),
+) -> Entity {
+    let alias_focused = Signal::new(false);
+    let alias_border = alias_focused.clone();
+
+    ui! {
+        Column (width: Dimension::FULL, gap: 14) {
+            if ${ state.active_page().is_some_and(|view| view.page.id > 0) } {
+                page_name_section(bus.clone(), state.clone(), editor.clone(), suggest.clone())
+            }
 
             // Interactive Alias Chips
             Column (width: Dimension::FULL, gap: 8) {
@@ -727,9 +744,19 @@ fn page_basics_tab(
                 }
             }
 
+            if ${ state.active_page().is_some_and(|view| view.page.id > 0) } {
+                delete_page_section(state.clone())
+            }
+        }
+    }
+}
+
+#[compose]
+fn delete_page_section(state: model!(AppState)) -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, gap: 14) {
             Divider (color: tokens::HAIRLINE)
 
-            // Danger Zone Footer
             Row (
                 width: Dimension::FULL,
                 gap: 12,

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Block, JournalPageBundle, Page, PageGraph, PageViewData, SearchHit, SuggestItem, SuggestMode,
-    UnlinkedMention,
+    Block, JournalPageBundle, Page, PageGraph, PageTarget, PageViewData, SearchHit, SuggestItem,
+    SuggestMode, UnlinkedMention,
 };
 
 /// Strategy when globally deleting links to a page.
@@ -178,7 +178,7 @@ pub enum CoreCmd {
     },
     TogglePagePin { page_name: String },
     UpdatePageMeta {
-        page_id: i64,
+        target: PageTarget,
         pinned: bool,
         aliases: Vec<String>,
     },

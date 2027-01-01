@@ -148,8 +148,7 @@ impl SuStorage {
         if version < 4 {
             page_edits::migrate(&mut self.conn, version)?;
         }
-        // Derive presence from saved Markdown on read. Empty lines remain
-        // editable but do not make a journal day active.
+        // Report content from saved Markdown while preserving editable blank lines.
         self.conn.execute_batch(
             "CREATE TEMP VIEW page_documents AS
              SELECT p.*, EXISTS (
@@ -160,7 +159,7 @@ impl SuStorage {
         Ok(())
     }
 
-    /// Ensure a page exists explicitly (used for creating standalone pages or today's journal page).
+    /// Create a page or promote an existing implicit page on explicit request.
     pub fn ensure_page(&mut self, page_name: &str, explicit: bool) -> Result<i64, RefactorError> {
         let trimmed = page_name.trim();
         let now = now_millis();
