@@ -6,26 +6,22 @@ use std::rc::Rc;
 use mirui::core::cache::{Handle, HasSize, LruCache, MaxSize};
 use mirui::prelude::{Fixed, Point, Rect};
 use mirui::render::font::{
-    Font, FontFaceId, FontManager, FontMetrics, FontProvider, FontSurfaceId, FontToken, GlyphId,
-    GlyphSurface, RasterGlyph, RuntimeTtfBytes,
+    Font, FontFaceId, FontManager, FontMetrics, FontProvider, FontToken, GlyphId, RasterGlyph,
 };
 use mirui::render::texture::{AlphaMode, ColorFormat, Texture};
 use mirui::text::{PositionedGlyph, ShapeError, ShapeRequest, ShapedGlyph};
 use mirui::ui::view::PaintCtx;
-use mirx::font::FontRepresentation;
-use mirx::image::{Region, SampleLayout};
-use mirx::types::ByteAlignment;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use swash::scale::{Render, Source, StrikeWith};
 use swash::shape::ShapeContext;
 use swash::text::Codepoint;
-use swash::{CacheKey, FontRef};
 use textflow::bidi::Direction;
 use textflow::shaping::TextRange;
 use textflow::unicode::graphemes;
 
+use super::raster::{MAX_PIXELS, RasterFace, coverage};
+
 pub(super) const TOKEN: FontToken = FontToken::custom("su.emoji");
 const FACE: FontFaceId = FontFaceId::new(0x5355_454d_0000_0000);
-const MAX_PIXELS: u16 = 256;
 const FONT_PATHS: &[&str] = &[
     "/System/Library/Fonts/Apple Color Emoji.ttc",
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
@@ -41,11 +37,8 @@ thread_local! {
 }
 
 struct EmojiFont {
-    bytes: RuntimeTtfBytes,
-    offset: u32,
-    key: CacheKey,
+    raster: RasterFace,
     shaper: RefCell<ShapeContext>,
-    scaler: RefCell<ScaleContext>,
     images: RefCell<LruCache<(GlyphId, u16), Bitmap>>,
 }
 
@@ -63,28 +56,16 @@ impl HasSize for Bitmap {
 impl EmojiFont {
     fn open(path: &str) -> Option<Self> {
         let bytes = super::load_shared_font_bytes(Path::new(path))?;
-        let FontRef { offset, key, .. } = FontRef::from_index(&bytes, 0)?;
         Some(Self {
-            bytes,
-            offset,
-            key,
+            raster: RasterFace::new(bytes, 0)?,
             shaper: RefCell::new(ShapeContext::new()),
-            scaler: RefCell::new(ScaleContext::new()),
             images: RefCell::new(LruCache::new(MaxSize::Bytes(2 * 1024 * 1024))),
         })
     }
 
-    fn face(&self) -> FontRef<'_> {
-        FontRef {
-            data: &self.bytes,
-            offset: self.offset,
-            key: self.key,
-        }
-    }
-
     fn glyph(&self, cluster: &str) -> Option<GlyphId> {
         let first = cluster.chars().next()?;
-        let face = self.face();
+        let face = self.raster.face();
         let id = if first.len_utf8() == cluster.len() {
             face.charmap().map(first)
         } else {
@@ -120,13 +101,14 @@ impl EmojiFont {
     }
 
     fn render(&self, glyph: GlyphId, pixels: u16) -> Option<Bitmap> {
-        let mut context = self.scaler.borrow_mut();
-        let mut scaler = context.builder(self.face()).size(f32::from(pixels)).build();
-        let image = Render::new(&[
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::ColorOutline(0),
-        ])
-        .render(&mut scaler, glyph.value())?;
+        let image = self.raster.render(
+            glyph,
+            pixels,
+            &Render::new(&[
+                Source::ColorBitmap(StrikeWith::BestFit),
+                Source::ColorOutline(0),
+            ]),
+        )?;
         // Native GlyphRun accepts A8 coverage. Preserve internal detail
         // (eyes, mouths, etc.) in addition to the transparent silhouette.
         let mask = image
@@ -318,30 +300,20 @@ impl FontProvider for EmojiProvider {
         };
         let w = u32::from(bitmap.color.width());
         let h = u32::from(bitmap.color.height());
-        let id = FACE.value() | (u64::from(glyph.value()) << 16) | u64::from(pixels);
-        let Ok(surface) = GlyphSurface::new(
+        let metrics = self.metrics(layout_ppem);
+        let bounds = bitmap.bounds(metrics.line_height);
+        let Some(raster) = coverage(
+            FACE,
+            glyph,
+            pixels,
             &bitmap.mask,
-            w,
-            h,
-            w,
-            SampleLayout::A8,
-            ByteAlignment::ONE,
-            FontSurfaceId::new(id),
+            (w, h),
+            bitmap.extent(),
+            Point::new(bounds.x, metrics.ascender - bounds.y),
         ) else {
             return false;
         };
-        let Ok(representation) = FontRepresentation::coverage(8, bitmap.extent(), 0) else {
-            return false;
-        };
-        let metrics = self.metrics(layout_ppem);
-        let bounds = bitmap.bounds(metrics.line_height);
-        visit(RasterGlyph {
-            surface,
-            region: Region::new(0, 0, w, h).ok(),
-            offset_x: bounds.x,
-            offset_y: metrics.ascender - bounds.y,
-            representation,
-        });
+        visit(raster);
         true
     }
 }

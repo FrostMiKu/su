@@ -6,7 +6,10 @@ use mirui::ui::widgets::HighlightKind;
 use su_core::model::{InlineStyle, RichSpan};
 use textflow::unicode::graphemes;
 
-use crate::fonts::{FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC, emoji};
+use crate::fonts::{
+    FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC, TOKEN_MONO_BOLD,
+    TOKEN_SANS_CJK_BOLD, emoji,
+};
 use crate::theme::tokens;
 
 /// Semantic action triggered when tapping an interactive inline span inside `RichParagraph`.
@@ -119,7 +122,15 @@ fn resolve_char_font(
     font_size: u16,
 ) -> Option<(Font, GlyphId)> {
     let bold = style.bold || base_bold;
-    let candidates: &[FontToken] = if style.code {
+    let candidates: &[FontToken] = if style.code && bold {
+        &[
+            TOKEN_MONO_BOLD,
+            TOKEN_SANS_CJK_BOLD,
+            FontToken::Mono,
+            FontToken::FALLBACK,
+            FontToken::Default,
+        ]
+    } else if style.code {
         &[FontToken::Mono, FontToken::FALLBACK, FontToken::Default]
     } else if base_bold {
         &[
@@ -580,10 +591,8 @@ fn layout_atoms(
                             idx += 1;
                         }
 
+                        // Weight is already part of the resolved face.
                         let mut gstyle = GlyphStyle::PLAIN;
-                        if style.bold || base_bold {
-                            gstyle = gstyle.bold();
-                        }
                         if style.italic {
                             gstyle = gstyle.italic();
                         }

@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod bold;
+
 use mirui::core::persistence::{FieldCodec, ModelCodec};
 use mirui::input::event::scroll::ScrollOffset;
 use mirui::prelude::*;

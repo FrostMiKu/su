@@ -1,6 +1,8 @@
+mod bold;
 mod catalog;
 mod choice;
 pub(crate) mod emoji;
+mod raster;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -72,12 +74,18 @@ fn load_runtime_font(
     family: impl Into<Cow<'static, str>>,
     size: u16,
     budget_bytes: usize,
+    synthesize_bold: bool,
 ) -> Option<Font> {
     let bytes = load_shared_font_bytes(path)?;
-    let provider = RuntimeTtfFontProvider::from_bytes(bytes, face_index)
+    let provider = RuntimeTtfFontProvider::from_bytes(bytes.clone(), face_index)
         .ok()?
         .with_budget_bytes(budget_bytes);
-    Some(provider.into_font(family, size))
+    let font = provider.into_font(family, size);
+    Some(if synthesize_bold {
+        bold::synthesize(font, bytes, face_index, budget_bytes)
+    } else {
+        font
+    })
 }
 
 fn load_first_available(
@@ -86,12 +94,23 @@ fn load_first_available(
     size: u16,
     budget_bytes: usize,
 ) -> Option<Font> {
-    for &(path, index) in candidates {
-        if let Some(font) = load_runtime_font(Path::new(path), index, family, size, budget_bytes) {
-            return Some(font);
-        }
-    }
-    None
+    candidates.iter().find_map(|&(path, index)| {
+        load_runtime_font(Path::new(path), index, family, size, budget_bytes, false)
+    })
+}
+
+fn load_bold(
+    candidates: &[(&str, u32)],
+    regular: &[(&str, u32)],
+    family: &'static str,
+    size: u16,
+    budget_bytes: usize,
+) -> Option<Font> {
+    load_first_available(candidates, family, size, budget_bytes).or_else(|| {
+        regular.iter().find_map(|&(path, index)| {
+            load_runtime_font(Path::new(path), index, family, size, budget_bytes, true)
+        })
+    })
 }
 
 pub const FONT_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.bold"));
@@ -109,7 +128,8 @@ const TOKEN_SANS_REGULAR: FontToken = FontToken::Custom(Cow::Borrowed("su.preset
 const TOKEN_SANS_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.bold"));
 const TOKEN_SANS_ITALIC: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.italic"));
 const TOKEN_SANS_CJK: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.cjk"));
-const TOKEN_SANS_CJK_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.sans.cjk_bold"));
+pub(crate) const TOKEN_SANS_CJK_BOLD: FontToken =
+    FontToken::Custom(Cow::Borrowed("su.preset.sans.cjk_bold"));
 
 const TOKEN_SERIF_REGULAR: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.serif.regular"));
 const TOKEN_SERIF_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.serif.bold"));
@@ -119,7 +139,8 @@ const TOKEN_SERIF_CJK_BOLD: FontToken =
     FontToken::Custom(Cow::Borrowed("su.preset.serif.cjk_bold"));
 
 const TOKEN_MONO_REGULAR: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.regular"));
-const TOKEN_MONO_BOLD: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.bold"));
+pub(crate) const TOKEN_MONO_BOLD: FontToken =
+    FontToken::Custom(Cow::Borrowed("su.preset.mono.bold"));
 const TOKEN_MONO_ITALIC: FontToken = FontToken::Custom(Cow::Borrowed("su.preset.mono.italic"));
 
 const SANS_LATIN_CANDIDATES: &[(&str, u32)] = &[
@@ -221,7 +242,6 @@ const SERIF_CJK_BOLD_CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Supplemental/Songti.ttc", 1),
     ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc", 0),
     ("/usr/share/fonts/noto-cjk/NotoSerifCJK-Bold.ttc", 0),
-    ("C:\\Windows\\Fonts\\simsun.ttc", 0),
 ];
 
 const MONO_CANDIDATES: &[(&str, u32)] = &[
@@ -279,12 +299,24 @@ impl FontChoice {
                 italic: TOKEN_MONO_ITALIC,
                 ..Self::Sans.tokens()
             },
-            Self::System(family) => FaceTokens {
-                regular: custom_token(&family.regular),
-                bold: custom_token(family.bold.as_ref().unwrap_or(&family.regular)),
-                italic: custom_token(family.italic.as_ref().unwrap_or(&family.regular)),
-                ..Self::Sans.tokens()
-            },
+            Self::System(family) => {
+                let regular = custom_token(&family.regular);
+                let bold =
+                    family.bold.as_ref().map(custom_token).unwrap_or_else(|| {
+                        FontToken::dynamic(format!("{}.bold", regular.cache_key()))
+                    });
+                let italic = family
+                    .italic
+                    .as_ref()
+                    .map(custom_token)
+                    .unwrap_or_else(|| regular.clone());
+                FaceTokens {
+                    regular,
+                    bold,
+                    italic,
+                    ..Self::Sans.tokens()
+                }
+            }
         }
     }
 
@@ -292,42 +324,55 @@ impl FontChoice {
     pub fn stack(self, role: FontRole) -> FontStack {
         let faces = self.tokens();
         if role == FontRole::Heading {
-            FontStack::new(faces.bold)
-                .with_fallbacks(vec![faces.cjk_bold, faces.cjk, TOKEN_SANS_BOLD, emoji::TOKEN])
+            FontStack::new(faces.bold).with_fallbacks(vec![
+                faces.cjk_bold,
+                faces.cjk,
+                TOKEN_SANS_BOLD,
+                emoji::TOKEN,
+            ])
         } else {
-            FontStack::new(faces.regular)
-                .with_fallbacks(vec![faces.cjk, TOKEN_SANS_REGULAR, emoji::TOKEN])
+            FontStack::new(faces.regular).with_fallbacks(vec![
+                faces.cjk,
+                TOKEN_SANS_REGULAR,
+                emoji::TOKEN,
+            ])
         }
     }
 
     /// Load only the faces used by this role. Rich text and native text use the same faces.
     pub fn activate(self, manager: &FontManager, role: FontRole) {
+        let faces = self.tokens();
         if let Self::System(family) = self {
-            let regular = &family.regular;
-            let bold = family.bold.as_ref().unwrap_or(regular);
-            let italic = family.italic.as_ref().unwrap_or(regular);
-            let register = |face: &FontFileFace| {
-                let token = custom_token(face);
-                let budget = if family.has_cjk {
-                    CJK_ATLAS_BUDGET
-                } else {
-                    LATIN_ATLAS_BUDGET
-                };
+            let budget = if family.has_cjk {
+                CJK_ATLAS_BUDGET
+            } else {
+                LATIN_ATLAS_BUDGET
+            };
+            let register = |token: &FontToken, face: &FontFileFace, synthesize_bold| {
                 if manager.resident(token.cache_key()).is_none()
-                    && let Some(font) =
-                        load_runtime_font(&face.path, face.face_index, family.name.clone(), 16, budget)
+                    && let Some(font) = load_runtime_font(
+                        &face.path,
+                        face.face_index,
+                        family.name.clone(),
+                        16,
+                        budget,
+                        synthesize_bold,
+                    )
                 {
-                    manager.add_resident(token, font);
+                    manager.add_resident(token.clone(), font);
                 }
             };
-            match role {
-                FontRole::Ui => register(regular),
-                FontRole::Heading => register(bold),
-                FontRole::Body => {
-                    register(regular);
-                    register(bold);
-                    register(italic);
-                }
+            if role != FontRole::Heading {
+                register(&faces.regular, &family.regular, false);
+            }
+            if role != FontRole::Ui {
+                let bold = family.bold.as_ref();
+                register(&faces.bold, bold.unwrap_or(&family.regular), bold.is_none());
+            }
+            if role == FontRole::Body
+                && let Some(italic) = &family.italic
+            {
+                register(&faces.italic, italic, false);
             }
         }
 
@@ -335,7 +380,6 @@ impl FontChoice {
             let font = manager.resolve(source.cache_key());
             manager.add_static(alias, font.as_ref().clone());
         };
-        let faces = self.tokens();
         match role {
             FontRole::Ui => {}
             FontRole::Heading => {
@@ -376,14 +420,19 @@ fn custom_face_id(face: &FontFileFace) -> u64 {
 /// so multiple faces from the same `.ttc` collection reuse one allocation in memory.
 pub fn build_font_manager() -> FontManager {
     let sans_cjk = load_first_available(SANS_CJK_CANDIDATES, "SuSansCJK", 15, CJK_ATLAS_BUDGET);
-    let sans_cjk_bold =
-        load_first_available(SANS_CJK_BOLD_CANDIDATES, "SuSansCJKBold", 15, CJK_ATLAS_BUDGET)
-            .or_else(|| sans_cjk.clone());
+    let sans_cjk_bold = load_bold(
+        SANS_CJK_BOLD_CANDIDATES,
+        SANS_CJK_CANDIDATES,
+        "SuSansCJKBold",
+        15,
+        CJK_ATLAS_BUDGET,
+    );
     let sans_latin = load_first_available(SANS_LATIN_CANDIDATES, "SuSans", 15, LATIN_ATLAS_BUDGET)
         .or_else(|| sans_cjk.clone())
         .unwrap_or_default();
-    let sans_latin_bold = load_first_available(
+    let sans_latin_bold = load_bold(
         SANS_LATIN_BOLD_CANDIDATES,
+        SANS_LATIN_CANDIDATES,
         "SuSansBold",
         15,
         LATIN_ATLAS_BUDGET,
@@ -426,8 +475,9 @@ pub fn build_font_manager() -> FontManager {
             .or(Some(sans_latin_fb))
     });
     manager.add_factory(TOKEN_SERIF_BOLD, move || {
-        load_first_available(
+        load_bold(
             SERIF_LATIN_BOLD_CANDIDATES,
+            SERIF_LATIN_CANDIDATES,
             "SuSerifBold",
             15,
             LATIN_ATLAS_BUDGET,
@@ -449,8 +499,9 @@ pub fn build_font_manager() -> FontManager {
             .or(sans_cjk_fb)
     });
     manager.add_factory(TOKEN_SERIF_CJK_BOLD, move || {
-        load_first_available(
+        load_bold(
             SERIF_CJK_BOLD_CANDIDATES,
+            SERIF_CJK_CANDIDATES,
             "SuSerifCJKBold",
             15,
             CJK_ATLAS_BUDGET,
@@ -466,8 +517,9 @@ pub fn build_font_manager() -> FontManager {
             .or(Some(sans_latin_fb3))
     });
     manager.add_factory(TOKEN_MONO_BOLD, move || {
-        load_first_available(
+        load_bold(
             MONO_BOLD_CANDIDATES,
+            MONO_CANDIDATES,
             "SuMonoBodyBold",
             15,
             LATIN_ATLAS_BUDGET,
