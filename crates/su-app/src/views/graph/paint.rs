@@ -5,6 +5,7 @@ use mirui::render::command::DrawCommand;
 use mirui::render::font::FontManager;
 use mirui::ui::{ComputedRect, dirty::Dirty, view::PaintCtx};
 use su_core::model::RichSpan;
+use textflow::unicode::graphemes;
 
 use crate::models::{GraphStatus, Route};
 use crate::theme::tokens;
@@ -277,8 +278,8 @@ fn draw_scene(
         }
         let layout = labels.layouts.entry(i).or_insert_with(|| {
             let name = &scene.page(i).name;
-            let title = if let Some((at, _)) = name.char_indices().nth(22) {
-                format!("{}…", &name[..at])
+            let title = if let Some(next) = graphemes(name).nth(22) {
+                format!("{}…", &name[..next.range.start])
             } else {
                 name.to_owned()
             };

@@ -1,11 +1,12 @@
 use mirui::prelude::*;
-use mirui::render::font::{Font, FontFaceId, FontManager, FontToken};
+use mirui::render::font::{Font, FontFaceId, FontManager, FontToken, GlyphId};
 use mirui::render::text_style::GlyphStyle;
 use mirui::text::{FlowPoint, PositionedGlyph};
 use mirui::ui::widgets::HighlightKind;
 use su_core::model::{InlineStyle, RichSpan};
+use textflow::unicode::graphemes;
 
-use crate::fonts::{FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC};
+use crate::fonts::{FONT_BODY_CJK, FONT_BOLD, FONT_BOLD_CJK, FONT_HEADING_CJK, FONT_ITALIC, emoji};
 use crate::theme::tokens;
 
 /// Semantic action triggered when tapping an interactive inline span inside `RichParagraph`.
@@ -46,12 +47,12 @@ pub(crate) struct StyledGlyphRun {
     pub glyphs: Vec<PositionedGlyph>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CaretSlot {
     pub line_idx: i32,
     pub x_start: Fixed,
     pub x_end: Fixed,
-    pub visible_char_idx: usize,
+    pub visible_chars: std::ops::Range<usize>,
 }
 
 #[derive(Clone)]
@@ -101,12 +102,11 @@ enum AtomKind {
 }
 
 struct MeasuredGlyph {
-    #[cfg(test)]
-    ch: char,
+    char_count: usize,
     kind: HighlightKind,
     font: Font,
     face_id: FontFaceId,
-    glyph_id: mirui::render::font::GlyphId,
+    glyph_id: GlyphId,
     advance: Fixed,
     ascender: Fixed,
 }
@@ -117,14 +117,8 @@ fn resolve_char_font(
     style: InlineStyle,
     base_bold: bool,
     font_size: u16,
-) -> Option<(Font, mirui::render::font::GlyphId)> {
+) -> Option<(Font, GlyphId)> {
     let bold = style.bold || base_bold;
-    let target_size = if style.code {
-        font_size.saturating_sub(2).max(11)
-    } else {
-        font_size
-    };
-
     let candidates: &[FontToken] = if style.code {
         &[FontToken::Mono, FontToken::FALLBACK, FontToken::Default]
     } else if base_bold {
@@ -157,7 +151,7 @@ fn resolve_char_font(
         let resolved = manager.resolve(token.cache_key());
         if let Some(gid) = resolved.map_char(ch) {
             let mut font = resolved.as_ref().clone();
-            font.size = target_size;
+            font.size = font_size;
             return Some((font, gid));
         }
     }
@@ -174,21 +168,15 @@ fn measure_text_glyphs(
 ) -> (Vec<MeasuredGlyph>, Fixed) {
     let mut glyphs = Vec::with_capacity(text.len());
     let mut total_w = Fixed::ZERO;
-    let mut prev: Option<(FontFaceId, mirui::render::font::GlyphId)> = None;
+    let mut prev: Option<(FontFaceId, GlyphId)> = None;
 
-    for (byte, ch) in text.char_indices() {
-        let Some((font, gid)) = resolve_char_font(
-            manager,
-            if ch == '\t' { ' ' } else { ch },
-            style,
-            base_bold,
-            font_size,
-        )
-        .or_else(|| resolve_char_font(manager, '□', style, base_bold, font_size))
-        .or_else(|| resolve_char_font(manager, '?', style, base_bold, font_size)) else {
-            prev = None;
-            continue;
-        };
+    let target_size = if style.code {
+        font_size.saturating_sub(2).max(11)
+    } else {
+        font_size
+    };
+
+    let mut push = |byte: usize, char_count: usize, tab: bool, (font, gid): (Font, GlyphId)| {
         let face_id = font.provider().face_id();
         let kern = if let Some((prev_face, prev_gid)) = prev {
             if prev_face == face_id {
@@ -200,12 +188,11 @@ fn measure_text_glyphs(
             Fixed::ZERO
         };
         let adv = font.glyph_advance(gid, font.size).unwrap_or(Fixed::ZERO) + kern;
-        let adv = if ch == '\t' { adv * 4 } else { adv };
+        let adv = if tab { adv * 4 } else { adv };
         let ascender = font.metrics(font.size).ascender;
         total_w += adv;
         glyphs.push(MeasuredGlyph {
-            #[cfg(test)]
-            ch,
+            char_count,
             kind: kinds.get(byte).copied().unwrap_or_default(),
             font,
             face_id,
@@ -214,6 +201,33 @@ fn measure_text_glyphs(
             ascender,
         });
         prev = Some((face_id, gid));
+    };
+
+    let resolve = |ch| resolve_char_font(manager, ch, style, base_bold, target_size);
+    let placeholder = || resolve('□').or_else(|| resolve('?'));
+    for part in graphemes(text) {
+        let start = part.range.start;
+        if emoji::candidate(part.text) {
+            let base = part.text.chars().next().unwrap();
+            // Text-default symbols such as © keep their regular typeface.
+            let ordinary = || resolve(base);
+            let color = || emoji::resolve(manager, part.text, target_size);
+            let mapped = if part.cell_width().cols() == 2 {
+                color().or_else(ordinary)
+            } else {
+                ordinary().or_else(color)
+            };
+            if let Some(glyph) = mapped.or_else(placeholder) {
+                push(start, part.text.chars().count(), false, glyph);
+            }
+        } else {
+            for (offset, ch) in part.text.char_indices() {
+                let tab = ch == '\t';
+                if let Some(glyph) = resolve(if tab { ' ' } else { ch }).or_else(placeholder) {
+                    push(start + offset, 1, tab, glyph);
+                }
+            }
+        }
     }
 
     (glyphs, total_w)
@@ -321,16 +335,19 @@ fn split_prose_atoms(text: &str, style: InlineStyle, color: ThemedColor, out: &m
         }
     };
 
-    for ch in text.chars() {
-        if ch == '\n' {
+    for part in graphemes(text) {
+        let ch = part.text.chars().next().unwrap();
+        if part.text == "\n" {
             flush_word(&mut ascii_word, out);
             out.push(AtomKind::Newline);
-        } else if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '\'' | '.' | '/' | ':') {
+        } else if part.text.len() == 1
+            && (ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '\'' | '.' | '/' | ':'))
+        {
             ascii_word.push(ch);
         } else {
             flush_word(&mut ascii_word, out);
             out.push(AtomKind::Text {
-                text: ch.to_string(),
+                text: part.text.to_owned(),
                 style,
                 color,
                 bg: None,
@@ -442,6 +459,8 @@ fn layout_atoms(
                     continue;
                 }
 
+                #[cfg(test)]
+                visible_text.push_str(&text);
                 let extra = bg.map_or(Fixed::ZERO, InlineBg::extra_width);
                 let total_atom_w = text_w + extra;
 
@@ -553,11 +572,9 @@ fn layout_atoms(
                                 line_idx,
                                 x_start: gx,
                                 x_end: gx + g.advance,
-                                visible_char_idx: visible_char_count,
+                                visible_chars: visible_char_count..visible_char_count + g.char_count,
                             });
-                            #[cfg(test)]
-                            visible_text.push(g.ch);
-                            visible_char_count += 1;
+                            visible_char_count += g.char_count;
                             run_local_x += g.advance;
                             gx += g.advance;
                             idx += 1;

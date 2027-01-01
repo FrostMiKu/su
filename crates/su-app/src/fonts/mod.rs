@@ -1,5 +1,6 @@
 mod catalog;
 mod choice;
+pub(crate) mod emoji;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -292,9 +293,10 @@ impl FontChoice {
         let faces = self.tokens();
         if role == FontRole::Heading {
             FontStack::new(faces.bold)
-                .with_fallbacks(vec![faces.cjk_bold, faces.cjk, TOKEN_SANS_BOLD])
+                .with_fallbacks(vec![faces.cjk_bold, faces.cjk, TOKEN_SANS_BOLD, emoji::TOKEN])
         } else {
-            FontStack::new(faces.regular).with_fallbacks(vec![faces.cjk, TOKEN_SANS_REGULAR])
+            FontStack::new(faces.regular)
+                .with_fallbacks(vec![faces.cjk, TOKEN_SANS_REGULAR, emoji::TOKEN])
         }
     }
 
@@ -400,6 +402,7 @@ pub fn build_font_manager() -> FontManager {
     let manager = FontManager::new(MaxSize::Unbound, sans_latin.clone());
 
     manager.add_static(FontToken::Mono, mono_code);
+    manager.add_static(emoji::TOKEN, emoji::font(sans_latin.clone()));
     if let Some(cjk) = sans_cjk.clone() {
         manager.add_static(FontToken::FALLBACK, cjk.clone());
         manager.add_static(TOKEN_SANS_CJK, cjk);

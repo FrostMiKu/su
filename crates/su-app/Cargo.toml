@@ -13,8 +13,11 @@ crossbeam-channel = "0.5"
 su-core = { path = "../su-core" }
 directories = "5"
 mirui = { version = "0.66.0", features = ["softbuffer", "persistence", "runtime-ttf"] }
+mirx = "0.66"
 open = "5"
 serde = { version = "1", features = ["derive"] }
+swash = "0.2.11"
+textflow-rs = { version = "0.5", features = ["shaping"] }
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }

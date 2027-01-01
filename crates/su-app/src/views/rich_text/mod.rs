@@ -172,13 +172,14 @@ pub(crate) fn draw_layout(
         if run.glyphs.is_empty() {
             continue;
         }
+        let pos = Point::new(rect.x + run.x, rect.y + run.y);
+        if crate::fonts::emoji::paint_run(paint, pos, &run.font, &run.glyphs) {
+            continue;
+        }
         let color = run.color.resolve_in(theme, ui_state);
         paint.draw_clipped(
             &DrawCommand::GlyphRun {
-                pos: Point {
-                    x: rect.x + run.x,
-                    y: rect.y + run.y,
-                },
+                pos,
                 transform,
                 glyphs: &run.glyphs,
                 font: &run.font,

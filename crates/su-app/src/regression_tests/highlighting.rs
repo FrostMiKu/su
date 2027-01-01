@@ -18,7 +18,12 @@ fn color(row: &RichLayout, part: &str) -> ThemedColor {
         .visible_text
         .find(part)
         .unwrap_or_else(|| panic!("{part:?} in {:?}", row.visible_text));
-    let index = row.visible_text[..byte].chars().count();
+    let char_index = row.visible_text[..byte].chars().count();
+    let index = row
+        .caret_slots
+        .iter()
+        .position(|slot| slot.visible_chars.contains(&char_index))
+        .unwrap();
     row.runs
         .iter()
         .flat_map(|run| std::iter::repeat_n(run.color, run.glyphs.len()))
@@ -37,7 +42,7 @@ fn select(h: &mut HeadlessHarness, at: usize) {
 
 #[test]
 fn code_and_active_markdown_keep_their_source_and_colors_as_focus_moves() {
-    let source = "整理 **笔记**，用 `cargo test` 检查 [[项目]] #开发\n\n~~~rust\nfn main() {\n    let count = 42; // 数量\n    println!(\"你好，Su!\");\n}\n~~~";
+    let source = "整理 **笔记** 👩‍💻，用 `cargo test` 检查 [[项目]] #开发\n\n~~~rust\nfn main() {\n    let count = 42; // 数量\n    println!(\"你好，Su!\");\n}\n~~~";
     let mut h = HeadlessHarness::editing(source, "整理 **笔记".len());
     let plain = ColorToken::OnSurface.into();
     let active = line(&h, 0);
@@ -57,7 +62,7 @@ fn code_and_active_markdown_keep_their_source_and_colors_as_focus_moves() {
     select(&mut h, source.find("42").unwrap());
     assert_eq!(
         line(&h, 0).visible_text,
-        "整理 笔记，用 cargo test 检查 项目 #开发"
+        "整理 笔记 👩‍💻，用 cargo test 检查 项目 #开发"
     );
     assert_eq!(color(&line(&h, 4), "let"), color(&preview, "let"));
     h.type_text("1");

@@ -266,3 +266,112 @@ fn live_preview_updates_only_the_selected_text() {
     drop(h);
     let _ = std::fs::remove_dir_all(tmp_dir);
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn emoji_render_in_color_and_keep_their_editing_boundaries() {
+    use super::PageEditor;
+    use mirui::prelude::PhysicalKey::{ArrowLeft, Backspace};
+
+    let samples = ["😀", "🚀", "👍🏽", "👩‍💻", "❤️", "🇨🇳", "1️⃣", "👨‍👩‍👧‍👦"];
+    let line = format!("中{}文", samples.concat());
+    let source = format!("{line}\n# 标题 🚀\n**加粗 👍🏽** 和 `代码 👩‍💻` 与 [[项目❤️]]");
+    let mut h = HeadlessHarness::editing(&source, line.len());
+    render(&mut h);
+    snapshot(&h, "emoji");
+    {
+        let page = h
+            .app
+            .world
+            .get::<PageEditor>(h.app.focused().unwrap())
+            .unwrap();
+        let layout = page.layout.borrow();
+        let pixels = h.fb.borrow();
+        for emoji in samples {
+            let byte = line.find(emoji).unwrap();
+            let start = layout.position(0, byte);
+            let end = layout.position(0, byte + emoji.len());
+            let x = ((layout.origin.x + start.x) * 2).to_int() as usize;
+            let y = ((layout.origin.y + start.y) * 2).to_int() as usize;
+            let width = ((end.x - start.x) * 2).to_int() as usize;
+            let height = (start.h * 2).to_int() as usize;
+            let colorful = (y..y + height).any(|row| {
+                let first = (row * TEST_W + x) * 4;
+                pixels[first..first + width * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 35)
+            });
+            assert!(colorful, "{emoji} should paint in color");
+            assert_eq!(
+                layout.offset(start.x + (end.x - start.x) * 3 / 4, start.y + start.h / 2),
+                byte + emoji.len()
+            );
+        }
+    }
+    h.prefs.set_dark_mode(true);
+    h.prefs.set_font_for(FontRole::Body, FontChoice::Serif);
+    render(&mut h);
+    snapshot(&h, "emoji-dark");
+    h.key(ArrowLeft, Default::default());
+    for emoji in samples.iter().rev() {
+        h.key(Backspace, Default::default());
+        assert_eq!(h.editor.cursor_byte(), line.find(emoji).unwrap());
+    }
+    assert_eq!(h.editor.edit_draft_text(), source.replace(&line, "中文"));
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(tmp_dir);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn emoji_in_page_names_render_in_the_sidebar_heading_and_search_field() {
+    let mut h = HeadlessHarness::new(false);
+    let name = "开发 👩‍💻👍🏽🏳️‍🌈🇯🇵";
+    h.create_block(name, "🌟 发布计划");
+    h.open_detail(name);
+    render(&mut h);
+    assert!(text_rects(&h, name).len() >= 2);
+    snapshot(&h, "emoji-page");
+
+    open_workspace_route(&h.bus, &h.nav, &h.editor, &h.suggest, Route::Search);
+    h.state.search_query().set_text(name).unwrap();
+    h.app.advance_ms(1000);
+    render(&mut h);
+    snapshot(&h, "emoji-search");
+    let tmp_dir = h.tmp_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(tmp_dir);
+}
+
+#[test]
+fn wrapping_keeps_emoji_together_in_prose_and_inline_code() {
+    use crate::fonts::build_font_manager;
+    use crate::views::rich_text::layout::layout_rich_spans;
+    use su_core::model::{InlineStyle, RichSpan};
+
+    let fonts = build_font_manager();
+    let family = "👨‍👩‍👧‍👦";
+    let text = family.repeat(24);
+    for code in [false, true] {
+        let spans = [RichSpan::Text {
+            text: text.clone(),
+            style: InlineStyle {
+                code,
+                ..Default::default()
+            },
+        }];
+        let layout =
+            layout_rich_spans(&fonts, &spans, 16, false, false, false, Fixed::from_int(85));
+        assert!(layout.line_start_chars.len() > 1);
+        for start in layout.line_start_chars {
+            assert_eq!(
+                start % family.chars().count(),
+                0,
+                "line split a family emoji"
+            );
+        }
+    }
+}

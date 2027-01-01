@@ -2,7 +2,7 @@ use super::highlight::{CodeState, Highlighter};
 use crate::models::Document;
 use crate::views::rich_text::{
     RichAction,
-    layout::{RichLayout, layout_rich_spans, layout_source_line},
+    layout::{CaretSlot, RichLayout, layout_rich_spans, layout_source_line},
 };
 use mirui::prelude::*;
 use mirui::render::font::{FontFaceId, FontManager, FontToken};
@@ -79,13 +79,20 @@ impl Default for Layout {
 }
 
 impl Cell {
+    /// The parser maps each Unicode scalar to source bytes. A displayed emoji
+    /// can span several scalars but has just two possible caret positions.
+    fn source_range(&self, slot: &CaretSlot) -> Option<Range<usize>> {
+        let positions = self.positions.get(slot.visible_chars.clone())?;
+        Some(positions.first()?.start..positions.last()?.end)
+    }
+
     /// One rectangle per visual line, relative to the editor's text origin.
     /// Both the painted highlight and the floating toolbar use these glyphs.
     pub fn selection_rects(&self, range: &Range<usize>, top: Fixed, mut emit: impl FnMut(Rect)) {
         let mut active: Option<Rect> = None;
         let h = self.layout.line_height;
         for slot in &self.layout.caret_slots {
-            let Some(pos) = self.positions.get(slot.visible_char_idx) else {
+            let Some(pos) = self.source_range(slot) else {
                 continue;
             };
             if pos.start >= range.end || pos.end <= range.start {
@@ -133,7 +140,7 @@ impl Cell {
             if slot.line_idx != row {
                 continue;
             }
-            if let Some(pos) = self.positions.get(slot.visible_char_idx) {
+            if let Some(pos) = self.source_range(slot) {
                 if x < (slot.x_start + slot.x_end) / 2 {
                     return Hit::Text(pos.start);
                 }
@@ -147,7 +154,7 @@ impl Cell {
         let l = &self.layout;
         let mut rect = Rect::new(self.x, Fixed::ZERO, Fixed::ONE, l.line_height);
         for slot in &l.caret_slots {
-            let Some(range) = self.positions.get(slot.visible_char_idx) else {
+            let Some(range) = self.source_range(slot) else {
                 continue;
             };
             rect.y = l.line_height * slot.line_idx;
