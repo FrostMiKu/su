@@ -241,8 +241,10 @@ fn inspect_font_file(path: &Path) -> Vec<ParsedFace> {
             if file.read_exact(&mut buf).is_err() {
                 return Vec::new();
             }
-            buf.chunks_exact(4)
-                .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+            buf.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_be_bytes(*c))
                 .collect()
         }
         b"\x00\x01\x00\x00" | b"OTTO" | b"true" => vec![0],
@@ -272,7 +274,7 @@ fn inspect_sfnt_face(file: &mut File, offset: u64, face_index: u32) -> Option<Pa
 
     let mut name_loc: Option<(u64, usize)> = None;
     let mut cmap_loc: Option<(u64, usize)> = None;
-    for rec in records.chunks_exact(16) {
+    for rec in records.as_chunks::<16>().0 {
         let tag = &rec[0..4];
         let tbl_off = u64::from(u32::from_be_bytes([rec[8], rec[9], rec[10], rec[11]]));
         let tbl_len = u32::from_be_bytes([rec[12], rec[13], rec[14], rec[15]]) as usize;
@@ -348,8 +350,10 @@ fn inspect_name_table(
         let decode = |raw: &[u8], pid: u16| -> Option<String> {
             let s = if pid == 3 || pid == 0 {
                 let units: Vec<u16> = raw
-                    .chunks_exact(2)
-                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
                     .collect();
                 String::from_utf16(&units).ok()?
             } else if pid == 1 {
@@ -393,10 +397,8 @@ fn inspect_name_table(
                     sub_typo = decode(raw, pid);
                 }
             }
-            2 if is_en => {
-                if sub_basic.is_none() {
-                    sub_basic = decode(raw, pid);
-                }
+            2 if is_en && sub_basic.is_none() => {
+                sub_basic = decode(raw, pid);
             }
             _ => {}
         }

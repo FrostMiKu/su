@@ -34,10 +34,17 @@ pub fn syntax_color(kind: HighlightKind, code: bool) -> ThemedColor {
     }
 }
 
+pub const LIGHT_THEME_ID: &str = "su-paper";
+pub const DARK_THEME_ID: &str = "su-dusk";
+
 /// 素笺 — Warm alabaster paper & deep ink light theme.
 pub fn paper_light_theme() -> Theme {
     Theme::light()
-        .with_info(ThemeInfo::new("su-paper", "素笺", "温润纸墨浅色笔记主题"))
+        .with_info(ThemeInfo::new(
+            LIGHT_THEME_ID,
+            "素笺",
+            "温润纸墨浅色笔记主题",
+        ))
         .with(ColorToken::Surface, Color::rgb(252, 251, 248))
         .with(ColorToken::OnSurface, Color::rgb(28, 27, 25))
         .with(ColorToken::SurfaceVariant, Color::rgb(242, 240, 235))
@@ -69,7 +76,11 @@ pub fn paper_light_theme() -> Theme {
 /// 夜砚 — Low-glare obsidian ink dark theme.
 pub fn dusk_dark_theme() -> Theme {
     Theme::dark()
-        .with_info(ThemeInfo::new("su-dusk", "夜砚", "低眩光墨色深色笔记主题"))
+        .with_info(ThemeInfo::new(
+            DARK_THEME_ID,
+            "夜砚",
+            "低眩光墨色深色笔记主题",
+        ))
         .with(ColorToken::Surface, Color::rgb(20, 21, 24))
         .with(ColorToken::OnSurface, Color::rgb(232, 230, 224))
         .with(ColorToken::SurfaceVariant, Color::rgb(31, 33, 39))
@@ -98,10 +109,11 @@ pub fn dusk_dark_theme() -> Theme {
         .with(tokens::WARN_BG, Color::rgb(46, 37, 22))
 }
 
-pub fn theme_for_dark_mode(dark: bool) -> Theme {
-    if dark {
-        dusk_dark_theme()
-    } else {
-        paper_light_theme()
-    }
+pub const fn theme_id_for_dark_mode(dark: bool) -> &'static str {
+    if dark { DARK_THEME_ID } else { LIGHT_THEME_ID }
+}
+
+pub fn register_themes<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    app.register_theme(paper_light_theme())
+        .register_theme(dusk_dark_theme());
 }

@@ -69,6 +69,7 @@ pub fn app_shell(
     suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
+    chrome: WindowChromeInsetsSignal,
 ) {
     let split_width = Signal::new(Fixed::from_int(1160));
     let split_width_for_pane = split_width.clone();
@@ -76,8 +77,7 @@ pub fn app_shell(
         Stack (
             style: StylePreset::FILL,
             bg_color: tokens::CANVAS,
-            font_stack: prefs.ui_font_family().stack(FontRole::Ui),
-            container: true
+            font_stack: prefs.ui_font_family().stack(FontRole::Ui)
         ) [FontHost(FontRole::Ui)] {
             SplitPane (
                 id: "su_workspace_split",
@@ -97,7 +97,7 @@ pub fn app_shell(
                     height: Dimension::FULL,
                     visible: ${ prefs.sidebar_open() },
                     clip_children: true
-                ) [crate::window::SidebarPane] {
+                ) {
                     sidebar_panel(
                         bus.clone(),
                         state.clone(),
@@ -121,6 +121,7 @@ pub fn app_shell(
                         suggest.clone(),
                         prefs.clone(),
                         nav.clone(),
+                        chrome,
                     )
 
                     NavigationStack (

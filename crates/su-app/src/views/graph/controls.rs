@@ -3,9 +3,8 @@ use crate::models::{AppState, GraphForces, ToolbarMenu};
 use crate::theme::tokens;
 use crate::views::styles::GHOST_BTN;
 use crate::views::toolbar::menu_button;
-use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
-use crate::window::ToolbarControl;
+use crate::window::toolbar_tooltip;
 use mirui::input::event::focus::FocusChanged;
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
@@ -24,7 +23,7 @@ pub(crate) fn graph_toolbar(state: model!(AppState)) -> Entity {
                     style: GHOST_BTN,
                     size: ButtonSize::Custom,
                     normal_color: tokens::NAV_ACTIVE
-                ) [ToolbarControl::new("退出聚焦"), PointerFocus::Preserve] on Tap {
+                ) [toolbar_tooltip("退出聚焦", None), PointerFocus::Preserve] on Tap {
                     state.set_graph_focus(None);
                 } {
                     Row (gap: 5, align: AlignItems::Center) {
@@ -53,7 +52,7 @@ pub(crate) fn graph_toolbar(state: model!(AppState)) -> Entity {
                     justify: JustifyContent::Center,
                     normal_color: tokens::LINK_BG,
                     pressed_color: tokens::NAV_ACTIVE
-                ) [ToolbarControl::new("清除节点筛选"), PointerFocus::Preserve] on Tap {
+                ) [toolbar_tooltip("清除节点筛选", None), PointerFocus::Preserve] on Tap {
                     let _ = state.graph_query().set_text("");
                 } {
                     Row (gap: 5, align: AlignItems::Center) {
@@ -111,7 +110,7 @@ pub(crate) fn graph_panel(state: model!(AppState), menu: ToolbarMenu) -> Entity 
                             height: 26,
                             padding: (1, 2),
                             font_size: 13,
-                            focus_border_color: Color::rgba(0, 0, 0, 0)
+                            focus_border_color: None
                         ) [
                             PointerFocus::Automatic,
                             TextEditing::new(state.graph_query()),
@@ -121,7 +120,6 @@ pub(crate) fn graph_panel(state: model!(AppState), menu: ToolbarMenu) -> Entity 
                         on FocusChanged(|ev: event!(FocusChanged)| {
                             focused.set(ev.focused);
                         })
-                        on Key(on_single_line_key::callback(state.graph_query()))
                         on TextEditing::Submitted {
                             state.set_toolbar_menu(None);
                         }

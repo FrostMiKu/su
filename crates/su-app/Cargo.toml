@@ -8,18 +8,13 @@ name = "su"
 path = "src/main.rs"
 
 [dependencies]
-ab_glyph = "0.2"
 chrono = { version = "0.4", features = ["clock"] }
 crossbeam-channel = "0.5"
 su-core = { path = "../su-core" }
 directories = "5"
-mirui = { version = "0.65", features = ["softbuffer", "persistence"] }
-mirx = "0.65"
+mirui = { version = "0.66.0", features = ["softbuffer", "persistence", "runtime-ttf"] }
 open = "5"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
-
-[build-dependencies]
-cc = "1"

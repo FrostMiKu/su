@@ -9,6 +9,7 @@ mod headings;
 mod highlighting;
 mod journal;
 mod markdown_blocks;
+mod mirui_native;
 mod rework;
 mod selection;
 mod sidebar_and_settings;
@@ -23,7 +24,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use mirui::app::plugins::KeyboardFocusPlugin;
+use mirui::app::plugins::{KeyboardFocusPlugin, KeymapTriggered};
+use mirui::input::event::contract::Event;
 use mirui::input::event::input::{PointerButton, PointerKind, TextCommitted};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
@@ -36,15 +38,14 @@ use su_core::worker::SuWorkerHandle;
 
 use crate::bridge::{
     CoreBus, CoreBusHandle, WorkerResource, WorkspacePaths, accept_suggest_candidate, bridge_tick,
-    navigate_back, navigate_home, open_page,
+    navigate_back, navigate_home, on_keymap, open_page,
 };
 use crate::fonts::build_font_manager;
 use crate::models::{
     ActiveEditor, ActiveEditorHandle, AppState, AppStateHandle, EditorSuggestion, EditorSuggestionHandle,
     NAV_PATH_CAPACITY, Route, UiPrefs, UiPrefsHandle,
 };
-use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
-use crate::theme::theme_for_dark_mode;
+use crate::theme::{register_themes, theme_id_for_dark_mode};
 use crate::views::app_shell;
 use crate::views::rich_text::sync_rich_paragraph_heights;
 use crate::widgets::block_editor::PageEditor;
@@ -174,6 +175,16 @@ impl HeadlessHarness {
             pixels: surface,
             clipboard: None,
             clipboard_available: true,
+            chrome_insets: WindowChromeInsets::ZERO,
+            window_host: Some(mirui::surface::WindowControlHost::new(WindowState {
+                focused: true,
+                chrome: WindowChrome::integrated_height(crate::window::TOOLBAR_HEIGHT as u16),
+                chrome_insets: WindowChromeInsets::ZERO,
+                available: true,
+                ..WindowState::default()
+            })),
+            system_scheme: None,
+            window_theme: None,
         };
         let mut app = App::builder(surface)
             .config(AppConfig::default().offscreen_pool_budget(16 * 1024 * 1024))
@@ -185,12 +196,12 @@ impl HeadlessHarness {
         );
         app.add_plugin(crate::build_keymap_plugin());
         app.add_resource(WorkerResource { handle: worker });
-        app.add_resource(ScrollSnapState::default());
         app.add_resource(crate::bridge::AppliedFonts::default());
 
         let bus = app.add_model(CoreBus::new(bus_tx, paths)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
-        let _ = app.set_theme(theme_for_dark_mode(false));
+        register_themes(&mut app);
+        let _ = app.set_theme(theme_id_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
         let editor = app.add_model(ActiveEditor::default()).finish();
         let suggest = app.add_model(EditorSuggestion::default()).finish();
@@ -207,9 +218,23 @@ impl HeadlessHarness {
             nav.clone(),
         ));
         app.add_system(sync_rich_paragraph_heights::system());
-        app.add_system(snap_scroll_offsets_to_physical_grid::system());
+        app.on_event(
+            KeymapTriggered::EVENT,
+            on_keymap::callback(
+                bus.clone(),
+                editor.clone(),
+                suggest.clone(),
+                prefs.clone(),
+                nav.clone(),
+            ),
+        );
         crate::register_lifecycle(&mut app, &bus, &state, &editor, &suggest);
 
+        let chrome = app
+            .world
+            .resource::<WindowChromeInsetsSignal>()
+            .cloned()
+            .unwrap_or_default();
         let root = app.spawn_root().id();
         app.compose(
             root,
@@ -220,6 +245,7 @@ impl HeadlessHarness {
                 suggest.clone(),
                 prefs.clone(),
                 nav.clone(),
+                chrome,
             ),
         );
 
@@ -412,8 +438,11 @@ fn snapshot(h: &mut HeadlessHarness, name: &str) {
 }
 
 fn toolbar_rect(h: &HeadlessHarness, name: &str) -> Rect {
-    h.app.world.query::<crate::window::ToolbarControl>().iter()
-        .filter(|(_, control)| control.label == name)
+    h.app
+        .world
+        .query::<Tooltip>()
+        .iter()
+        .filter(|(_, tooltip)| crate::window::tooltip_matches(tooltip, name))
         .filter(|(entity, _)| !mirui::ui::branch::is_hidden_in_tree(&h.app.world, *entity))
         .filter_map(|(entity, _)| h.app.rect_of(entity))
         .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO && r.x >= Fixed::ZERO)

@@ -28,7 +28,6 @@ use mirui::ui::widgets::navigation::NavigationPath;
 use mirui::ui::{Parent, text_input::TextInputCaret};
 use std::{cell::RefCell, rc::Rc};
 
-pub use super::single_line::on_single_line_key;
 use code_block::code_copy_button;
 pub use drag::{block_preview, block_preview_render};
 pub use handle::block_action_menu_popover;
@@ -136,7 +135,9 @@ pub fn page_editor(
             component,
             FontHost(FontRole::Body),
             HitTarget,
+            HoverCursor(CursorIcon::Text),
             Focusable,
+            SuppressFocusRing,
             PointerFocus::Preserve,
             TextInputCaret::new(),
             TouchAction::None,

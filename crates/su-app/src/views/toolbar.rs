@@ -14,7 +14,7 @@ use crate::models::{
 };
 use crate::theme::tokens;
 use crate::widgets::lucide::{Lucide, LucideIcon};
-use crate::window::{TOOLBAR_HEIGHT, ToolbarControl};
+use crate::window::{TOOLBAR_HEIGHT, toolbar_tooltip};
 
 /// NavigationStack keeps previous documents mounted. Depth identifies the
 /// scroll view that belongs to the active route, with the journal at depth zero.
@@ -66,7 +66,7 @@ pub fn sidebar_toggle(prefs: model!(UiPrefs), open: bool) -> Entity {
             size: ButtonSize::Custom,
             normal_color: if open { tokens::SIDEBAR } else { tokens::CANVAS }
         ) [
-            ToolbarControl::new(label).shortcut(super::styles::sidebar_shortcut_label()),
+            toolbar_tooltip(label, Some(super::styles::sidebar_shortcut_label())),
             PointerFocus::Preserve
         ] on Tap {
             prefs.toggle_sidebar();
@@ -112,7 +112,7 @@ pub(super) fn menu_button(
                     tokens::CANVAS
                 }
             }
-        ) [ToolbarControl::new(label), PointerFocus::Preserve] {
+        ) [toolbar_tooltip(label, None), PointerFocus::Preserve] {
             LucideIcon (
                 frame: 17,
                 icon: icon,
@@ -152,6 +152,7 @@ pub(super) fn workspace_toolbar(
     suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
+    chrome: WindowChromeInsetsSignal,
 ) -> Entity {
     ui! {
         Column (
@@ -166,7 +167,7 @@ pub(super) fn workspace_toolbar(
                 padding: (12, 0),
                 gap: 4,
                 align: AlignItems::Center
-            ) {
+            ) [WindowDragRegion::new()] {
                 leading_zone(
                     bus.clone(),
                     state.clone(),
@@ -174,6 +175,7 @@ pub(super) fn workspace_toolbar(
                     suggest.clone(),
                     prefs.clone(),
                     nav.clone(),
+                    chrome,
                 )
                 context_zone(
                     bus.clone(),
@@ -217,13 +219,18 @@ fn leading_zone(
     suggest: model!(EditorSuggestion),
     prefs: model!(UiPrefs),
     nav: model!(NavigationPath<Route>),
+    chrome: WindowChromeInsetsSignal,
 ) -> Entity {
+    let chrome_width = chrome.clone();
     ui! {
         Row (gap: 4, align: AlignItems::Center, shrink: 0) [PointerFocus::Preserve] {
             if ${ !prefs.sidebar_open() } {
                 Row (gap: 4, align: AlignItems::Center, shrink: 0) {
-                    if cfg!(target_os = "macos") {
-                        View (width: 76, shrink: 0)
+                    if ${ chrome.get().leading > Fixed::from_int(16) } {
+                        View (
+                            width: ${ Dimension::Px((chrome_width.get().leading - Fixed::from_int(16)).max(Fixed::ZERO)) },
+                            shrink: 0
+                        )
                     }
                     sidebar_toggle(prefs.clone(), false)
                     if ${ !nav.is_empty() || state.toolbar_title_alpha() > 0 } {
@@ -233,7 +240,7 @@ fn leading_zone(
             }
             if ${ !nav.is_empty() } {
                 Button (style: ICON_BTN, size: ButtonSize::Custom)
-                [ToolbarControl::new("返回"), PointerFocus::Preserve] on Tap {
+                [toolbar_tooltip("返回", None), PointerFocus::Preserve] on Tap {
                     navigate_back(&bus, &state, &nav, &editor, &suggest, &prefs);
                 } {
                     View (frame: 18) [LucideIcon::new(Lucide::ChevronLeft, ColorToken::OnSurfaceVariant)]
@@ -297,7 +304,7 @@ fn context_zone(
                                 justify: JustifyContent::Center,
                                 normal_color: ThemedColor::Token(tokens::CANVAS),
                                 pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE)
-                            ) [ToolbarControl::new("打开父页面"), PointerFocus::Preserve] on Tap {
+                            ) [toolbar_tooltip("打开父页面", None), PointerFocus::Preserve] on Tap {
                                 open_page(&bus, &nav, &editor, &suggest, pair.1.1.clone());
                             } {
                                 Text (
@@ -355,7 +362,7 @@ fn context_zone(
                             justify: JustifyContent::Center,
                             normal_color: ThemedColor::Token(tokens::CANVAS),
                             pressed_color: ThemedColor::Token(tokens::NAV_ACTIVE)
-                        ) [ToolbarControl::new("返回完整图谱"), PointerFocus::Preserve] on Tap {
+                        ) [toolbar_tooltip("返回完整图谱", None), PointerFocus::Preserve] on Tap {
                             state.set_graph_focus(None);
                         } {
                             Text (
@@ -404,7 +411,7 @@ fn actions_zone(
         Row (gap: 4, align: AlignItems::Center, shrink: 0) [PointerFocus::Preserve] {
             if ${ nav.is_empty() && state.toolbar_title_alpha() > 0 } {
                 Button (style: PILL_BTN, size: ButtonSize::Custom)
-                [ToolbarControl::new("回到今日"), PointerFocus::Preserve] on Tap {
+                [toolbar_tooltip("回到今日", None), PointerFocus::Preserve] on Tap {
                     navigate_home(&bus, &state, &nav, &editor, &suggest, &prefs);
                 } {
                     Row (gap: 5, align: AlignItems::Center) {
@@ -425,7 +432,7 @@ fn actions_zone(
                 Row (gap: 4, align: AlignItems::Center, shrink: 0) {
                     if ${ state.active_page().is_some_and(|d| d.page.pinned) } {
                         Button (style: ICON_BTN, size: ButtonSize::Custom)
-                        [ToolbarControl::new("取消置顶"), PointerFocus::Preserve] on Tap {
+                        [toolbar_tooltip("取消置顶", None), PointerFocus::Preserve] on Tap {
                             if let Some(view) = state.active_page() {
                                 bus.send(CoreCmd::TogglePagePin { page_name: view.page.name });
                             }
@@ -434,7 +441,7 @@ fn actions_zone(
                         }
                     } else {
                         Button (style: ICON_BTN, size: ButtonSize::Custom)
-                        [ToolbarControl::new("置顶页面"), PointerFocus::Preserve] on Tap {
+                        [toolbar_tooltip("置顶页面", None), PointerFocus::Preserve] on Tap {
                             if let Some(view) = state.active_page() {
                                 bus.send(CoreCmd::TogglePagePin { page_name: view.page.name });
                             }
@@ -461,7 +468,7 @@ fn actions_zone(
                     }
                     Button (style: ICON_BTN, size: ButtonSize::Custom)
                     [
-                        ToolbarControl::new("搜索").shortcut(super::styles::search_shortcut_label()),
+                        toolbar_tooltip("搜索", Some(super::styles::search_shortcut_label())),
                         PointerFocus::Preserve
                     ] on Tap {
                         open_workspace_route(&bus, &nav, &editor, &suggest, Route::Search);
