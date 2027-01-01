@@ -104,6 +104,7 @@ pub fn block_grip_handle(
                 pressed_color: tokens::NAV_ACTIVE
             ) [
                 PointerFocus::Preserve,
+                HoverCursor(CursorIcon::Grab),
                 Grip::default(), Draggable::new(BLOCK_DRAG_GROUP).with_payload(index as u64),
             ] {
                 if ${

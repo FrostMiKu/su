@@ -20,7 +20,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
         View (
             style: [StylePreset::OVERLAY, StylePreset::CENTER],
             bg_color: Color::rgba(15, 20, 28, 128)
-        ) {
+        ) [HitTarget] {
             Column (
                 width: 452,
                 padding: (22, 20),
@@ -28,7 +28,7 @@ pub fn refactor_modal_card(bus: model!(CoreBus), state: model!(AppState)) -> Ent
                 bg_color: tokens::CANVAS,
                 border: (ColorToken::Outline, 1),
                 border_radius: 12
-            ) {
+            ) [HitTarget, FocusScope::modal()] {
                     Text (
                         "确认批量修改引用",
                         font_size: 18,
@@ -116,8 +116,8 @@ pub fn toast_banner(bus: model!(CoreBus), state: model!(AppState)) -> Entity {
     ui! {
         Row (
             position: Position::Absolute,
-            left: @width { ((width - Fixed::from_int(380)) / 2).max(Fixed::from_int(16)) },
-            top: @height { (height - Fixed::from_int(76)).max(Fixed::from_int(60)) },
+            left: @parent.width { ((parent.width - Fixed::from_int(380)) / 2).max(Fixed::from_int(16)) },
+            bottom: 34,
             width: 380,
             height: 42,
             padding: (14, 6),
@@ -388,7 +388,7 @@ pub fn danger_confirm_modal(
         View (
             style: [StylePreset::OVERLAY, StylePreset::CENTER],
             bg_color: Color::rgba(15, 20, 28, 128)
-        ) {
+        ) [HitTarget] {
             Column (
                 width: ${ match state.pending_danger() {
                     Some(PendingDangerAction::DeletePage { .. }) => Dimension::px(320),
@@ -399,7 +399,7 @@ pub fn danger_confirm_modal(
                 bg_color: tokens::CANVAS,
                 border: (ColorToken::Outline, 1),
                 border_radius: 12
-            ) {
+            ) [HitTarget, FocusScope::modal()] {
                 Text (
                     text: ${
                         match state.pending_danger() {

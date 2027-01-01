@@ -124,7 +124,7 @@ fn journal_day_section(
                 shrink: 0
             ) {
                 Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    View (padding: (0, 2), shrink: 0) [HitTarget] on Tap {
+                    View (padding: (0, 2), shrink: 0) [HitTarget, HoverCursor(CursorIcon::Pointer)] on Tap {
                         open_page(&bus, &nav, &editor, &suggest, page_name.clone());
                     } {
                         Text (

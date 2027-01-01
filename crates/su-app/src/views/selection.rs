@@ -3,10 +3,9 @@ use crate::models::{ActiveEditor, ActiveEditorRef, SelectionBar};
 use crate::theme::tokens;
 use crate::views::styles::{GHOST_BTN, PRIMARY_BTN};
 use crate::widgets::block_editor::format::{self, Formatting, Status, TOOLS, Tool};
-use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::block_editor::selection_position::{SelectionAnchor, SelectionPopover};
 use crate::widgets::lucide::{Lucide, LucideIcon};
-use crate::window::ToolbarControl;
+use crate::window::action_tooltip;
 use mirui::prelude::*;
 use mirui::ui::text_input::TextInputCaret;
 use mirui::ui::widgets::popover::{DismissPolicy, Popover};
@@ -59,7 +58,7 @@ pub(super) fn selection_toolbar(anchor: SelectionAnchor, editor: model!(ActiveEd
                 style: ICON_BTN,
                 width: if copy_only { 64 } else { 30 },
                 size: ButtonSize::Custom
-            ) [PointerFocus::Preserve, ToolbarControl::new("复制")] {
+            ) [PointerFocus::Preserve, action_tooltip("复制", None)] {
                 Row (align: AlignItems::Center, gap: 5) {
                     View (frame: 16) [LucideIcon::new(Lucide::Copy, ColorToken::OnSurfaceVariant)]
                     if copy_only {
@@ -83,11 +82,7 @@ fn format_button(
     bar: SelectionBar,
     editor: model!(ActiveEditor),
 ) -> Entity {
-    let control = ToolbarControl::new(tool.label);
-    let control = match tool.shortcut {
-        Some((_, _, keys)) => control.shortcut(keys),
-        None => control,
-    };
+    let tooltip = action_tooltip(tool.label, tool.shortcut.map(|(_, _, keys)| keys));
     let active = status == Status::Active;
     let color = if active {
         ColorToken::Primary
@@ -107,7 +102,7 @@ fn format_button(
                 Button (
                     style: ICON_BTN, size: ButtonSize::Custom,
                     normal_color: if active { tokens::NAV_ACTIVE } else { tokens::CANVAS }
-                ) [PointerFocus::Preserve, control] on Tap {
+                ) [PointerFocus::Preserve, tooltip] on Tap {
                     if editor.selection_bar() == Some(bar)
                         && let Some(session) = editor.active()
                         && session.borrow().generation == bar.generation
@@ -169,7 +164,7 @@ pub(super) fn hyperlink_form(anchor: SelectionAnchor, editor: model!(ActiveEdito
             ) [
                 TextEditing::new(editor.hyperlink_input()), TextInputCaret::new(),
                 Placeholder::new("粘贴或输入链接地址"), InitialFocus,
-            ] on Key(on_single_line_key::callback(editor.hyperlink_input()))
+            ]
             on FocusChanged(|node: entity!(), ev: event!(FocusChanged), commands: commands!()| {
                 if ev.focused { commands.selection().select_all(node); }
             })

@@ -335,7 +335,7 @@ impl AppState {
                 }
             }
             self.journal_days
-                .sort_by(|a, b| b.page.journal_day.cmp(&a.page.journal_day));
+                .sort_by_key(|a| std::cmp::Reverse(a.page.journal_day));
         }
     }
 

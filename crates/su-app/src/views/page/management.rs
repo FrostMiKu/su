@@ -16,7 +16,6 @@ use crate::models::{
 };
 use crate::theme::tokens;
 use crate::views::styles::{BODY_PARAGRAPH, DANGER_BTN, PRIMARY_BTN, SUBTLE_BTN};
-use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 fn submit_subpage_creation(
@@ -237,7 +236,7 @@ pub fn subpage_creator_modal(
                         grow: 1.0,
                         height: 28,
                         padding: (2, 2),
-                        focus_border_color: Color::rgba(0, 0, 0, 0),
+                        focus_border_color: None,
                         font_size: 14
                     ) [
                         TextEditing::new(state.subpage_input_doc()),
@@ -247,7 +246,6 @@ pub fn subpage_creator_modal(
                     on FocusChanged(|ev: event!(FocusChanged)| {
                         focused.set(ev.focused);
                     })
-                    on Key(on_single_line_key::callback(state.subpage_input_doc()))
                     on TextEditing::Submitted {
                         submit_subpage_creation(&bus, &state, &editor, &suggest, &nav);
                     }
@@ -463,7 +461,7 @@ fn page_basics_tab(
                             grow: 1.0,
                             height: 28,
                             padding: (0, 2),
-                            focus_border_color: Color::rgba(0, 0, 0, 0),
+                            focus_border_color: None,
                             font_size: 14
                         ) [
                             TextEditing::new(state.rename_input_doc()),
@@ -473,7 +471,6 @@ fn page_basics_tab(
                         on FocusChanged(|ev: event!(FocusChanged)| {
                             rename_focused.set(ev.focused);
                         })
-                        on Key(on_single_line_key::callback(state.rename_input_doc()))
                         on TextEditing::Submitted {
                             submit_page_rename(&bus, &state, &editor, &suggest);
                         }
@@ -566,7 +563,7 @@ fn page_basics_tab(
                             font_size: 12,
                             text_color: ColorToken::OnSurfaceVariant,
                             paragraph: ParagraphStyle::label_start()
-                        ) [HitTarget] on Tap {
+                        ) [HitTarget, HoverCursor(CursorIcon::Pointer)] on Tap {
                             state.toggle_keep_old_as_alias();
                         }
                     }
@@ -603,7 +600,7 @@ fn page_basics_tab(
                                 font_size: 12,
                                 text_color: ColorToken::OnSurfaceVariant,
                                 paragraph: ParagraphStyle::label_start()
-                            ) [HitTarget] on Tap {
+                            ) [HitTarget, HoverCursor(CursorIcon::Pointer)] on Tap {
                                 state.toggle_cascade_children();
                             }
                         }
@@ -687,7 +684,7 @@ fn page_basics_tab(
                             grow: 1.0,
                             height: 28,
                             padding: (0, 2),
-                            focus_border_color: Color::rgba(0, 0, 0, 0),
+                            focus_border_color: None,
                             font_size: 13
                         ) [
                             TextEditing::new(state.page_aliases_doc()),
@@ -697,7 +694,6 @@ fn page_basics_tab(
                         on FocusChanged(|ev: event!(FocusChanged)| {
                             alias_focused.set(ev.focused);
                         })
-                        on Key(on_single_line_key::callback(state.page_aliases_doc()))
                         on TextEditing::Submitted {
                             submit_add_aliases(&bus, &state);
                         }

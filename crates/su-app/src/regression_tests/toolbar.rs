@@ -2,7 +2,7 @@ use super::{
     HeadlessHarness, click_label, click_tool, snapshot, text_rect, text_rects, toolbar_rect,
 };
 use crate::models::Route;
-use crate::window::{TOOLBAR_HEIGHT, ToolbarControl};
+use crate::window::{TOOLBAR_HEIGHT, tooltip_matches};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use std::time::Duration;
@@ -19,9 +19,9 @@ fn workspace() -> HeadlessHarness {
 fn has_tool(h: &HeadlessHarness, name: &str) -> bool {
     h.app
         .world
-        .query::<ToolbarControl>()
+        .query::<Tooltip>()
         .iter()
-        .filter(|(_, control)| control.label == name)
+        .filter(|(_, tooltip)| tooltip_matches(tooltip, name))
         .filter(|(entity, _)| !mirui::ui::branch::is_hidden_in_tree(&h.app.world, *entity))
         .filter_map(|(entity, _)| h.app.rect_of(entity))
         .any(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO && r.x >= Fixed::ZERO)

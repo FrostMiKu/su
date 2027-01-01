@@ -9,6 +9,7 @@ use crate::models::{ActiveEditor, AppState, EditorSuggestion, Route, UiPrefs};
 use crate::theme::tokens;
 use crate::views::sidebar::sections::{favorites_section, recent_section};
 use crate::views::toolbar::sidebar_toggle;
+use crate::window::action_tooltip;
 use crate::views::styles::{
     SIDEBAR_ICON_BTN, SIDEBAR_NAV_BTN, search_shortcut_label, settings_shortcut_label,
 };
@@ -37,7 +38,7 @@ pub fn sidebar_panel(
         ) {
             Row (width: Dimension::FULL, height: crate::window::TOOLBAR_HEIGHT, shrink: 0,
                 align: AlignItems::Center, justify: JustifyContent::FlexEnd
-            ) [PointerFocus::Preserve] {
+            ) [WindowDragRegion::new(), PointerFocus::Preserve] {
                 sidebar_toggle(prefs.clone(), true)
             }
 
@@ -199,7 +200,7 @@ pub fn sidebar_panel(
                 Button (
                     style: SIDEBAR_ICON_BTN,
                     size: ButtonSize::Custom
-                ) on Tap {
+                ) [action_tooltip("切换主题", None)] on Tap {
                     prefs.toggle_theme();
                 } {
                     LucideIcon (

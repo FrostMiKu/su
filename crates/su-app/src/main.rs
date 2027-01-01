@@ -4,7 +4,6 @@ mod fonts;
 mod models;
 #[cfg(test)]
 mod regression_tests;
-mod scroll_snap;
 mod theme;
 mod views;
 mod widgets;
@@ -30,8 +29,7 @@ use su_core::worker::SuWorkerHandle;
 use crate::bridge::{CoreBus, WorkerResource, WorkspacePaths, bridge_tick, on_keymap};
 use crate::fonts::build_font_manager;
 use crate::models::{ActiveEditor, AppState, EditorSuggestion, NAV_PATH_CAPACITY, Route, UiPrefs};
-use crate::scroll_snap::{ScrollSnapState, snap_scroll_offsets_to_physical_grid};
-use crate::theme::theme_for_dark_mode;
+use crate::theme::{register_themes, theme_id_for_dark_mode};
 use crate::views::app_shell;
 use crate::views::rich_text::{rich_paragraph_render, sync_rich_paragraph_heights};
 use crate::widgets::block_editor::{block_preview_render, page_editor_render};
@@ -81,32 +79,17 @@ fn resolve_data_dir() -> PathBuf {
 fn build_keymap_plugin() -> KeymapPlugin {
     KeymapPlugin::new()
         .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::meta(PhysicalKey::KeyK)),
+            KeyChord::single(KeyStroke::primary(PhysicalKey::KeyK)),
             "su.search",
             "打开搜索",
         ))
         .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::ctrl(PhysicalKey::KeyK)),
-            "su.search",
-            "打开搜索",
-        ))
-        .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::meta(PhysicalKey::Backslash)),
+            KeyChord::single(KeyStroke::primary(PhysicalKey::Backslash)),
             "su.toggle_sidebar",
             "显示或隐藏侧边栏",
         ))
         .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::ctrl(PhysicalKey::Backslash)),
-            "su.toggle_sidebar",
-            "显示或隐藏侧边栏",
-        ))
-        .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::meta(PhysicalKey::Comma)),
-            "su.settings",
-            "打开设置",
-        ))
-        .bind(KeyBinding::global(
-            KeyChord::single(KeyStroke::ctrl(PhysicalKey::Comma)),
+            KeyChord::single(KeyStroke::primary(PhysicalKey::Comma)),
             "su.settings",
             "打开设置",
         ))
@@ -116,6 +99,7 @@ fn main() -> Result<(), SoftbufferError> {
     let data_dir = resolve_data_dir();
     let db_path = data_dir.join("su.db");
     let prefs_path = data_dir.join("ui_prefs.bin");
+    let has_saved_prefs = prefs_path.exists();
     let paths = WorkspacePaths {
         data_dir: data_dir.clone(),
         export_dir: data_dir.join("exports"),
@@ -130,7 +114,8 @@ fn main() -> Result<(), SoftbufferError> {
     let keep_awake_build = keep_awake.clone();
 
     let host = SoftbufferHost::new(window::WINDOW_TITLE, 1160, 760)
-        .min_size(window::MIN_WINDOW_WIDTH, 420);
+        .min_size(window::MIN_WINDOW_WIDTH, 420)
+        .window_chrome(WindowChrome::integrated_height(window::TOOLBAR_HEIGHT as u16));
     host.run_with_hooks(
         move |surface, waker| {
             // 1. Spawn dedicated su-core SQLite worker thread with event-loop wakeup
@@ -156,13 +141,16 @@ fn main() -> Result<(), SoftbufferError> {
 
             // 4. Register Models & ECS Resources
             app.add_resource(WorkerResource { handle: worker });
-            app.add_resource(ScrollSnapState::default());
 
             let bus = app
                 .add_model(CoreBus::new(initial_tx.clone(), paths))
                 .finish();
             let prefs = app.add_model(UiPrefs::default()).finish();
-            let _ = app.set_theme(theme_for_dark_mode(prefs.dark_mode()));
+            register_themes(&mut app);
+            if !has_saved_prefs && app.system_color_scheme() == Some(ColorScheme::Dark) {
+                prefs.set_dark_mode(true);
+            }
+            let _ = app.set_theme(theme_id_for_dark_mode(prefs.dark_mode()));
             app.add_resource(crate::bridge::AppliedFonts::default());
 
             let _ = initial_tx.send(CoreCmd::LoadJournalStream {
@@ -178,9 +166,11 @@ fn main() -> Result<(), SoftbufferError> {
             let nav = app
                 .add_model(NavigationPath::<Route>::with_capacity(NAV_PATH_CAPACITY))
                 .finish();
-
-            #[cfg(target_os = "macos")]
-            app.add_plugin(window::Titlebar::new(state.clone()));
+            let chrome = app
+                .world
+                .resource::<WindowChromeInsetsSignal>()
+                .cloned()
+                .unwrap_or_default();
 
             // 5. Register #[system(order = Normal)] non-blocking bridge & rich-text height sync
             app.add_system(bridge_tick::system(
@@ -192,7 +182,6 @@ fn main() -> Result<(), SoftbufferError> {
                 nav.clone(),
             ));
             app.add_system(sync_rich_paragraph_heights::system());
-            app.add_system(snap_scroll_offsets_to_physical_grid::system());
             app.on_event(
                 KeymapTriggered::EVENT,
                 on_keymap::callback(
@@ -209,7 +198,10 @@ fn main() -> Result<(), SoftbufferError> {
 
             // 6. Compose root view tree
             let root = app.spawn_root().id();
-            app.compose(root, app_shell(bus, state, editor, suggest, prefs, nav));
+            app.compose(
+                root,
+                app_shell(bus, state, editor, suggest, prefs, nav, chrome),
+            );
             app
         },
         move |_, _| {
@@ -270,27 +262,37 @@ mod tests {
 
         for (font, sample_ch) in [(latin, 'A'), (cjk, '溯')] {
             let gid = font.provider().map_char(sample_ch).expect("glyph exists");
-            let r1x = font
-                .provider()
-                .raster(gid, 15, 15)
-                .expect("1x rasterization succeeds");
-            let r2x = font
-                .provider()
-                .raster(gid, 15, 30)
-                .expect("2x rasterization succeeds");
+            let mut r1x = None;
+            assert!(font.provider().with_raster(gid, 15, 15, &mut |raster| {
+                r1x = Some((
+                    raster.representation.design_ppem(),
+                    raster.offset_x,
+                    raster.offset_y,
+                ));
+            }));
+            let mut r2x = None;
+            assert!(font.provider().with_raster(gid, 15, 30, &mut |raster| {
+                r2x = Some((
+                    raster.representation.design_ppem(),
+                    raster.offset_x,
+                    raster.offset_y,
+                ));
+            }));
 
-            assert_eq!(r1x.representation.design_ppem(), 15);
-            assert_eq!(r2x.representation.design_ppem(), 30);
+            let (ppem1, ox1, oy1) = r1x.expect("1x rasterization succeeds");
+            let (ppem2, ox2, oy2) = r2x.expect("2x rasterization succeeds");
+            assert_eq!(ppem1, 15);
+            assert_eq!(ppem2, 30);
 
-            let dx = (r1x.offset_x.to_f32() - r2x.offset_x.to_f32()).abs();
-            let dy = (r1x.offset_y.to_f32() - r2x.offset_y.to_f32()).abs();
+            let dx = (ox1.to_f32() - ox2.to_f32()).abs();
+            let dy = (oy1.to_f32() - oy2.to_f32()).abs();
             assert!(
                 dx <= 1.2 && dy <= 1.2,
                 "HiDPI offsets diverged for '{sample_ch}': 1x=({:.2}, {:.2}), 2x=({:.2}, {:.2})",
-                r1x.offset_x.to_f32(),
-                r1x.offset_y.to_f32(),
-                r2x.offset_x.to_f32(),
-                r2x.offset_y.to_f32()
+                ox1.to_f32(),
+                oy1.to_f32(),
+                ox2.to_f32(),
+                oy2.to_f32()
             );
         }
     }
@@ -348,7 +350,8 @@ mod tests {
 
         let bus = app.add_model(CoreBus::new(initial_tx, paths)).finish();
         let prefs = app.add_model(UiPrefs::default()).finish();
-        let _ = app.set_theme(theme_for_dark_mode(false));
+        register_themes(&mut app);
+        let _ = app.set_theme(theme_id_for_dark_mode(false));
         let state = app.add_model(AppState::default()).finish();
         let editor = app.add_model(ActiveEditor::default()).finish();
         let suggest = app.add_model(EditorSuggestion::default()).finish();
@@ -367,6 +370,11 @@ mod tests {
         app.add_system(sync_rich_paragraph_heights::system());
         register_lifecycle(&mut app, &bus, &state, &editor, &suggest);
 
+        let chrome = app
+            .world
+            .resource::<WindowChromeInsetsSignal>()
+            .cloned()
+            .unwrap_or_default();
         let root = app.spawn_root().id();
         app.compose(
             root,
@@ -377,6 +385,7 @@ mod tests {
                 suggest.clone(),
                 prefs.clone(),
                 nav.clone(),
+                chrome,
             ),
         );
 
@@ -477,6 +486,9 @@ mod tests {
             !todo_page.backlinks.is_empty(),
             "standalone page should have backlinks"
         );
+        for _ in 0..3 {
+            app.try_step().expect("settle standalone page editors");
+        }
         app.render().expect("standalone page render succeeds");
         if let Ok(path) = std::env::var("SU_SNAPSHOT_PAGE") {
             let _ = std::fs::write(path, &*fb.borrow());

@@ -238,7 +238,7 @@ fn heading_tick(
             width: WIDTH, height: PITCH, shrink: 0,
             justify: JustifyContent::FlexEnd, align: AlignItems::Center,
             padding: (6, 0)
-        ) [tick, HitTarget, PointerFocus::Preserve] {
+        ) [tick, HitTarget, HoverCursor(CursorIcon::Pointer), PointerFocus::Preserve] {
             View (
                 width: ${ Dimension::px(if wide.get() { 24 } else if active.get() == Some(line) { 20 } else { 14 }) },
                 height: 2,

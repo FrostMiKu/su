@@ -1,5 +1,6 @@
 use super::{BlockAction, Document, DocumentKey, Session};
 use crate::widgets::block_editor::selection_position::SelectionAnchor;
+use mirui::core::history::HistoryLimits;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextDocument;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -40,6 +41,8 @@ pub struct ActiveEditor {
 
 impl Default for ActiveEditor {
     fn default() -> Self {
+        let mut hyperlink_input = TextDocument::new();
+        hyperlink_input.enable_history(HistoryLimits::EDITOR_DEFAULT);
         Self {
             sessions: Default::default(),
             active: None,
@@ -49,7 +52,7 @@ impl Default for ActiveEditor {
             selection_anchor: None,
             hyperlink_form: None,
             restore_focus: None,
-            hyperlink_input: TextDocument::new().into(),
+            hyperlink_input: hyperlink_input.into(),
             hyperlink_error: false,
             block_menu_target: None,
             block_menu_anchor: None,

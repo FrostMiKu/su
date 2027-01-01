@@ -80,6 +80,7 @@ fn subpage_navigation_opens_virtual_parents_one_level_at_a_time() {
     h.create_block("项目/设计/草图", "线稿");
     h.create_block("项目/设计/原型", "交互");
     h.create_block("项目/开发", "迭代");
+    assert!(h.wait_until(Duration::from_secs(3), |h| h.state.has_canonical_page("项目/开发")));
     h.open_detail("项目");
     h.app.try_step().unwrap();
     super::text_rect(&h, "子页面 · 2");

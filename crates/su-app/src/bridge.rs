@@ -18,7 +18,7 @@ use crate::models::{
     EditorSuggestion, EditorSuggestionRef, GraphStatus, NavPathRef, Route, UiPrefs, UiPrefsRef,
     completion_replace_end, detect_trigger, format_completion,
 };
-use crate::theme::theme_for_dark_mode;
+use crate::theme::theme_id_for_dark_mode;
 use crate::views::{page::title_opacity, toolbar::DocumentScroll};
 use crate::widgets::block_editor::commands::SlashInput;
 
@@ -155,21 +155,9 @@ pub fn bridge_tick(
     }
 
     // Sync theme and the selected fonts with persisted preferences
-    let want_id = if prefs.dark_mode() {
-        "su-dusk"
-    } else {
-        "su-paper"
-    };
-    // The page has its own caret. Restore keyboard focus outlines on every other control.
-    let editing = editor.focused_editor_entity().is_some();
-    if theme.id().as_str() != want_id
-        || (theme.resolve(ColorToken::Focus) == Color::rgba(0, 0, 0, 0)) != editing
-    {
-        let mut palette = theme_for_dark_mode(prefs.dark_mode());
-        if editing {
-            palette.set(ColorToken::Focus, Color::rgba(0, 0, 0, 0));
-        }
-        commands.set_theme(palette);
+    let want_id = theme_id_for_dark_mode(prefs.dark_mode());
+    if theme.id().as_str() != want_id {
+        commands.set_theme(want_id);
     }
     let choices = FontRole::ALL.map(|role| prefs.font_for(role));
     if choices != applied_fonts.0 {

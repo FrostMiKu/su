@@ -9,7 +9,6 @@ use mirui::ui::widgets::{ParagraphStyle, Placeholder, Scrollbar, TextEditing, Te
 use crate::fonts::{FontChoice, FontRole};
 use crate::models::{AppState, AppStateRef, UiPrefs, UiPrefsRef};
 use crate::theme::tokens;
-use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 fn cell_choice(state: &AppStateRef, id: Option<ModelItemId>) -> Option<FontChoice> {
@@ -72,13 +71,13 @@ pub fn font_picker_popover(
                     padding: (2, 2),
                     bg_color: Color::rgba(0, 0, 0, 0),
                     border_radius: 0,
-                    focus_border_color: Color::rgba(0, 0, 0, 0),
+                    focus_border_color: None,
                     font_size: 12
                 ) [
                     TextEditing::new(state.font_search_doc()),
                     TextInputCaret::new(),
                     Placeholder::new(format!("搜索{}", role.label())),
-                ] on Key(on_single_line_key::callback(state.font_search_doc()))
+                ]
             }
 
             if ${ state.font_picker_items_len() == 0 } {
@@ -146,7 +145,7 @@ fn font_picker_option_row(
                     ThemedColor::Token(tokens::CANVAS)
                 }
             }
-        ) [HitTarget, PointerFocus::Preserve] on Tap {
+        ) [HitTarget, HoverCursor(CursorIcon::Pointer), PointerFocus::Preserve] on Tap {
             select_font(&state, &prefs, role, cell.id());
         } {
             Text (

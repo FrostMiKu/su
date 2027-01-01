@@ -3,14 +3,23 @@ use mirui::prelude::*;
 use mirui::render::factory::{DefaultRenderer, SwRendererFactory};
 use mirui::render::texture::Texture;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::surface::{DisplayInfo, FramebufferAccess, InputEvent};
-use mirui::ui::clipboard::{ClipboardData, ClipboardDispatch, ClipboardError, ClipboardWrite};
+use mirui::surface::{
+    DisplayInfo, FramebufferAccess, InputEvent, WindowChromeInsets, WindowControl,
+    WindowControlHost,
+};
+use mirui::ui::clipboard::{
+    ClipboardData, ClipboardDispatch, ClipboardError, ClipboardRead, ClipboardWrite,
+};
 
 /// Accept real MIRUI clipboard requests in memory, leaving the desktop clipboard alone.
 pub struct TestSurface {
     pub pixels: FramebufSurface<TestFlushFn>,
     pub clipboard: Option<ClipboardData>,
     pub clipboard_available: bool,
+    pub chrome_insets: WindowChromeInsets,
+    pub window_host: Option<WindowControlHost>,
+    pub system_scheme: Option<ColorScheme>,
+    pub window_theme: Option<Option<ColorScheme>>,
 }
 
 impl DefaultRenderer for TestSurface {
@@ -32,6 +41,22 @@ impl Surface for TestSurface {
         self.pixels.display_info()
     }
 
+    fn window_control(&mut self) -> Option<WindowControl> {
+        self.window_host.as_ref().map(WindowControlHost::control)
+    }
+
+    fn window_chrome_insets(&self) -> WindowChromeInsets {
+        self.chrome_insets
+    }
+
+    fn color_scheme(&self) -> Option<ColorScheme> {
+        self.system_scheme
+    }
+
+    fn set_window_theme(&mut self, scheme: Option<ColorScheme>) {
+        self.window_theme = Some(scheme);
+    }
+
     fn flush(&mut self, area: PhysicalRect) -> Result<(), mirui::render::RenderError> {
         self.pixels.flush(area)
     }
@@ -44,6 +69,15 @@ impl Surface for TestSurface {
         let result = if self.clipboard_available {
             self.clipboard = Some(request.data().clone());
             Ok(())
+        } else {
+            Err(ClipboardError::Unsupported)
+        };
+        ClipboardDispatch::Complete(request.complete(result))
+    }
+
+    fn read_clipboard(&mut self, request: ClipboardRead) -> ClipboardDispatch {
+        let result = if self.clipboard_available {
+            self.clipboard.clone().ok_or(ClipboardError::Unavailable)
         } else {
             Err(ClipboardError::Unsupported)
         };

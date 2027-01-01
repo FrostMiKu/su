@@ -20,7 +20,6 @@ use crate::models::{
 use crate::theme::tokens;
 use crate::views::page::page_icon;
 use crate::views::styles::{PRIMARY_BTN, SUBTLE_BTN, TWO_LINE_SNIPPET};
-use crate::widgets::block_editor::on_single_line_key;
 use crate::widgets::lucide::{Lucide, LucideIcon};
 
 const BACKLINKS_WIDTH: i32 = 60;
@@ -151,7 +150,7 @@ pub fn search_page(
                         grow: 1.0,
                         height: 32,
                         padding: (2, 4),
-                        focus_border_color: Color::rgba(0, 0, 0, 0),
+                        focus_border_color: None,
                         font_size: 15
                     ) [
                         TextEditing::new(state.search_query()),
@@ -161,7 +160,6 @@ pub fn search_page(
                     on FocusChanged(|ev: event!(FocusChanged)| {
                         focused.set(ev.focused);
                     })
-                    on Key(on_single_line_key::callback(state.search_query()))
 
                     if ${
                         let _ = state.search_query().revision();
@@ -441,7 +439,7 @@ pub fn all_pages_page(
                         grow: 1.0,
                         height: 32,
                         padding: (2, 4),
-                        focus_border_color: Color::rgba(0, 0, 0, 0),
+                        focus_border_color: None,
                         font_size: 14
                     ) [
                         DirectoryInput,
@@ -452,7 +450,6 @@ pub fn all_pages_page(
                     on FocusChanged(|ev: event!(FocusChanged)| {
                         focused.set(ev.focused);
                     })
-                    on Key(on_single_line_key::callback(state.new_page_input()))
                     on TextEditing::Submitted {
                         submit_new_page_input(&bus, &state, &editor, &suggest, &nav);
                     }

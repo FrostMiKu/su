@@ -67,7 +67,7 @@ pub fn graph_page(
                 View (
                     style: StylePreset::FILL, justify: JustifyContent::Center,
                     align: AlignItems::Center
-                ) [component, HitTarget, TouchAction::None] {
+                ) [component, HitTarget, HoverCursor(CursorIcon::Grab), TouchAction::None] {
                     Text (text: ${ message.get() }, font_size: 14, text_color: ColorToken::OnSurfaceVariant)
                 }
                 on PointerDown(input::down::callback())
